@@ -1,6 +1,6 @@
 {
-  "contract_version": "6.41.0",
-  "source_commit": "a09bbc4ddf06a6a80750856856a6e96d0f6fd1d3",
+  "contract_version": "6.42.0",
+  "source_commit": "ebf504952f4652f7eb4ce92c59d3ac8a2f8ad2bf",
   "source_file": "astra-plugins-ops dev/server-registry-contract.md",
   "generated_by": "astra-plugins-ops tools/contract-tokens.mjs (registry plan RC-R2-1)",
   "readme": [
@@ -6203,7 +6203,12 @@
       "token": "games (BOT-94)",
       "request_schema": "astra.games.ingest-result/1",
       "success_schema": null,
-      "success_status": 204,
+      "success_members": [
+        {
+          "name": "settled",
+          "required": true
+        }
+      ],
       "emitter": [
         "games-bot"
       ],
@@ -6256,7 +6261,12 @@
       "token": "games (BOT-94)",
       "request_schema": "astra.games.sign-result/1",
       "success_schema": null,
-      "success_status": 204,
+      "success_members": [
+        {
+          "name": "settled",
+          "required": true
+        }
+      ],
       "emitter": [
         "games-bot"
       ],
