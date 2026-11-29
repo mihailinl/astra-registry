@@ -137,8 +137,8 @@ function signDocument({ name, candidate, signers, now }) {
  *   (catalogueStringify), or `indented` for the rehearsal cuts that live
  *   canaries serve byte for byte (tools/testkeys/make-rehearsal-r2.mjs)
  * @param {object|null} [o.verdict]  `askVerdicts`' answer (plan.mjs). Null or
- *   `live` signs as before; `unreadable` signs the withdrawal list alone and
- *   keeps everything else at `signed`'s head; `refuse` is never planned
+ *   `live` signs as before; `hold` signs the withdrawal list alone and keeps
+ *   everything else at `signed`'s head; `refuse` is never planned
  */
 export async function signRun({
   root,
@@ -855,7 +855,7 @@ async function stepSign(args) {
       console.error(`::error::${verdict.message}`);
       return 1;
     }
-    if (verdict.outcome === "unreadable") {
+    if (verdict.outcome === "hold") {
       console.log(`::warning::${verdict.message}; only the withdrawal list may be signed this run`);
     }
   }

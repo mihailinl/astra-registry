@@ -21,7 +21,8 @@ const B = "b".repeat(40);
 const SCHEMA = "astra.plugins.trust31-verdict/1";
 
 const headers = (h = {}) => new Headers(h);
-const ok = (sha, verdict, h = {}) => ({ status: 200, headers: headers(h), body: JSON.stringify({ schema: SCHEMA, sha, verdict }) });
+const ok = (sha, verdict, h = {}, more = {}) => ({ status: 200, headers: headers(h), body: JSON.stringify({ schema: SCHEMA, sha, verdict, ...more }) });
+const rooted = (sha, verdict, ack) => ok(sha, verdict, {}, { root_acknowledged: ack });
 const status = (code, body = "", h = {}) => ({ status: code, headers: headers(h), body });
 
 /** A service scripted per sha; a function answer is called, a list is consumed one per ask. */
@@ -73,7 +74,7 @@ test("shadow for either commit refuses, and the workflow commit is asked too", a
   assert.deepEqual(first.asked, [A], "asked on after a refusal");
   const second = await run({ [A]: ok(A, "live"), [B]: ok(B, "shadow") });
   assert.equal(second.outcome, "refuse");
-  assert.match(second.message, /bbbbbbbbbbbb \(shadow\)/);
+  assert.match(second.message, /bbbbbbbbbbbb \(shadow, no root_acknowledged\)/);
   assert.throws(() => verdictHold(second), /signs nothing/);
 });
 
@@ -104,7 +105,7 @@ test("no answer — a transport error, a 404, a 422 invalid, a 200 of another sh
   ];
   for (const [what, answer] of cases) {
     const v = await run({ [A]: answer, [B]: ok(B, "live") });
-    assert.equal(v.outcome, "unreadable", what);
+    assert.equal(v.outcome, "hold", what);
     assert.deepEqual(v.slept, [], `${what} waited`);
     assert.match(verdictHold(v), /only the withdrawal list may be signed/, what);
   }
@@ -115,7 +116,7 @@ test("a 5xx is retried within the budget: live after it signs, a 5xx throughout 
   assert.equal(recovered.outcome, "live");
   assert.deepEqual(recovered.slept, [10_000, 2000]);
   const down = await run({ [A]: status(500), [B]: ok(B, "live") });
-  assert.equal(down.outcome, "unreadable");
+  assert.equal(down.outcome, "hold");
   assert.match(down.message, /through every retry for 300 s/);
   assert.equal(down.slept.reduce((a, b) => a + b, 0), VERDICT_BUDGET_MS);
 });
@@ -146,9 +147,35 @@ test("a refusal wins over no answer, whichever commit gives which", async () => 
   assert.deepEqual(v.answers.map((a) => a.kind), ["unreadable", "shadow"]);
 });
 
+test("root_acknowledged (6.43.0 fix round): shadow with the root acknowledged is the withdrawal-only run", async () => {
+  // live: signs as planned, with or without the member.
+  assert.equal((await run({ [A]: rooted(A, "live", true), [B]: rooted(B, "live", false) })).outcome, "live");
+  // shadow, root acknowledged on every answer: hold, naming the cause.
+  const held = await run({ [A]: rooted(A, "shadow", true), [B]: rooted(B, "live", true) });
+  assert.equal(held.outcome, "hold");
+  assert.deepEqual(held.asked, [A, B], "a shadow with the root acknowledged has to read the other answer too");
+  assert.match(held.message, /in shadow for a cause outside the trust root/);
+  assert.match(verdictHold(held), /only the withdrawal list may be signed/);
+  assert.equal((await run({ [A]: rooted(A, "shadow", true), [B]: rooted(B, "shadow", true) })).outcome, "hold");
+  // A live answer that does not carry the root is no reason to refuse: only a shadow's root is asked.
+  assert.equal((await run({ [A]: rooted(A, "shadow", true), [B]: ok(B, "live") })).outcome, "hold");
+  // shadow, root not acknowledged, or a service that predates the member: signs nothing.
+  for (const [what, a] of [["false", rooted(A, "shadow", false)], ["missing", ok(A, "shadow")]]) {
+    const v = await run({ [A]: a, [B]: ok(B, "live") });
+    assert.equal(v.outcome, "refuse", what);
+    assert.throws(() => verdictHold(v), /signs nothing/);
+  }
+  // One shadow with the root and one without: the one without wins.
+  assert.equal((await run({ [A]: rooted(A, "shadow", true), [B]: rooted(B, "shadow", false) })).outcome, "refuse");
+  // A shadow with the root and no answer for the other commit: both hold.
+  assert.equal((await run({ [A]: rooted(A, "shadow", true), [B]: status(404) })).outcome, "hold");
+  // A member that is not a boolean is not this read's shape: no answer.
+  assert.equal(readVerdictAnswer(A, { status: 200, headers: headers(), body: JSON.stringify({ schema: SCHEMA, sha: A, verdict: "shadow", root_acknowledged: "true" }) }).kind, "unreadable");
+});
+
 test("readVerdictAnswer reads a plain-object header too", () => {
   const r = readVerdictAnswer(A, { status: 200, headers: { "retry-after": "7" }, body: JSON.stringify({ schema: SCHEMA, sha: A, verdict: "unjudged" }) });
-  assert.deepEqual(r, { kind: "unjudged", detail: "unjudged", waitMs: 7000 });
+  assert.deepEqual(r, { kind: "unjudged", detail: "unjudged", waitMs: 7000, rootAcknowledged: null });
 });
 
 test("the request is one GET with no credential, following no redirect", async () => {

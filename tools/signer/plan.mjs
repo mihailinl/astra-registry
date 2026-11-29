@@ -922,18 +922,22 @@ export async function planRun({
 // The answer can only withhold a signing; it never chooses a byte. Three
 // outcomes for the run:
 //
-//   live        every answer is `live`: sign as before;
-//   refuse      an answer is `shadow`, `unjudged` past VERDICT_BUDGET_MS, or an
-//               answer that is an error (a 4xx other than those below): sign
-//               nothing, the step fails, `signed` keeps its head;
-//   unreadable  no answer — a transport error or no connection within 10 s,
-//               404, a 5xx that persists through retries within the budget, a
-//               200 without this read's shape, or the 422 below: sign only the
-//               withdrawal list (`verdictHold`), because a withdrawal is
-//               protective and has to keep going out while the read is down
-//               (TRUST-38). The catalogue, its assets, trust.json and root.json
-//               are kept at `signed`'s head unless they are unchanged; a
-//               re-sign of identical content is not a change.
+//   live    every answer is `live`: sign as planned;
+//   refuse  an answer is `shadow` without `root_acknowledged: true` (false,
+//           or a service that predates the member), `unjudged` past
+//           VERDICT_BUDGET_MS, or an error (a 3xx, a 4xx other than those
+//           below, a 200 naming another commit): sign nothing, the step
+//           fails, `signed` keeps its head;
+//   hold    an answer is `shadow` with `root_acknowledged: true` (the bot is
+//           stopped for a cause outside the root, so the code that would sign
+//           is the code the owner accepted), or there is no answer — a
+//           transport error or no connection within 10 s, 404, a 5xx or 429
+//           that persists through retries within the budget, a 200 without
+//           this read's shape, or the 422 below: the withdrawal-only run
+//           (`verdictHold`), because a withdrawal only takes away and has to
+//           keep going out (TRUST-38). The catalogue, its assets, trust.json
+//           and root.json are kept at `signed`'s head unless they are
+//           unchanged; a re-sign of identical content is not a change.
 //
 // This lives in a rooted file on purpose. The trust root is a fixed list in
 // the contract and in `bot/tests/code-paths.test.mjs`; a new module would be
@@ -974,8 +978,10 @@ function retryAfterMs(headers) {
  * One answer, read.
  *
  * `answer` is `{status, headers, body}` (body the response text), or `{error}`
- * when no response came. Returns `{kind, detail, waitMs?}`, kind one of
- * `live`, `shadow`, `unjudged`, `retry`, `unreadable`, `error`.
+ * when no response came. Returns `{kind, detail, waitMs?, rootAcknowledged?}`,
+ * kind one of `live`, `shadow`, `unjudged`, `retry`, `unreadable`, `error`;
+ * `rootAcknowledged` is the 200's boolean, or null when the member is absent
+ * (a service that predates it).
  */
 export function readVerdictAnswer(sha, answer) {
   if (!answer || answer.error !== undefined) {
@@ -985,18 +991,28 @@ export function readVerdictAnswer(sha, answer) {
   let body = null;
   try { body = JSON.parse(answer.body ?? ""); } catch { body = null; }
   if (status === 200) {
-    const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body).sort() : [];
-    if (keys.join(",") !== "schema,sha,verdict" || !VERDICT_SCHEMA_RE.test(String(body.schema)) ||
-        !VERDICT_WORDS.has(body.verdict)) {
-      return { kind: "unreadable", detail: "a 200 without the verdict read's shape {schema, sha, verdict}" };
+    const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body).sort().join(",") : "";
+    const shaped = (keys === "schema,sha,verdict" ||
+        (keys === "root_acknowledged,schema,sha,verdict" && typeof body.root_acknowledged === "boolean")) &&
+      VERDICT_SCHEMA_RE.test(String(body.schema)) && VERDICT_WORDS.has(body.verdict);
+    if (!shaped) {
+      return { kind: "unreadable", detail: "a 200 without the verdict read's shape {schema, sha, verdict, root_acknowledged}" };
     }
     if (body.sha !== sha) {
       return { kind: "error", detail: `the answer names ${JSON.stringify(body.sha)}, not the commit asked about` };
     }
+    const rootAcknowledged = typeof body.root_acknowledged === "boolean" ? body.root_acknowledged : null;
     if (body.verdict === "unjudged") {
-      return { kind: "unjudged", detail: "unjudged", waitMs: retryAfterMs(headers) ?? VERDICT_RETRY_MS };
+      return { kind: "unjudged", detail: "unjudged", waitMs: retryAfterMs(headers) ?? VERDICT_RETRY_MS, rootAcknowledged };
     }
-    return { kind: body.verdict, detail: body.verdict };
+    if (body.verdict === "shadow") {
+      return {
+        kind: "shadow", rootAcknowledged,
+        detail: rootAcknowledged === true ? "shadow, root acknowledged"
+          : rootAcknowledged === false ? "shadow, root not acknowledged" : "shadow, no root_acknowledged",
+      };
+    }
+    return { kind: body.verdict, detail: body.verdict, rootAcknowledged };
   }
   if (status === 404) return { kind: "unreadable", detail: "404, the service does not serve the read" };
   // A service that does not have the route yet answers every unknown
@@ -1021,7 +1037,7 @@ export function readVerdictAnswer(sha, answer) {
  * `ask(url)` resolves to an answer `readVerdictAnswer` reads (or rejects,
  * which is no answer); `sleep(ms)`; `clock()` in milliseconds.
  *
- * @returns {Promise<{outcome: "live"|"refuse"|"unreadable", answers: {sha: string, kind: string, detail: string}[], message: string}>}
+ * @returns {Promise<{outcome: "live"|"refuse"|"hold", answers: {sha: string, kind: string, detail: string}[], message: string}>}
  */
 export async function askVerdicts({
   shas, ask, sleep, clock = Date.now, base = API_BASE,
@@ -1047,11 +1063,12 @@ export async function askVerdicts({
       }
       await sleep(Math.max(0, Math.min(read.waitMs, stepMs, left)));
     }
-    answers.push({ sha, kind: read.kind, detail: read.detail });
-    if (read.kind === "shadow" || read.kind === "error") break;
+    answers.push({ sha, kind: read.kind, detail: read.detail, rootAcknowledged: read.rootAcknowledged ?? null });
+    // A refusal needs no second answer; a shadow does, to know whether every answer carries the root.
+    if (refuses(answers.at(-1))) break;
   }
   const name = (a) => `${a.sha.slice(0, 12)} (${a.detail})`;
-  const refused = answers.filter((a) => a.kind === "shadow" || a.kind === "error");
+  const refused = answers.filter(refuses);
   if (refused.length) {
     return {
       outcome: "refuse",
@@ -1062,20 +1079,28 @@ export async function askVerdicts({
         "acknowledgement, or `main` back at an accepted tree).",
     };
   }
-  const unread = answers.filter((a) => a.kind === "unreadable");
-  if (unread.length) {
+  const held = answers.filter((a) => a.kind === "unreadable" || a.kind === "shadow");
+  if (held.length) {
+    const unread = held.filter((a) => a.kind === "unreadable");
+    const stopped = held.filter((a) => a.kind === "shadow");
     return {
-      outcome: "unreadable",
+      outcome: "hold",
       answers,
-      message: `TRUST-31's verdict read gave no answer for ${unread.map(name).join(", ")}`,
+      message: [
+        unread.length ? `TRUST-31's verdict read gave no answer for ${unread.map(name).join(", ")}` : null,
+        stopped.length ? `TRUST-31 holds ${stopped.map(name).join(", ")} in shadow for a cause outside the trust root` : null,
+      ].filter(Boolean).join("; "),
     };
   }
   return { outcome: "live", answers, message: `TRUST-31 reads ${answers.map((a) => a.sha.slice(0, 12)).join(" and ")} live` };
 }
 
-/** The `hold` sentence `planRun` takes when the verdict could not be read, or null when it was `live`. */
+/** An answer that signs nothing: an error, or a shadow without the root acknowledged. */
+const refuses = (a) => a.kind === "error" || (a.kind === "shadow" && a.rootAcknowledged !== true);
+
+/** The `hold` sentence `planRun` takes for the withdrawal-only run, or null when the verdict was `live`. */
 export function verdictHold(verdict) {
   if (!verdict || verdict.outcome === "live") return null;
-  if (verdict.outcome !== "unreadable") throw new Error(`a ${verdict.outcome} verdict signs nothing, so it plans nothing`);
+  if (verdict.outcome !== "hold") throw new Error(`a ${verdict.outcome} verdict signs nothing, so it plans nothing`);
   return `${verdict.message}, so only the withdrawal list may be signed (TRUST-31, contract 6.43.0)`;
 }

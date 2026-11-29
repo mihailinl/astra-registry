@@ -1578,7 +1578,8 @@ export async function run() {
       available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]),
     });
     const LIVE = { outcome: "live", answers: [], message: "live" };
-    const UNREAD = { outcome: "unreadable", answers: [], message: "TRUST-31's verdict read gave no answer for abc (404)" };
+    const UNREAD = { outcome: "hold", answers: [], message: "TRUST-31's verdict read gave no answer for abc (404)" };
+    const STOPPED = { outcome: "hold", answers: [], message: "TRUST-31 holds abc (shadow, root acknowledged) in shadow for a cause outside the trust root" };
 
     // An index change and a withdrawal in one commit.
     t.addListing("second-plugin");
@@ -1609,6 +1610,12 @@ export async function run() {
     assert(held.warnings.some((w) => w.startsWith("held") && w.includes(SIGNED_FILES.index)),
       `no warning names the held catalogue change: ${held.warnings.join(" | ")}`);
     assertEqual(held.codes.includes("SIGNER_CARRIED_INDEX"), true, `the held catalogue is not a carry: ${held.codes.join(" ")}`);
+
+    // shadow with the root acknowledged: the same withdrawal-only run, the cause named.
+    const stopped = await sign(both, STOPPED);
+    assertEqual(`${stopped.documents.index.decision} ${stopped.documents.revocations.decision} ${stopped.commit}`, "carry changed true",
+      "shadow with the root acknowledged: not the withdrawal-only run");
+    assert(stopped.warnings.some((w) => w.includes("cause outside the trust root")), `the cause is not named: ${stopped.warnings.join(" | ")}`);
 
     // no answer, the index alone changed: nothing to sign, nothing commits.
     const t2 = makeTree("trust31-verdict-index-only");
