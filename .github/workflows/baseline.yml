@@ -255,6 +255,9 @@ jobs:
           # commit the baseline was computed over, and `git add -- log/decisions`
           # takes a link standing there as readily as a record.
           node tools/lib/tree-modes.mjs HEAD
+          # TRUST-31 (contract 6.43.0): a bot commit writes no path in the set;
+          # bot code changes only through a reviewed merge (tools/lib/trust31-set.mjs).
+          node tools/lib/trust31-set.mjs --refuse-commit HEAD
           # One commit on top of the main it was computed over, and nothing
           # else: a dispatch on another ref (workflow_dispatch takes one) must
           # not carry that ref's commits to main in the same push. This is a

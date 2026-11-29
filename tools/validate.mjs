@@ -110,6 +110,7 @@ import {
   revokedRecordProblems,
 } from "../bot/lib/operator-act.mjs";
 import { cleanEnv } from "./lib/git-env.mjs";
+import { entriesAt, refusal, setPathsAmong } from "./lib/trust31-set.mjs";
 import { execFileSync } from "node:child_process";
 
 // `tools/lib/platform.mjs`'s table, not a copy of it. Until 2026-09-22 these
@@ -3350,6 +3351,45 @@ export function checkOperatorPasskeys(ctx, { pinRoot = REPO_ROOT } = {}) {
 
 const isoSeconds = (t) => Math.floor(Date.parse(t) / 1000);
 
+/** The working tree against HEAD: every path changed, deleted or added (untracked included), with its status. */
+function changesSinceHead(root) {
+  const changes = [];
+  const diff = gitAt(root, ["diff", "--no-renames", "--name-status", "-z", "HEAD", "--"]).split("\0").filter((x) => x !== "");
+  for (let i = 0; i + 1 < diff.length; i += 2) changes.push({ status: diff[i], file: diff[i + 1] });
+  for (const f of gitAt(root, ["ls-files", "--others", "--exclude-standard", "-z"]).split("\0").filter(Boolean)) {
+    changes.push({ status: "A", file: f });
+  }
+  return changes;
+}
+
+// ── a bot writer leaves TRUST-31's set alone (contract 6.43.0) ──────────────
+//
+// Any `--writer`: the tree a bot job is about to commit may not add, change
+// or delete a path in TRUST-31's set, read from HEAD's copy of the list. A
+// bot job pushes to `main` with no pull request, and a set change since
+// 6.43.0 goes live on the service's acknowledgement of a reviewed merge. The
+// same refusal is asked again of the commit itself, after `git commit`
+// (tools/lib/trust31-set.mjs --refuse-commit), where a writer's own code
+// cannot have skipped this one. See tools/lib/trust31-set.mjs for why.
+export function checkWriterLeavesSet(ctx, writer) {
+  const { report, root } = ctx;
+  const where = `--writer ${writer}`;
+  const unaskable = unaskableRoot(root);
+  if (unaskable) {
+    report.error(where, `the tree cannot be compared with HEAD: ${unaskable}`);
+    return;
+  }
+  let entries;
+  try {
+    entries = entriesAt(root, "HEAD");
+  } catch (e) {
+    report.error(where, `TRUST-31's set cannot be read at HEAD: ${e.message}`);
+    return;
+  }
+  const paths = setPathsAmong(changesSinceHead(root).map((c) => c.file), entries);
+  if (paths.length) report.error(where, refusal(paths, "this tree"));
+}
+
 export function checkModerationWriter(ctx, { pinRoot = REPO_ROOT } = {}) {
   const { report, root } = ctx;
   const where = "--writer moderation";
@@ -3358,12 +3398,7 @@ export function checkModerationWriter(ctx, { pinRoot = REPO_ROOT } = {}) {
     report.error(where, `the tree cannot be compared with HEAD: ${unaskable}`);
     return;
   }
-  const changes = [];
-  const diff = gitAt(root, ["diff", "--no-renames", "--name-status", "-z", "HEAD", "--"]).split("\0").filter((x) => x !== "");
-  for (let i = 0; i + 1 < diff.length; i += 2) changes.push({ status: diff[i], file: diff[i + 1] });
-  for (const f of gitAt(root, ["ls-files", "--others", "--exclude-standard", "-z"]).split("\0").filter(Boolean)) {
-    changes.push({ status: "A", file: f });
-  }
+  const changes = changesSinceHead(root);
   const touched = changes.filter((c) => c.status === "A" || c.status === "M");
   let pin;
   try {
@@ -3511,6 +3546,7 @@ export async function runValidation(opts) {
   checkTreeModes(ctx);
   checkRecordStrings(ctx);
   checkOperatorPasskeys(ctx);
+  if (opts.writer) checkWriterLeavesSet(ctx, opts.writer);
   if (opts.writer === "moderation") checkModerationWriter(ctx);
 
   checkRecords(ctx, { plugins: usable }, records);

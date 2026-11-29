@@ -575,6 +575,13 @@ jobs:
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node --test bot/tests/signer-verdict.test.mjs
 
+      # tools/lib/trust31-set.mjs and validate.mjs --writer: a bot commit into
+      # TRUST-31's set is refused before and after `git commit` (contract
+      # 6.43.0). Real git repositories; no network.
+      - name: A bot commit into TRUST-31's set is refused
+        if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
+        run: node --test bot/tests/trust31-set.test.mjs
+
       # tools/run-watchdog.mjs, `run-watchdog.yml`'s verdict: is a run
       # unfinished for more than 30 minutes (age decides, never status), has a
       # scheduled workflow gone silent past its bound, and the canary that

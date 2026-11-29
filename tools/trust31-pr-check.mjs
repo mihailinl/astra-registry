@@ -72,10 +72,10 @@ import fs from "node:fs";
 
 import { cleanEnv } from "./lib/git-env.mjs";
 
-/** The registry's copy of TRUST-31's list. */
-export const SET_FILE = "bot/tests/code-paths.test.mjs";
-/** The contract's token file, and the member that carries the set's digest. */
-export const TOKEN_FILE = "schema/contract-tokens-v1.json";
+/** The registry's copy of TRUST-31's list, and the contract's token file (tools/lib/trust31-set.mjs). */
+export { SET_FILE, TOKEN_FILE } from "./lib/trust31-set.mjs";
+import { SET_FILE, TOKEN_FILE } from "./lib/trust31-set.mjs";
+/** The member that carries the set's digest. */
 export const TOKEN_MEMBER = "trust31_tracked_set_sha256";
 /** Since contract 6.43.0: the trust root's list in SET_FILE, and the member carrying its digest. */
 export const ROOT_LIST = "ROOT";
@@ -107,112 +107,13 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
-/** A refusal to answer: exit 2, and never a verdict. */
-export class CannotRead extends Error {}
-
-// ── the set ─────────────────────────────────────────────────────────────────
-
-/**
- * `ENTRIES` out of the text of `bot/tests/code-paths.test.mjs`, as data. The
- * text is never run: it is the pull request's.
- *
- * A list here is `const NAME = [` up to its `]`, holding quoted strings,
- * comments, commas and `...OTHER` where OTHER is such a list in the same
- * text. Anything else is refused, because a member this reader skipped would
- * be an entry the digest silently lacks.
- */
-export function parseEntries(source, name = "ENTRIES") {
-  const open = new Set();
-  const list = (id) => {
-    if (open.has(id)) throw new CannotRead(`${SET_FILE}: \`${id}\` spreads itself`);
-    const found = [...source.matchAll(new RegExp(`^(?:export )?const ${id.replace(/\$/g, "\\$")} = \\[`, "gm"))];
-    if (found.length !== 1) {
-      throw new CannotRead(`${SET_FILE}: ${found.length} declarations of \`const ${id} = [\` at the start of a line, and this reader needs exactly one`);
-    }
-    open.add(id);
-    const out = [];
-    let i = found[0].index + found[0][0].length;
-    const where = () => `line ${source.slice(0, i).split("\n").length}`;
-    for (;;) {
-      const c = source[i];
-      if (c === undefined) throw new CannotRead(`${SET_FILE}: \`${id}\` never closes`);
-      if (c === "]") break;
-      if (c === "," || /\s/.test(c)) { i += 1; continue; }
-      if (source.startsWith("//", i)) {
-        const end = source.indexOf("\n", i);
-        if (end < 0) throw new CannotRead(`${SET_FILE}: \`${id}\` never closes`);
-        i = end;
-        continue;
-      }
-      if (source.startsWith("/*", i)) {
-        const end = source.indexOf("*/", i + 2);
-        if (end < 0) throw new CannotRead(`${SET_FILE}: a comment in \`${id}\` never closes`);
-        i = end + 2;
-        continue;
-      }
-      if (c === '"' || c === "'") {
-        const end = source.indexOf(c, i + 1);
-        const value = end < 0 ? "\n" : source.slice(i + 1, end);
-        if (/[\\\n]/.test(value)) throw new CannotRead(`${SET_FILE}: a string in \`${id}\` at ${where()} is not a plain one`);
-        out.push(value);
-        i = end + 1;
-        continue;
-      }
-      if (source.startsWith("...", i)) {
-        const other = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(source.slice(i + 3));
-        if (!other) throw new CannotRead(`${SET_FILE}: \`${id}\` spreads something that is not a name, at ${where()}`);
-        out.push(...list(other[0]));
-        i += 3 + other[0].length;
-        continue;
-      }
-      throw new CannotRead(
-        `${SET_FILE}: \`${id}\` holds something at ${where()} that is neither a quoted path nor a spread of a list ` +
-        "in the same file, so the set cannot be read as data");
-    }
-    open.delete(id);
-    return out;
-  };
-  const entries = list(name);
-  const problems = entryProblems(entries);
-  if (problems.length) throw new CannotRead(`${SET_FILE}: ${problems.join("; ")}`);
-  return entries;
-}
-
-const SEGMENT = /^[A-Za-z0-9._-]+$/;
-
-/** The grammar `bot/tests/code-paths.test.mjs` states for an entry, and no entry twice. */
-export function entryProblems(entries) {
-  const problems = [];
-  if (!entries.length) problems.push("the set is empty");
-  const seen = new Set();
-  for (const e of entries) {
-    const segments = entryPath(e).split("/");
-    if (!segments.every((s) => SEGMENT.test(s) && s !== "." && s !== "..")) problems.push(`${JSON.stringify(e)} is not a literal path`);
-    if (seen.has(entryPath(e))) problems.push(`${JSON.stringify(e)} is in the set twice`);
-    seen.add(entryPath(e));
-  }
-  return problems;
-}
-
-/** The path git is asked for: the entry, less the `/` that marks a directory. */
-export const entryPath = (entry) => entry.replace(/\/$/, "");
-
-/** Sorted by BYTES. A locale's order puts `.github/` after `bot/` and moves the digest. */
-export const sortEntries = (entries) =>
-  [...entries].sort((a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8")));
-
-/** `tracked_set_sha256`: every entry followed by a newline, the last one too. */
-export const setDigest = (entries) => sha256(sortEntries(entries).map((e) => `${e}\n`).join(""));
-
-/**
- * Is this path at or beneath the entry? By path component, for both kinds of
- * entry: git resolves `bot/ingest.mjs` to that path and to nothing else, so
- * `bot/ingest.mjs.bak` is outside, and `bot/library/x` is outside `bot/lib/`.
- */
-export function covers(entry, p) {
-  const at = entryPath(entry);
-  return p === at || p.startsWith(`${at}/`);
-}
+// The set's reader, its grammar and its recipe live in tools/lib/trust31-set.mjs
+// since contract 6.43.0, because the bot's writers refuse a commit into the
+// set with the same reading (F1). Re-exported here, where they were.
+export {
+  CannotRead, covers, entryPath, entryProblems, parseEntries, setDigest, sortEntries,
+} from "./lib/trust31-set.mjs";
+import { CannotRead, covers, entryPath, parseEntries, setDigest, sortEntries } from "./lib/trust31-set.mjs";
 
 // ── the tree ────────────────────────────────────────────────────────────────
 
