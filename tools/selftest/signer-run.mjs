@@ -1116,8 +1116,9 @@ export async function run() {
   //   * `signRun` (tools/signer/run.mjs) names either the head's own trailer
   //     (an `unchanged` or `carry` catalogue) or this run's Source-Commit (a
   //     `changed` or `resign` one), and nothing else;
-  //   * the Source-Commit is main's head when the run starts (sign.yml's
-  //     `ref: main` checkout, the second test below), runs are serialised
+  //   * the Source-Commit is the run's own commit, `github.sha`, which is
+  //     `main`'s head when the run was created (sign.yml's checkout since
+  //     contract 6.43.0, the second test below), runs are serialised
   //     (repo-rules.mjs, "every publishing job is serialised"), and `main` is
   //     never rewritten (ROLL-5), so each run's Source-Commit descends from
   //     the last run's, and that from the trailer the last run wrote.
@@ -1664,20 +1665,24 @@ export async function run() {
       "TRUST-31 asks about the commit whose sign.yml runs; without it a real-key run refuses to start");
   });
 
-  await test("the Source-Commit sign.yml hands the signer is main's head at run start, which the equal-serial lineage above rests on", () => {
-    // `signRun` writes this run's Source-Commit as a re-signed catalogue's
-    // Index-Source-Commit, so the lineage holds only while that commit
-    // descends from the last run's. `ref: main` is what makes it so; the
-    // workflow's own comment says why `github.sha` is not used (on a
-    // `workflow_run` it is the head the TRIGGERING run saw), and nothing held
-    // that comment to the file until this.
+  await test("the Source-Commit sign.yml hands the signer is the run's own commit, the one the deployment rule approves (6.43.0)", () => {
+    // Contract 6.43.0, "The service gates the key's environment": the
+    // deployment protection rule on environment `publish` approves the run's
+    // commit, so the code that runs with the key has to be that commit
+    // (`github.sha`), never `main` as the job finds it, where a commit landed
+    // after the approval would run unapproved. It is also what the lineage
+    // above rests on: `github.sha` is `main`'s head when the run was created
+    // (on `workflow_run` too: the default branch's last commit), runs are
+    // serialised, and `main` only moves forward. A run that finds itself
+    // behind the served Index-Source-Commit is refused by TRUST-43a in signRun.
     const text = fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "sign.yml"), "utf8");
     assertEqual(sourceCommitProblems(text).join("; "), "",
-      "sign.yml's publish job no longer signs at main's head, so a re-sign can name a commit that does not descend " +
-      "from the served Index-Source-Commit, which TRUST-43a (3.5.0) holds");
-    // And the check refuses the two ways it could stop being true.
+      "sign.yml's publish job no longer signs the run's own commit, so the key can run code the deployment rule " +
+      "did not approve (TRUST-31, 6.43.0)");
+    // And the check refuses the ways it could stop being true.
     const doctored = [
-      ["a checkout of the event's commit", text.replace(/(\n\s+ref:\s*)main(\s*\n)/, "$1${{ github.sha }}$2")],
+      ["a checkout of main as the job finds it", text.replace(/(\n {10}ref:\s*)\$\{\{ github\.sha \}\}(\s*\n {10}fetch-depth: 0\n\n {6}- uses: actions\/setup-node)/, "$1main$2")],
+      ["a checkout of the triggering run's head", text.replace(/(\n {10}ref:\s*)\$\{\{ github\.sha \}\}(\s*\n {10}fetch-depth: 0\n\n {6}- uses: actions\/setup-node)/, "$1${{ github.event.workflow_run.head_sha }}$2")],
       ["a Source-Commit from the triggering run",
         text.replace('--source-commit "${{ steps.source.outputs.sha }}"', '--source-commit "${{ github.event.workflow_run.head_sha }}"')],
     ];
@@ -1689,10 +1694,10 @@ export async function run() {
 }
 
 /**
- * Why sign.yml's `publish` job would sign at something other than main's head
- * at run start, or nothing: one checkout, of `ref: main`; a `source` step
- * after it that reads `git rev-parse HEAD`; and that step's output as the only
- * `--source-commit`.
+ * Why sign.yml's `publish` job would sign at something other than the run's
+ * own commit, or nothing: one checkout, of `ref: ${{ github.sha }}`; a
+ * `source` step after it that reads `git rev-parse HEAD`; and that step's
+ * output as the only `--source-commit`.
  */
 function sourceCommitProblems(src) {
   const start = src.search(/^ {2}publish:\s*$/m);
@@ -1704,7 +1709,7 @@ function sourceCommitProblems(src) {
   const problems = [];
   const checkouts = steps.filter((s) => /^ {6}- uses:\s*actions\/checkout@/.test(s));
   if (checkouts.length !== 1) problems.push(`the publish job has ${checkouts.length} checkout step(s), not one`);
-  else if (!/^\s+ref:\s*main\s*$/m.test(checkouts[0])) problems.push("its checkout is not `ref: main`");
+  else if (!/^\s+ref:\s*\$\{\{ github\.sha \}\}\s*$/m.test(checkouts[0])) problems.push("its checkout is not `ref: ${{ github.sha }}`");
   const source = steps.find((s) => /^\s+id:\s*source\s*$/m.test(s));
   if (!source) problems.push("no step has `id: source`");
   else {

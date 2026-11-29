@@ -88,8 +88,8 @@ on:
   schedule:
     - cron: '23 * * * *'
 
-  # No inputs. There is nothing to aim a signer run at: it reads main's head
-  # and decides. An input here would be a way to ask for a different answer.
+  # No inputs. There is nothing to aim a signer run at: it reads its own
+  # commit, main's head when the run was created, and decides. An input here would be a way to ask for a different answer.
   workflow_dispatch:
 
 # One signer in flight at a time, and never cancelled. Two runs racing would
@@ -157,23 +157,28 @@ jobs:
       # signed, not whatever `main` says by the time that job starts.
       source_commit: ${{ steps.source.outputs.sha }}
     steps:
-      # main's head at run start, with the whole history: D3's serials are
+      # The run's own commit, with the whole history: D3's serials are
       # `rev-list --count` and a shallow clone counts what it was given, which
       # would publish serial 1 over a catalogue at 46.
       #
-      # `ref: main` and not `github.sha`, because on a `workflow_run` event
-      # `github.sha` is the head the TRIGGERING run saw. The signer signs what
-      # `main` says now — including the commit that triggering run just made.
+      # `github.sha` and never `main` at the job's start (contract 6.43.0, "The
+      # service gates the key's environment"): the deployment protection rule
+      # on environment `publish` approves THIS commit, and the code that runs
+      # with the key has to be the code it approved. Until 6.43.0 this read
+      # `ref: main`, so that a `workflow_run` signed the commit its triggering
+      # run had just made; that commit now gets its own run, the `push` to
+      # `main` it was, and a commit that lands while this run waits is the next
+      # run's. Every event this file takes runs the workflow at the same commit.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
-      - name: The Source-Commit is main's head at run start
+      - name: The Source-Commit is the run's own commit, the one the deployment rule approved
         id: source
         run: |
           set -euo pipefail
