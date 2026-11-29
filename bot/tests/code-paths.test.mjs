@@ -337,10 +337,18 @@ export function inSet(p) {
 // Three parts, and each is derived below, not trusted:
 //   * `.github/workflows/sign.yml`;
 //   * the transitive local-import closure of what its `publish` job runs,
-//     `tools/signer/run.mjs` (78 files), which holds `bot/lib/operator-act.mjs`'s
-//     own closure (66), the verifier of the owner's acts;
-//   * `bot/lib/operator-passkeys.json`, the pin that verifier reads by literal
-//     path (`PIN_REL`), which no import reaches.
+//     `tools/signer/run.mjs` (79 files), which holds `bot/lib/operator-act.mjs`'s
+//     own closure, the verifier of the owner's acts;
+//   * DATA_ROOT: data files a root module reads by literal path, which no
+//     import reaches, so the closure canary would otherwise drop them. Each
+//     is named in DATA_READERS with the module that reads it.
+
+/** Root data files (review F6): merged into ROOT, each read by literal path by the module DATA_READERS names. */
+export const DATA_ROOT = [
+  "bot/lib/operator-passkeys.json",
+  "policy/first-party.json",
+];
+
 export const ROOT = [
   ".github/workflows/sign.yml",
   "bot/baseline.mjs",
@@ -366,7 +374,6 @@ export const ROOT = [
   "bot/lib/names.mjs",
   "bot/lib/oidc.mjs",
   "bot/lib/operator-act.mjs",
-  "bot/lib/operator-passkeys.json",
   "bot/lib/ownership.mjs",
   "bot/lib/policy.mjs",
   "bot/lib/policy/comment.mjs",
@@ -409,6 +416,7 @@ export const ROOT = [
   "tools/lib/tags.mjs",
   "tools/lib/time.mjs",
   "tools/lib/tree-modes.mjs",
+  "tools/lib/trust31-set.mjs",
   "tools/lib/zip.mjs",
   "tools/served-set/main-vs-signed.mjs",
   "tools/served-set/provenance.mjs",
@@ -422,14 +430,18 @@ export const ROOT = [
   "tools/signer/run.mjs",
   "tools/testkeys/regenerate.mjs",
   "tools/validate.mjs",
+  ...DATA_ROOT,
 ];
 
 /** The workflow whose `publish` job holds the index signing key. */
 export const SIGN_WORKFLOW = ".github/workflows/sign.yml";
 /** The verifier of the owner's acts, whose closure the root holds. */
 export const ACT_VERIFIER = "bot/lib/operator-act.mjs";
-/** Root files no import reaches, each read by literal path from a root module. */
-export const ROOT_DATA = Object.freeze({ "bot/lib/operator-passkeys.json": ACT_VERIFIER });
+/** Who reads each DATA_ROOT file by literal path; the canary holds the reader in the closure and naming the file. */
+export const DATA_READERS = Object.freeze({
+  "bot/lib/operator-passkeys.json": ACT_VERIFIER,
+  "policy/first-party.json": "tools/lib/first-party.mjs",
+});
 
 /** SHA-256 of each line followed by a newline, lines sorted by bytes: the form both token digests take. */
 export function listDigest(lines) {
@@ -1561,11 +1573,12 @@ function derivedRoot() {
     "and adding one is a contract MINOR that roots its closure");
   const { modules, missing } = importClosure([...runs, ACT_VERIFIER]);
   assert.deepEqual(missing, [], `the signer imports files that are not on the tree: ${missing.join(", ")}`);
-  for (const [pin, reader] of Object.entries(ROOT_DATA)) {
+  assert.deepEqual(Object.keys(DATA_READERS).sort(), [...DATA_ROOT].sort(), "every DATA_ROOT file names its reader, and only those");
+  for (const [pin, reader] of Object.entries(DATA_READERS)) {
     assert.ok(modules.includes(reader), `${pin} is rooted as ${reader}'s pin, and ${reader} is no longer in the closure`);
     assert.ok(read(reader).includes(`"${pin}"`), `${reader} no longer names ${pin} by literal path`);
   }
-  return { runs, modules, all: [SIGN_WORKFLOW, ...modules, ...Object.keys(ROOT_DATA)] };
+  return { runs, modules, all: [SIGN_WORKFLOW, ...modules, ...DATA_ROOT] };
 }
 
 test("the trust root is exact files, inside the set, on the tree", () => {
@@ -1607,6 +1620,49 @@ test("canary: every file the signing job loads, and the act verifier's closure, 
   const act = importClosure([ACT_VERIFIER]).modules;
   assert.deepEqual(act.filter((f) => !rooted.has(f)), []);
   console.log(`root  derived: ${modules.length} modules from ${runs.join(", ")} and ${ACT_VERIFIER} (${act.length}), plus ${all.length - modules.length} more`);
+});
+
+// Paths a root module that imports child_process names as a quoted `.mjs`
+// literal, or after `node ` in a string, and never runs. The scanner is leg
+// (b)'s and over-inclusive on purpose (spawnedScripts); each row says why the
+// path is not a child, and dies when the module stops naming it.
+const NOT_SPAWNED = new Map([
+  ["tools/build-revocations.mjs", { by: "tools/lib/revocations.mjs", why: "named in an error message telling a maintainer what to run" }],
+]);
+/** Executables a root module names literally as the first argument of a child_process call. */
+const ROOT_BINARIES = new Set(["git", "gh"]);
+
+test("canary: the signing job's code starts no node child outside the root, and no binary but git and gh", () => {
+  const { modules } = derivedRoot();
+  const rooted = new Set(ROOT);
+  const spawning = modules.filter((rel) => /child_process/.test(read(rel)));
+  const children = new Map();
+  const note = (p, by) => { if (!children.has(p)) children.set(p, new Set()); children.get(p).add(by); };
+  for (const p of spawnedScripts(spawning)) note(p, "(a quoted literal)");
+  const binaries = new Map();
+  for (const rel of spawning) {
+    const src = read(rel);
+    for (const m of src.matchAll(/["'`]node\s+(?:--[\w-]+(?:=\S+)?\s+)*([\w./-]+\.mjs)/g)) if (present(m[1])) note(m[1], rel);
+    for (const m of src.matchAll(/\b(?:execFileSync|execFile|spawnSync|spawn|execSync|exec|fork)\(\s*(["'])([^"']+)\1/g)) {
+      if (!binaries.has(m[2])) binaries.set(m[2], new Set());
+      binaries.get(m[2]).add(rel);
+    }
+  }
+  const outside = [...children.keys()].filter((p) => !rooted.has(p) && !NOT_SPAWNED.has(p)).sort();
+  assert.deepEqual(outside, [],
+    `code that runs with the index signing key can start node scripts the trust root does not name: ${outside.join(", ")}. ` +
+    "A child runs with the job's environment, key included. Root it (a contract MINOR), or, if the path is only named, " +
+    "say why in NOT_SPAWNED");
+  for (const [p, { by }] of NOT_SPAWNED) {
+    assert.ok(present(by) && read(by).includes(p), `NOT_SPAWNED names ${p} for ${by}, which no longer names it; delete the row`);
+  }
+  const strange = [...binaries.keys()].filter((b) => !ROOT_BINARIES.has(b)).sort();
+  assert.deepEqual(strange, [], `root code starts ${strange.map((b) => `${b} (${[...binaries.get(b)].join(", ")})`).join("; ")}`);
+  assert.ok(binaries.has("git"), "the scan found no git call in the signer's code, so it is reading nothing");
+  // The manifest probe is the one binary started by a variable, from its compiled path (bot/lib/probe.mjs).
+  assert.ok(spawning.includes("bot/lib/probe.mjs"));
+  console.log(`root  children: ${[...binaries.keys()].sort().join(", ")} and the manifest probe; ${spawning.length} spawning modules, ` +
+    `${children.size} node path(s) named, ${NOT_SPAWNED.size} of them declared not run`);
 });
 
 test("canary: a new import into the signer is red until it is rooted", () => {
