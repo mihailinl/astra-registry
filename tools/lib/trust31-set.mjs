@@ -30,10 +30,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// git through the signer's helpers (cleanEnv, no shell). This module starts no
+// git through git-env's gitBytes (cleanEnv, no shell). This module starts no
 // child of its own, so code-paths.test.mjs's spawn scanner does not read the
 // SET_FILE literal below as a script it runs.
-import { blobAt, gitText } from "../signer/git.mjs";
+import { gitBytes } from "./git-env.mjs";
 
 /** The registry's copy of TRUST-31's list, and the contract's token file. */
 export const SET_FILE = "bot/tests/code-paths.test.mjs";
@@ -156,30 +156,44 @@ export function setPathsAmong(files, entries) {
   return files.filter((f) => f === SET_FILE || f === TOKEN_FILE || entries.some((e) => covers(e, f))).sort();
 }
 
-const git = (root, args) => gitText(args, { root });
+const git = (root, args) => gitBytes(args, { root }).trimEnd();
 
-/** The set as `treeish` carries it, read out of git objects. */
+/**
+ * The set as `treeish` carries it, read out of git objects. Null when the tree
+ * has no SET_FILE at all: such a tree is not this registry (a fixture), and
+ * there is no set to keep. This registry's `main` always carries it, and a bot
+ * commit that removes it is refused, because the refusal reads the parent.
+ * A SET_FILE that is there and does not read is a CannotRead, never a pass.
+ */
 export function entriesAt(root, treeish) {
-  let source = null;
-  try {
-    source = blobAt({ root, ref: treeish, path: SET_FILE });
-  } catch { /* said below */ }
-  if (source === null) throw new CannotRead(`${SET_FILE} is not in ${treeish}, so the set cannot be read there`);
-  return parseEntries(source);
+  const listed = gitBytes(["ls-tree", "--name-only", treeish, "--", SET_FILE], { root }).trim();
+  if (listed !== SET_FILE) return null;
+  return parseEntries(gitBytes(["show", `${treeish}:${SET_FILE}`], { root }));
 }
 
-/** The set as the checkout this code runs from carries it: for a writer whose target is another tree (a test's toy repository). */
+/**
+ * The set as the checkout this code runs from carries it: for a writer whose
+ * target is another tree (a test's toy repository). Null when the checkout has
+ * no SET_FILE at all; see `entriesAt`.
+ */
 export function entriesBesideMe() {
   const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-  return parseEntries(fs.readFileSync(path.join(here, SET_FILE), "utf8"));
+  const file = path.join(here, SET_FILE);
+  return fs.existsSync(file) ? parseEntries(fs.readFileSync(file, "utf8")) : null;
 }
 
-/** The set paths commit `rev` writes, judged by the set of its first parent unless `entries` is given. */
-export function setPathsInCommit(root, rev, { entries = null } = {}) {
+/**
+ * The set paths commit `rev` writes, judged by the set of its first parent
+ * unless `entries` is given. `noSet` is true when there was no set to judge by
+ * (entries null: see `entriesAt`).
+ */
+export function setPathsInCommit(root, rev, { entries } = {}) {
   const commit = git(root, ["rev-parse", "--verify", `${rev}^{commit}`]).trim();
   const parent = git(root, ["rev-parse", "--verify", `${commit}^1`]).trim();
+  const set = entries === undefined ? entriesAt(root, parent) : entries;
+  if (set === null) return { commit, parent, paths: [], noSet: true };
   const files = git(root, ["diff-tree", "-r", "--no-renames", "--name-only", "-z", parent, commit]).split("\0").filter(Boolean);
-  return { commit, parent, paths: setPathsAmong(files, entries ?? entriesAt(root, parent)) };
+  return { commit, parent, paths: setPathsAmong(files, set), noSet: false };
 }
 
 /** Why a bot commit is refused, one sentence; shared by both askings. */
@@ -194,7 +208,11 @@ export function main(argv = process.argv.slice(2), { root = process.cwd(), write
     return 2;
   }
   try {
-    const { commit, paths } = setPathsInCommit(root, argv[1]);
+    const { commit, paths, noSet } = setPathsInCommit(root, argv[1]);
+    if (noSet) {
+      write(`ok    commit ${commit}: its parent carries no ${SET_FILE}, so there is no set to keep\n`);
+      return 0;
+    }
     if (paths.length) {
       write(`::error title=TRUST-31 set::${refusal(paths, `commit ${commit}`)}\n`);
       return 1;

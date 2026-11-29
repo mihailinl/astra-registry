@@ -1100,7 +1100,7 @@ export function run({
     // limits are; it is the tree the run started from.
     let intoSet = [];
     try {
-      intoSet = setPathsInCommit(root, "HEAD", { entries: entriesBesideMe() }).paths;
+      intoSet = setPathsInCommit(root, "HEAD", { entries: entriesBesideMe() ?? undefined }).paths;
     } catch (err) {
       attemptFailed(err);
     }

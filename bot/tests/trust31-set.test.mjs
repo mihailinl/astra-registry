@@ -112,17 +112,32 @@ test("--refuse-commit judges by the parent's set, so a commit cannot shrink the 
   assert.deepEqual(paths, [SET_FILE, "tools/signer/run.mjs"]);
 });
 
-test("--refuse-commit: no set to read, or no commit, is exit 2 and never a pass", () => {
+test("--refuse-commit: a set that does not read, or no commit, is exit 2; a tree with no set file has none to keep", () => {
   const r = registry();
-  r.git("rm", "-q", SET_FILE);
-  r.git("commit", "-q", "-m", "no set");
+  r.write(SET_FILE, "export const ENTRIES = [...compute()];\n");
+  r.git("commit", "-q", "-am", "an unreadable set");
   r.write("state/seen.json", "{\"x\":2}\n");
-  r.git("commit", "-q", "-am", "a record over a tree with no set");
+  r.git("commit", "-q", "-am", "a record over a tree whose set does not read");
   let said = "";
   assert.equal(main(["--refuse-commit", "HEAD"], { root: r.root, write: (s) => { said += s; } }), 2);
   assert.match(said, /cannot be read/);
   assert.equal(main(["--refuse-commit", "nope"], { root: r.root, write: () => {} }), 2);
   assert.equal(main([], { root: r.root, write: () => {} }), 2);
+
+  // No SET_FILE at the parent at all: not this registry (a fixture), nothing to keep.
+  const bare = registry();
+  bare.git("rm", "-q", SET_FILE);
+  bare.git("commit", "-q", "-m", "no set");
+  bare.write("tools/signer/run.mjs", "// anything\n");
+  bare.git("commit", "-q", "-am", "a commit over a tree with no set");
+  let note = "";
+  assert.equal(main(["--refuse-commit", "HEAD"], { root: bare.root, write: (s) => { note += s; } }), 0);
+  assert.match(note, /carries no bot\/tests\/code-paths\.test\.mjs, so there is no set to keep/);
+  // But the commit that REMOVES it is judged by the parent that had it.
+  const removing = registry();
+  removing.git("rm", "-q", SET_FILE);
+  removing.git("commit", "-q", "-m", "remove the set");
+  assert.equal(main(["--refuse-commit", "HEAD"], { root: removing.root, write: () => {} }), 1);
 });
 
 test("the set beside this file is this repository's, and names the signer", () => {

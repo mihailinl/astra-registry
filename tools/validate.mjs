@@ -110,7 +110,7 @@ import {
   revokedRecordProblems,
 } from "../bot/lib/operator-act.mjs";
 import { cleanEnv } from "./lib/git-env.mjs";
-import { entriesAt, refusal, setPathsAmong } from "./lib/trust31-set.mjs";
+import { entriesBesideMe, refusal, setPathsAmong } from "./lib/trust31-set.mjs";
 import { execFileSync } from "node:child_process";
 
 // `tools/lib/platform.mjs`'s table, not a copy of it. Until 2026-09-22 these
@@ -3365,7 +3365,9 @@ function changesSinceHead(root) {
 // ── a bot writer leaves TRUST-31's set alone (contract 6.43.0) ──────────────
 //
 // Any `--writer`: the tree a bot job is about to commit may not add, change
-// or delete a path in TRUST-31's set, read from HEAD's copy of the list. A
+// or delete a path in TRUST-31's set, read beside this file, as the tree
+// rule's limits are: in a bot job that is HEAD's copy, the checkout this
+// validator runs from, and a working tree that edits it is refused below. A
 // bot job pushes to `main` with no pull request, and a set change since
 // 6.43.0 goes live on the service's acknowledgement of a reviewed merge. The
 // same refusal is asked again of the commit itself, after `git commit`
@@ -3381,11 +3383,12 @@ export function checkWriterLeavesSet(ctx, writer) {
   }
   let entries;
   try {
-    entries = entriesAt(root, "HEAD");
+    entries = entriesBesideMe();
   } catch (e) {
-    report.error(where, `TRUST-31's set cannot be read at HEAD: ${e.message}`);
+    report.error(where, `TRUST-31's set cannot be read: ${e.message}`);
     return;
   }
+  if (entries === null) return; // a checkout that is not this registry carries no set to keep
   const paths = setPathsAmong(changesSinceHead(root).map((c) => c.file), entries);
   if (paths.length) report.error(where, refusal(paths, "this tree"));
 }

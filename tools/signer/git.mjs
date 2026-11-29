@@ -27,29 +27,12 @@
 // is wanted everywhere else — a sha, a count and a log line all arrive with a
 // newline nobody means.
 
+// gitBytes lives in tools/lib/git-env.mjs since contract 6.43.0, beside the
+// cleanEnv it runs under, so tools/lib/ can run git without reaching into the
+// signer (tools/lib/trust31-set.mjs). Re-exported here, where it was.
 import { execFileSync } from "node:child_process";
-import { cleanEnv } from "../lib/git-env.mjs";
-
-/**
- * Run git in `root` and return its stdout exactly as git wrote it. Throws, with
- * git's own stderr in the message, on any non-zero exit.
- *
- * @param {string[]} args
- * @param {{root: string, maxBuffer?: number}} opts
- */
-export function gitBytes(args, { root, maxBuffer = 64 * 1024 * 1024 } = {}) {
-  try {
-    return execFileSync("git", ["-C", root, ...args], {
-      encoding: "utf8",
-      maxBuffer,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: cleanEnv(),
-    });
-  } catch (e) {
-    const stderr = String(e?.stderr ?? "").trim();
-    throw new Error(`git ${args.join(" ")} failed in ${root}: ${stderr || e?.message || "no output"}`);
-  }
-}
+import { cleanEnv, gitBytes } from "../lib/git-env.mjs";
+export { gitBytes };
 
 /** The same, trimmed: a sha, a count, a list of log lines. */
 export function gitText(args, opts) {
