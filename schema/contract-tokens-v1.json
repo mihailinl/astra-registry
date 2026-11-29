@@ -1,6 +1,6 @@
 {
   "contract_version": "6.43.0",
-  "source_commit": "fcd06c03b9a4484aa775af577d0fd5564a7192f3",
+  "source_commit": "5cd0c382b4a20a2f9c38b31980f28f8d04c00d0b",
   "source_file": "astra-plugins-ops dev/server-registry-contract.md",
   "generated_by": "astra-plugins-ops tools/contract-tokens.mjs (registry plan RC-R2-1)",
   "readme": [
@@ -8267,7 +8267,7 @@
     "tests/results/"
   ],
   "trust31_tracked_set_sha256": "c50e27de3de2706ee707304382aca62552c0c8498ab3c1cc2d606e42784e4047",
-  "trust31_root_set_sha256": "959aeb07f7ca180020ef341de7d3133f9f422105fcef965e78a057b227f38668",
+  "trust31_root_set_sha256": "77e6dd0c873fcaf3c7e44b5a0695bea879f28f5018c0020501d3b1bb9b4cfa9f",
   "pending": [
     {
       "id": "report_outcome_codes",
