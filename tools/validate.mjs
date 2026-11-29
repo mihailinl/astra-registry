@@ -3371,7 +3371,7 @@ function changesSinceHead(root) {
 // bot job pushes to `main` with no pull request, and a set change since
 // 6.43.0 goes live on the service's acknowledgement of a reviewed merge. The
 // same refusal is asked again of the commit itself, after `git commit`
-// (tools/lib/trust31-set.mjs --refuse-commit), where a writer's own code
+// (tools/lib/trust31-refuse.mjs --refuse-commit), where a writer's own code
 // cannot have skipped this one. See tools/lib/trust31-set.mjs for why.
 export function checkWriterLeavesSet(ctx, writer) {
   const { report, root } = ctx;

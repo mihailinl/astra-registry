@@ -1,7 +1,9 @@
-#!/usr/bin/env node
-// TRUST-31's set as data, and the refusal of a bot commit into it.
+// TRUST-31's set as data, and what a bot commit into it is refused for.
 //
-//   node tools/lib/trust31-set.mjs --refuse-commit <rev>    exit 1 when <rev> changes a set path
+// The refusal of a commit, which runs git, is tools/lib/trust31-refuse.mjs.
+// This module starts no child process: validate.mjs (trust root) imports it,
+// and code-paths.test.mjs's spawn scanner reads every quoted script path in a
+// module that does as a script it may run, the SET_FILE literal below included.
 //
 // The set is `ENTRIES` in `bot/tests/code-paths.test.mjs`, the registry's copy
 // of the contract's fenced block, held to `trust31_tracked_set_sha256` there.
@@ -19,8 +21,9 @@
 // change what the next bot run executes with nobody reading it. No bot job
 // writes one when it works (code-paths.test.mjs (a)), so the refusal costs
 // nothing on an honest run. It is asked twice: by `validate.mjs --writer`
-// before the commit, of the working tree against HEAD, and by this command
-// after it, of the commit against its parent, next to `tree-modes.mjs HEAD`.
+// before the commit, of the working tree against HEAD, and by
+// trust31-refuse.mjs after it, of the commit against its parent, next to
+// `tree-modes.mjs HEAD`.
 // The set is read from the PARENT, the tree the run started from, so a commit
 // cannot shrink the set it is judged by; the set's two definition files are
 // refused as well, for the same reason.
@@ -28,12 +31,8 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
-// git through git-env's gitBytes (cleanEnv, no shell). This module starts no
-// child of its own, so code-paths.test.mjs's spawn scanner does not read the
-// SET_FILE literal below as a script it runs.
-import { gitBytes } from "./git-env.mjs";
 
 /** The registry's copy of TRUST-31's list, and the contract's token file. */
 export const SET_FILE = "bot/tests/code-paths.test.mjs";
@@ -156,21 +155,6 @@ export function setPathsAmong(files, entries) {
   return files.filter((f) => f === SET_FILE || f === TOKEN_FILE || entries.some((e) => covers(e, f))).sort();
 }
 
-const git = (root, args) => gitBytes(args, { root }).trimEnd();
-
-/**
- * The set as `treeish` carries it, read out of git objects. Null when the tree
- * has no SET_FILE at all: such a tree is not this registry (a fixture), and
- * there is no set to keep. This registry's `main` always carries it, and a bot
- * commit that removes it is refused, because the refusal reads the parent.
- * A SET_FILE that is there and does not read is a CannotRead, never a pass.
- */
-export function entriesAt(root, treeish) {
-  const listed = gitBytes(["ls-tree", "--name-only", treeish, "--", SET_FILE], { root }).trim();
-  if (listed !== SET_FILE) return null;
-  return parseEntries(gitBytes(["show", `${treeish}:${SET_FILE}`], { root }));
-}
-
 /**
  * The set as the checkout this code runs from carries it: for a writer whose
  * target is another tree (a test's toy repository). Null when the checkout has
@@ -182,47 +166,9 @@ export function entriesBesideMe() {
   return fs.existsSync(file) ? parseEntries(fs.readFileSync(file, "utf8")) : null;
 }
 
-/**
- * The set paths commit `rev` writes, judged by the set of its first parent
- * unless `entries` is given. `noSet` is true when there was no set to judge by
- * (entries null: see `entriesAt`).
- */
-export function setPathsInCommit(root, rev, { entries } = {}) {
-  const commit = git(root, ["rev-parse", "--verify", `${rev}^{commit}`]).trim();
-  const parent = git(root, ["rev-parse", "--verify", `${commit}^1`]).trim();
-  const set = entries === undefined ? entriesAt(root, parent) : entries;
-  if (set === null) return { commit, parent, paths: [], noSet: true };
-  const files = git(root, ["diff-tree", "-r", "--no-renames", "--name-only", "-z", parent, commit]).split("\0").filter(Boolean);
-  return { commit, parent, paths: setPathsAmong(files, set), noSet: false };
-}
-
 /** Why a bot commit is refused, one sentence; shared by both askings. */
 export const refusal = (paths, where) =>
   `${where} writes ${paths.length} path(s) in TRUST-31's set: ${paths.slice(0, 20).join(", ")}${paths.length > 20 ? ", …" : ""}. ` +
   "A bot job pushes to main with no pull request, and since contract 6.43.0 a set change goes live on the service's " +
   "acknowledgement of a reviewed merge: bot code changes only through one";
 
-export function main(argv = process.argv.slice(2), { root = process.cwd(), write = (s) => process.stdout.write(s) } = {}) {
-  if (argv.length !== 2 || argv[0] !== "--refuse-commit") {
-    write("usage: node tools/lib/trust31-set.mjs --refuse-commit <rev>\n");
-    return 2;
-  }
-  try {
-    const { commit, paths, noSet } = setPathsInCommit(root, argv[1]);
-    if (noSet) {
-      write(`ok    commit ${commit}: its parent carries no ${SET_FILE}, so there is no set to keep\n`);
-      return 0;
-    }
-    if (paths.length) {
-      write(`::error title=TRUST-31 set::${refusal(paths, `commit ${commit}`)}\n`);
-      return 1;
-    }
-    write(`ok    commit ${commit} writes no path in TRUST-31's set\n`);
-    return 0;
-  } catch (e) {
-    write(`::error title=TRUST-31 set::the set or the commit cannot be read: ${String(e?.message ?? e).split("\n")[0]}\n`);
-    return 2;
-  }
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exit(main());

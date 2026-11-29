@@ -4,7 +4,7 @@
 // automatic acknowledgement of a reviewed merge. A bot job pushes to `main`
 // with no pull request, so its commit may not write a set path at all. Two
 // askings, both held here against real repositories: `validate.mjs --writer`
-// over the working tree before the commit, and `tools/lib/trust31-set.mjs
+// over the working tree before the commit, and `tools/lib/trust31-refuse.mjs
 // --refuse-commit` over the commit after it. The case that matters is the
 // signer: a staged `tools/signer/run.mjs` is refused by both.
 
@@ -16,10 +16,11 @@ import path from "node:path";
 import test from "node:test";
 
 import { fixtureEnv } from "../../tools/lib/git-env.mjs";
-import { SET_FILE, TOKEN_FILE, entriesBesideMe, main, setPathsAmong, setPathsInCommit } from "../../tools/lib/trust31-set.mjs";
+import { SET_FILE, TOKEN_FILE, entriesBesideMe, setPathsAmong } from "../../tools/lib/trust31-set.mjs";
+import { main, setPathsInCommit } from "../../tools/lib/trust31-refuse.mjs";
 import { checkWriterLeavesSet } from "../../tools/validate.mjs";
 
-const TOOL = path.resolve(import.meta.dirname, "..", "..", "tools", "lib", "trust31-set.mjs");
+const TOOL = path.resolve(import.meta.dirname, "..", "..", "tools", "lib", "trust31-refuse.mjs");
 const roots = [];
 test.after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true }); });
 

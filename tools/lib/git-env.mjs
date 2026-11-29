@@ -52,7 +52,6 @@
 // refuses `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`
 // and `GIT_ALTERNATE_OBJECT_DIRECTORIES` set back in an env literal.
 
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -86,25 +85,4 @@ export function fixtureEnv(dir) {
     // The parent does not exist yet either; the resolved path is still a ceiling.
   }
   return { ...cleanEnv(), GIT_CEILING_DIRECTORIES: ceiling };
-}
-
-/**
- * Run git in `root` and return its stdout exactly as git wrote it. Throws, with
- * git's own stderr in the message, on any non-zero exit.
- *
- * @param {string[]} args
- * @param {{root: string, maxBuffer?: number}} opts
- */
-export function gitBytes(args, { root, maxBuffer = 64 * 1024 * 1024 } = {}) {
-  try {
-    return execFileSync("git", ["-C", root, ...args], {
-      encoding: "utf8",
-      maxBuffer,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: cleanEnv(),
-    });
-  } catch (e) {
-    const stderr = String(e?.stderr ?? "").trim();
-    throw new Error(`git ${args.join(" ")} failed in ${root}: ${stderr || e?.message || "no output"}`);
-  }
 }

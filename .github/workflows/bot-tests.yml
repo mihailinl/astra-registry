@@ -575,7 +575,7 @@ jobs:
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node --test bot/tests/signer-verdict.test.mjs
 
-      # tools/lib/trust31-set.mjs and validate.mjs --writer: a bot commit into
+      # tools/lib/trust31-refuse.mjs and validate.mjs --writer: a bot commit into
       # TRUST-31's set is refused before and after `git commit` (contract
       # 6.43.0). Real git repositories; no network.
       - name: A bot commit into TRUST-31's set is refused
