@@ -1,0 +1,46 @@
+{
+  "$comment": "Derived from LilKALINOV/Astra-Vosk@v0.1.0. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "vosk-stt",
+  "version": "0.1.0",
+  "published_at": "2026-11-29T01:09:23Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "LilKALINOV/Astra-Vosk",
+    "tag": "v0.1.0",
+    "commit": "537cb03d518328c448603b9120cd59f73db09212"
+  },
+  "artifacts": {
+    "linux-x64": {
+      "url": "https://github.com/LilKALINOV/Astra-Vosk/releases/download/v0.1.0/vosk-stt-0.1.0-linux-x64.astraplugin",
+      "filename": "vosk-stt-0.1.0-linux-x64.astraplugin",
+      "sha256": "2116e787b33b0514bd8f47438b7ca9434c8099d5e55c03003bd94296c51d0876",
+      "size": 3874907
+    },
+    "macos-arm64": {
+      "url": "https://github.com/LilKALINOV/Astra-Vosk/releases/download/v0.1.0/vosk-stt-0.1.0-macos-arm64.astraplugin",
+      "filename": "vosk-stt-0.1.0-macos-arm64.astraplugin",
+      "sha256": "b4e673055ea1cdf7badcadb649bf0af1e6e47e43ba61e9ae31d6a7d599e7cb3b",
+      "size": 3602000
+    },
+    "windows-x64": {
+      "url": "https://github.com/LilKALINOV/Astra-Vosk/releases/download/v0.1.0/vosk-stt-0.1.0-windows-x64.astraplugin",
+      "filename": "vosk-stt-0.1.0-windows-x64.astraplugin",
+      "sha256": "2111c82bdea3a0dea94ef6e346f817f7a0278a6ead6624144b198c4a59b428f2",
+      "size": 17281782
+    }
+  },
+  "protocol": 1,
+  "min_astra_version": "0.2.7",
+  "capabilities": [
+    "stt",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "push_to_ui": {
+      "reason": "Displays model cards and download progress in the Voice settings."
+    }
+  }
+}

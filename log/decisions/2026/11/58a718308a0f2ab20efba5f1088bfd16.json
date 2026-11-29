@@ -1,0 +1,27 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:2116e787b33b0514bd8f47438b7ca9434c8099d5e55c03003bd94296c51d0876",
+    "macos-arm64:b4e673055ea1cdf7badcadb649bf0af1e6e47e43ba61e9ae31d6a7d599e7cb3b",
+    "windows-x64:2111c82bdea3a0dea94ef6e346f817f7a0278a6ead6624144b198c4a59b428f2"
+  ],
+  "commit": "537cb03d518328c448603b9120cd59f73db09212",
+  "decided_at": "2026-11-29T01:12:22Z",
+  "decision_id": "58a718308a0f2ab20efba5f1088bfd16",
+  "fingerprint": "7a105e606b05a6db",
+  "plugin_id": "vosk-stt",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "LilKALINOV/Astra-Vosk",
+  "repository_id": "1466163241",
+  "repository_owner_id": "150132236",
+  "run": "46209844485/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "abda5765-7ddc-4aac-b61e-d8db4ec358da",
+  "tag": "v0.1.0",
+  "trigger": "ci",
+  "version": "0.1.0"
+}
