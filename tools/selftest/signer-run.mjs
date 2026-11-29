@@ -1557,6 +1557,106 @@ export async function run() {
       `no gain note: ${gate.notes.join(" | ")}`);
   });
 
+  await test("TRUST-31's verdict (6.43.0): live signs, shadow signs nothing, no answer signs the withdrawal list alone", async () => {
+    // The owner's stop has to stop what installations are served. Before
+    // 6.43.0 shadow withheld bot calls and nothing else, and this job signed a
+    // stopped commit at its next run. One tree, one head, and the four answers
+    // the run can get, through `signRun` with the committed TEST keys.
+    const t = makeTree("trust31-verdict");
+    t.addListing("dice-roller");
+    const first = t.commit("a listing");
+    const issuedAt = new Date("2026-09-19T00:00:00Z");
+    const headIndex = signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt });
+    const headList = signRevocations(
+      { signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } },
+      { signer: signerFor(KEY_A), issuedAt },
+    );
+    const head = headFrom({ index: headIndex, revocations: headList, trust: trustDelegating([KEY_A]), sha: first });
+    const now = "2026-09-19T02:00:00Z";
+    const sign = (sourceCommit, verdict, at = now) => signRun({
+      root: t.dir, sourceCommit, head, now: at, verdict,
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]),
+    });
+    const LIVE = { outcome: "live", answers: [], message: "live" };
+    const UNREAD = { outcome: "unreadable", answers: [], message: "TRUST-31's verdict read gave no answer for abc (404)" };
+
+    // An index change and a withdrawal in one commit.
+    t.addListing("second-plugin");
+    t.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+    const both = t.commit("a second listing and an advisory");
+
+    // live: signs as before.
+    const live = await sign(both, LIVE);
+    assertEqual(live.documents.index.decision, "changed", "live: the catalogue change was not signed");
+    assertEqual(live.documents.revocations.decision, "changed", "live: the withdrawal was not signed");
+    assertEqual(live.commit, true, "live: nothing committed");
+    assertEqual(live.warnings.filter((w) => w.startsWith("held")).length, 0, `live held something: ${live.warnings.join(" | ")}`);
+
+    // shadow (or unjudged past 300 s, or an error): never planned, nothing signed.
+    let refused = null;
+    try { await sign(both, { outcome: "refuse", answers: [], message: "shadow" }); } catch (e) { refused = e.message; }
+    assert(refused && refused.includes("signs nothing"), `a refused verdict reached the signing: ${refused}`);
+
+    // no answer, with an index delta: the catalogue and its assets are carried
+    // at the head, the withdrawal list alone is signed, and a warning names
+    // the held change.
+    const held = await sign(both, UNREAD);
+    assertEqual(held.documents.index.decision, "carry", "no answer: the catalogue change was signed");
+    assertEqual(held.files[SIGNED_FILES.index], head.bytes.index, "no answer: the carried catalogue is not the head's bytes");
+    assertEqual(held.documents.revocations.decision, "changed", "no answer: the withdrawal did not go out");
+    assertEqual(held.commit, true, "no answer: the withdrawal list did not commit");
+    assertEqual(held.refusals.join("; "), "", "no answer: the run refused");
+    assert(held.warnings.some((w) => w.startsWith("held") && w.includes(SIGNED_FILES.index)),
+      `no warning names the held catalogue change: ${held.warnings.join(" | ")}`);
+    assertEqual(held.codes.includes("SIGNER_CARRIED_INDEX"), true, `the held catalogue is not a carry: ${held.codes.join(" ")}`);
+
+    // no answer, the index alone changed: nothing to sign, nothing commits.
+    const t2 = makeTree("trust31-verdict-index-only");
+    t2.addListing("dice-roller");
+    const first2 = t2.commit("a listing");
+    const head2 = headFrom({
+      index: signIndex(buildIndex({ root: t2.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+      revocations: headList, trust: trustDelegating([KEY_A]), sha: first2,
+    });
+    const sign2 = (sourceCommit, verdict, at = now) => signRun({
+      root: t2.dir, sourceCommit, head: head2, now: at, verdict,
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]),
+    });
+    // no answer, a re-sign of identical content: passes, it serves nothing the head did not.
+    // (Before the next commit: the gate generates from the working tree.)
+    const resign = await sign2(first2, UNREAD, "2026-09-20T02:00:00Z");
+    assertEqual(resign.documents.index.decision, "resign", `a content-identical re-sign was held: ${resign.alerts.join(" | ")}`);
+    assertEqual(resign.documents.revocations.decision, "resign", "the list's re-sign was held");
+    assertEqual(resign.commit, true, "the re-signs did not commit");
+
+    t2.addListing("second-plugin");
+    const indexOnly = t2.commit("a second listing");
+    const quiet = await sign2(indexOnly, UNREAD);
+    assertEqual(quiet.documents.index.decision, "carry", "index only, no answer: the change was signed");
+    assertEqual(quiet.commit, false, "index only, no answer: a run with nothing to sign committed");
+
+    // no answer, a trust.json change: kept at the head's bytes, the list still signs.
+    t2.write(SIGNED_FILES.trust, trustDelegating([KEY_A], 2));
+    t2.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+    const trustMoved = t2.commit("trust.json serial 2 and an advisory");
+    const kept = await sign2(trustMoved, UNREAD);
+    assertEqual(kept.documents.trust.decision, "held", "no answer: the trust.json change was not held");
+    assertEqual(kept.files[SIGNED_FILES.trust], head2.bytes.trust, "no answer: trust.json is not the head's bytes");
+    assertEqual(kept.documents.revocations.decision, "changed", "no answer: the withdrawal did not go out");
+    assertEqual(kept.commit, true, "no answer: the withdrawal list did not commit beside the kept trust.json");
+    assert(kept.warnings.some((w) => w.startsWith("held") && w.includes(SIGNED_FILES.trust)),
+      `no warning names the held trust.json: ${kept.warnings.join(" | ")}`);
+    const keptLive = await sign2(trustMoved, LIVE);
+    assertEqual(keptLive.documents.trust.decision, "copied", "live: trust.json was not copied from the Source-Commit");
+  });
+
+  await test("sign.yml's publish job hands the signer the workflow's own commit to ask about", () => {
+    const text = fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "sign.yml"), "utf8");
+    const passed = [...text.matchAll(/--workflow-sha\s+("[^"\n]*"|\S+)/g)].map((m) => m[1]);
+    assertEqual(passed.join(" "), '"$GITHUB_WORKFLOW_SHA"',
+      "TRUST-31 asks about the commit whose sign.yml runs; without it a real-key run refuses to start");
+  });
+
   await test("the Source-Commit sign.yml hands the signer is main's head at run start, which the equal-serial lineage above rests on", () => {
     // `signRun` writes this run's Source-Commit as a re-signed catalogue's
     // Index-Source-Commit, so the lineage holds only while that commit

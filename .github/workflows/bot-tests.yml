@@ -568,6 +568,13 @@ jobs:
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node --test bot/tests/trust31-pr-check.test.mjs
 
+      # tools/signer/plan.mjs's `askVerdicts`, sign.yml's question before it
+      # signs (TRUST-31, contract 6.43.0): every status and body the verdict
+      # read can give, and the 300 s budget. Fake clock, fake fetch, no network.
+      - name: The signer's TRUST-31 question, one answer at a time
+        if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
+        run: node --test bot/tests/signer-verdict.test.mjs
+
       # tools/run-watchdog.mjs, `run-watchdog.yml`'s verdict: is a run
       # unfinished for more than 30 minutes (age decides, never status), has a
       # scheduled workflow gone silent past its bound, and the canary that

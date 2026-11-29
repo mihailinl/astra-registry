@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The signer's three acts: sign, commit, and assemble what Pages serves.
 //
-//     node tools/signer/run.mjs --step sign   --source-commit <sha> --out dist/signed --record record.json [--event <GITHUB_EVENT_NAME>]
+//     node tools/signer/run.mjs --step sign   --source-commit <sha> --workflow-sha <GITHUB_WORKFLOW_SHA> --out dist/signed --record record.json [--event <GITHUB_EVENT_NAME>]
 //     node tools/signer/run.mjs --step commit --record record.json --tree dist/signed
 //     node tools/signer/run.mjs --step pages  --out dist/pages --site dist/site --record pages.json
 //
@@ -69,8 +69,8 @@ import {
   DOCUMENT_DOMAINS, keyPlan, readDelegationTimes, refusesDroppedKey, retirementRecordAt, trustAtCommit,
 } from "./key-window.mjs";
 import {
-  SIGNED_BRANCH, SIGNED_FILES, carryAlert, copiesAt, fetchSignedHead, indexSizeVerdict, maxIndexBytes, planRun,
-  resignAfterHoursFor,
+  SIGNED_BRANCH, SIGNED_FILES, VERDICT_TIMEOUT_MS, askVerdicts, carryAlert, copiesAt, fetchSignedHead,
+  indexSizeVerdict, maxIndexBytes, planRun, resignAfterHoursFor, verdictHold,
 } from "./plan.mjs";
 import { armingState, pagesRegistryFiles, pagesTree } from "./pages.mjs";
 import { budgetLine, budgetWarning, indexBudget } from "../lib/index-budget.mjs";
@@ -136,6 +136,9 @@ function signDocument({ name, candidate, signers, now }) {
  * @param {"lines"|"indented"} [o.indexLayout]  the catalogue's bytes: `lines`
  *   (catalogueStringify), or `indented` for the rehearsal cuts that live
  *   canaries serve byte for byte (tools/testkeys/make-rehearsal-r2.mjs)
+ * @param {object|null} [o.verdict]  `askVerdicts`' answer (plan.mjs). Null or
+ *   `live` signs as before; `unreadable` signs the withdrawal list alone and
+ *   keeps everything else at `signed`'s head; `refuse` is never planned
  */
 export async function signRun({
   root,
@@ -147,8 +150,14 @@ export async function signRun({
   resignAfterHours,
   limit,
   indexLayout = "lines",
+  verdict = null,
 }) {
-  const candidateTrust = trustAtCommit({ root, sha: sourceCommit });
+  // TRUST-31 (contract 6.43.0): with no verdict to read, a changed trust.json
+  // is kept at `signed`'s head like the rest, so the keys are planned, and the
+  // documents verified, against the trust.json this commit will actually hold.
+  const hold = verdictHold(verdict);
+  const keptTrust = hold !== null && copiesAt({ root, sourceCommit, head, hold }).trust.decision === "held";
+  const candidateTrust = keptTrust ? head.documents.trust : trustAtCommit({ root, sha: sourceCommit });
   if (candidateTrust === null) {
     throw new Error(
       `main@${sourceCommit.slice(0, 12)} has no ${SIGNED_FILES.trust}. Every document in a \`signed\` commit is ` +
@@ -172,6 +181,7 @@ export async function signRun({
     limit: cap,
     resignAfterHours,
     carryCatalogueAllowed: keys.carryCatalogueAllowed,
+    hold,
   });
 
   const alerts = [...plan.alerts];
@@ -297,6 +307,13 @@ export async function signRun({
   // (TRUST-3). Copied, never regenerated and never re-signed here — the root
   // layer is an offline ceremony and this job holds no root key.
   for (const name of ["trust", "root"]) {
+    if (plan.copies[name]?.decision === "held") {
+      documents[name] = {
+        decision: "held", serial: null, bytes: head.bytes[name], doc: null,
+        raw: blobRawAt({ root, ref: head.sha, path: SIGNED_FILES[name] }),
+      };
+      continue;
+    }
     const bytes = blobAt({ root, ref: sourceCommit, path: SIGNED_FILES[name] });
     if (bytes === null) {
       documents[name] = { decision: "blocked", serial: null, bytes: null, doc: null };
@@ -353,6 +370,7 @@ export async function signRun({
   // is the fix working — paging for any of them, every hour, would teach the
   // reader that the page means nothing.
   const warnings = [];
+  for (const h of plan.held) warnings.push(`held, not published: ${h}. ${hold}`);
   const served = documents.index;
   if (typeof served?.bytes === "string" && served.doc) {
     const budget = indexBudget({ bytes: Buffer.byteLength(served.bytes, "utf8"), cap, doc: served.doc });
@@ -625,7 +643,7 @@ export function pushSigned({ root, sha, parent, remote = "origin", branch = SIGN
 function parseArgs(argv) {
   const args = {
     step: "sign", root: REPO_ROOT, out: null, record: null, tree: null, site: null,
-    sourceCommit: null, now: null, testKeys: [], event: null, indexLayout: "lines",
+    sourceCommit: null, workflowSha: null, now: null, testKeys: [], event: null, indexLayout: "lines",
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
@@ -636,6 +654,7 @@ function parseArgs(argv) {
     else if (flag === "--tree") args.tree = argv[++i];
     else if (flag === "--site") args.site = argv[++i];
     else if (flag === "--source-commit") args.sourceCommit = argv[++i];
+    else if (flag === "--workflow-sha") args.workflowSha = argv[++i] ?? "";
     else if (flag === "--now") args.now = argv[++i];
     else if (flag === "--event") args.event = argv[++i] ?? "";
     else if (flag === "--test-key") args.testKeys.push(argv[++i]);
@@ -720,6 +739,49 @@ function output(pairs) {
   fs.appendFileSync(file, `${Object.entries(pairs).map(([k, v]) => `${k}=${v}`).join("\n")}\n`);
 }
 
+/**
+ * One GET of TRUST-31's verdict read, as `askVerdicts` (plan.mjs) reads it.
+ *
+ * No token, no body, no cookie: the read is public, and this job holds the
+ * index key. A connection that does not answer within VERDICT_TIMEOUT_MS is no
+ * answer. Redirects are not followed, so the one URL asked is the one URL
+ * `verdictUrl` built under API_BASE.
+ */
+export async function fetchVerdict(url, { fetchImpl = globalThis.fetch } = {}) {
+  const res = await fetchImpl(url, {
+    method: "GET",
+    redirect: "manual",
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(VERDICT_TIMEOUT_MS),
+  });
+  return { status: res.status, headers: res.headers, body: await res.text() };
+}
+
+/**
+ * TRUST-31's question, asked before a real key signs (contract 6.43.0).
+ *
+ * Asked for every run that holds the index key. A `--test-key` run signs
+ * nothing a user installs (testKeySigners' guards), runs inside a suite or a
+ * rehearsal with no service to ask, and is not asked; it is the only run that
+ * is not.
+ */
+async function verdictFor(args, { real }) {
+  if (!real) return null;
+  const sha = /^[0-9a-f]{40}$/;
+  if (!sha.test(String(args.sourceCommit)) || !sha.test(String(args.workflowSha))) {
+    throw new Error(
+      "a run with the index key asks TRUST-31's verdict read about the Source-Commit and the workflow's commit, " +
+      `and needs both as 40 lowercase hex: --source-commit ${JSON.stringify(args.sourceCommit)}, ` +
+      `--workflow-sha ${JSON.stringify(args.workflowSha)} (sign.yml passes $GITHUB_WORKFLOW_SHA)`,
+    );
+  }
+  return askVerdicts({
+    shas: [args.sourceCommit, args.workflowSha],
+    ask: (url) => fetchVerdict(url),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  });
+}
+
 const writeRecord = (file, record) => {
   if (file) fs.writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
 };
@@ -778,8 +840,28 @@ async function stepSign(args) {
     return 1;
   }
 
+  // TRUST-31: the signer asks before it signs. `refuse` signs nothing and the
+  // step is red, so the commit step never runs and `signed` keeps its head.
+  let verdict;
+  try {
+    verdict = await verdictFor({ ...args, sourceCommit }, { real: args.testKeys.length === 0 });
+  } catch (e) {
+    console.error(`FAIL  ${e.message}`);
+    return 2;
+  }
+  if (verdict) {
+    for (const a of verdict.answers) console.log(`note  TRUST-31 verdict for ${a.sha}: ${a.kind} (${a.detail})`);
+    if (verdict.outcome === "refuse") {
+      console.error(`::error::${verdict.message}`);
+      return 1;
+    }
+    if (verdict.outcome === "unreadable") {
+      console.log(`::warning::${verdict.message}; only the withdrawal list may be signed this run`);
+    }
+  }
+
   const record = await signRun({
-    root, sourceCommit, head, now, available, delegatedAt, resignAfterHours, indexLayout: args.indexLayout,
+    root, sourceCommit, head, now, available, delegatedAt, resignAfterHours, indexLayout: args.indexLayout, verdict,
   });
   writeTree({ out: args.out ?? "dist/signed", files: record.files });
   // The bytes are on disk; the record is what every step after this one reads,
@@ -797,7 +879,7 @@ async function stepSign(args) {
   // (unchanged), list 16 (unchanged); commit=false`, and nothing said what had
   // been left unpublished (plan.mjs's header). The answer is `planRun`'s own
   // function over the same three inputs.
-  const copied = Object.values(copiesAt({ root, sourceCommit, head }))
+  const copied = Object.values(copiesAt({ root, sourceCommit, head, hold: verdictHold(verdict) }))
     .filter((c) => c.decision === "changed")
     .map((c) => `; ${c.reason}`)
     .join("");
