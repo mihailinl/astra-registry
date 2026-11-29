@@ -166,9 +166,14 @@ jobs:
       # on environment `publish` approves THIS commit, and the code that runs
       # with the key has to be the code it approved. Until 6.43.0 this read
       # `ref: main`, so that a `workflow_run` signed the commit its triggering
-      # run had just made; that commit now gets its own run, the `push` to
-      # `main` it was, and a commit that lands while this run waits is the next
-      # run's. Every event this file takes runs the workflow at the same commit.
+      # run had just made. A bot commit pushed with GITHUB_TOKEN starts no
+      # workflow, so it has no `push` run of its own: the `workflow_run` that
+      # follows its job is what signs it, and that event's `github.sha` is
+      # the default branch's last commit when the event was created, the bot's
+      # commit included (the `source` step logs it beside the triggering run's
+      # `head_sha`). A commit that lands while this run waits is a later run's:
+      # its push, the next `workflow_run`, or the hourly schedule. Every event
+      # this file takes runs the workflow at the same commit.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
@@ -180,11 +185,22 @@ jobs:
 
       - name: The Source-Commit is the run's own commit, the one the deployment rule approved
         id: source
+        env:
+          TRIGGER_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)
+          # A commit that is not on `main` signs nothing: a `workflow_dispatch`
+          # on another branch runs this file from that branch, and the store
+          # serves main's tree (TRUST-31, 6.43.0; the deployment rule asks the
+          # same of `head_branch`).
+          git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$sha" refs/remotes/origin/main; then
+            echo "::error::the run's commit $sha is not on main; a signer run signs main's commits only"
+            exit 1
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "ok    Source-Commit $sha"
+          echo "ok    Source-Commit $sha (github.sha $GITHUB_SHA${TRIGGER_HEAD_SHA:+, head_sha of the triggering run $TRIGGER_HEAD_SHA})"
 
       # The key is in this step's `env:` and in no other. It is passed through
       # the environment and never on a command line: `ps` is readable by every

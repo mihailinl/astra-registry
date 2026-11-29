@@ -1665,6 +1665,47 @@ export async function run() {
       "TRUST-31 asks about the commit whose sign.yml runs; without it a real-key run refuses to start");
   });
 
+  await test("sign.yml's source step, run for real, refuses a commit that is not on main and passes one that is", () => {
+    // A `workflow_dispatch` on a branch runs sign.yml from that branch, at
+    // that branch's commit. The store serves main's tree, so such a run signs
+    // nothing: the source step ends the job before the key is read.
+    const text = fs.readFileSync(path.join(REPO_ROOT, ".github", "workflows", "sign.yml"), "utf8");
+    const script = sourceStepScript(text);
+    assert(script.includes("merge-base --is-ancestor"), "the source step asks nothing about main");
+    const dir = path.join(tmp, "source-step");
+    const bare = path.join(dir, "origin.git");
+    const work = path.join(dir, "work");
+    fs.mkdirSync(dir, { recursive: true });
+    const g = (cwd, ...a) => execFileSync("git", ["-C", cwd, "-c", "user.name=f", "-c", "user.email=f@example.invalid",
+      "-c", "commit.gpgsign=false", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: fixtureEnv(cwd) }).trim();
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", bare], { env: fixtureEnv(dir) });
+    execFileSync("git", ["clone", "-q", bare, work], { env: fixtureEnv(dir), stdio: "ignore" });
+    fs.writeFileSync(path.join(work, "a"), "a\n");
+    g(work, "add", "-A");
+    g(work, "commit", "-q", "-m", "on main");
+    g(work, "push", "-q", "origin", "HEAD:main");
+    const onMain = g(work, "rev-parse", "HEAD");
+    const step = () => {
+      const output = path.join(dir, `output-${Math.random().toString(16).slice(2)}`);
+      fs.writeFileSync(output, "");
+      const r = spawnSync("bash", ["-e", "-c", script], {
+        cwd: work, encoding: "utf8",
+        env: { ...fixtureEnv(work), GITHUB_OUTPUT: output, GITHUB_SHA: g(work, "rev-parse", "HEAD"), TRIGGER_HEAD_SHA: "" },
+      });
+      return { status: r.status, said: `${r.stdout}${r.stderr}`, output: fs.readFileSync(output, "utf8") };
+    };
+    const good = step();
+    assertEqual(good.status, 0, `the source step refused main's own commit: ${good.said}`);
+    assertEqual(good.output, `sha=${onMain}\n`, "the source step did not output main's commit");
+    g(work, "checkout", "-q", "-b", "elsewhere");
+    fs.writeFileSync(path.join(work, "a"), "b\n");
+    g(work, "commit", "-q", "-am", "off main");
+    const bad = step();
+    assertEqual(bad.status, 1, `the source step passed a commit that is not on main: ${bad.said}`);
+    assert(bad.said.includes("is not on main"), `the refusal does not say why: ${bad.said}`);
+    assertEqual(bad.output, "", "a refused commit was still handed on as the Source-Commit");
+  });
+
   await test("the Source-Commit sign.yml hands the signer is the run's own commit, the one the deployment rule approves (6.43.0)", () => {
     // Contract 6.43.0, "The service gates the key's environment": the
     // deployment protection rule on environment `publish` approves the run's
@@ -1685,6 +1726,8 @@ export async function run() {
       ["a checkout of the triggering run's head", text.replace(/(\n {10}ref:\s*)\$\{\{ github\.sha \}\}(\s*\n {10}fetch-depth: 0\n\n {6}- uses: actions\/setup-node)/, "$1${{ github.event.workflow_run.head_sha }}$2")],
       ["a Source-Commit from the triggering run",
         text.replace('--source-commit "${{ steps.source.outputs.sha }}"', '--source-commit "${{ github.event.workflow_run.head_sha }}"')],
+      ["a source step that does not ask whether the commit is on main",
+        text.replace(/\n {10}if ! git merge-base --is-ancestor "\$sha" refs\/remotes\/origin\/main; then\n[^\n]*\n {12}exit 1\n {10}fi\n/, "\n")],
     ];
     for (const [what, copy] of doctored) {
       assert(copy !== text, `the doctored copy with ${what} is sign.yml unchanged, so the refusal below proves nothing`);
@@ -1699,6 +1742,16 @@ export async function run() {
  * `source` step after it that reads `git rev-parse HEAD`; and that step's
  * output as the only `--source-commit`.
  */
+/** The `run: |` block of the publish job's `source` step, as bash would get it. */
+function sourceStepScript(src) {
+  const job = src.slice(src.search(/^ {2}publish:\s*$/m));
+  const step = job.split(/\n(?= {6}- )/).find((s) => /^\s+id:\s*source\s*$/m.test(s)) ?? "";
+  const at = step.search(/^ {8}run: \|\s*$/m);
+  if (at < 0) return "";
+  return step.slice(at).split("\n").slice(1).filter((l) => l === "" || l.startsWith("          "))
+    .map((l) => l.slice(10)).join("\n");
+}
+
 function sourceCommitProblems(src) {
   const start = src.search(/^ {2}publish:\s*$/m);
   if (start < 0) return ["sign.yml has no `publish` job"];
@@ -1714,6 +1767,10 @@ function sourceCommitProblems(src) {
   if (!source) problems.push("no step has `id: source`");
   else {
     if (!/^\s+sha=\$\(git rev-parse HEAD\)\s*$/m.test(source)) problems.push("the `source` step does not read `git rev-parse HEAD`");
+    const ancestor = source.search(/^\s+if ! git merge-base --is-ancestor "\$sha" refs\/remotes\/origin\/main; then\s*$/m);
+    const handed = source.search(/^\s+echo "sha=\$sha" >> "\$GITHUB_OUTPUT"\s*$/m);
+    if (ancestor < 0) problems.push("the `source` step does not refuse a commit that is not on main");
+    else if (handed >= 0 && handed < ancestor) problems.push("the `source` step hands the sha on before asking whether it is on main");
     if (checkouts.length === 1 && steps.indexOf(source) < steps.indexOf(checkouts[0])) {
       problems.push("the `source` step runs before the checkout");
     }
