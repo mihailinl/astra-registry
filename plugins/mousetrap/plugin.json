@@ -1,16 +1,16 @@
 {
-  "$comment": "Derived from superdedkot/mousetrap@v0.1.6 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "$comment": "Derived from superdedkot/mousetrap@v0.1.27 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
   "schema": "astra.registry.plugin/1",
   "id": "mousetrap",
   "name": "Мышеловка",
-  "summary": "Not an antivirus: logs which Windows programs access a decoy file for you to investigate. Also records CPU and GPU activity.",
+  "summary": "Not an antivirus. Mousetrap uses decoy files to help spot data-stealing malware. Use it alongside an antivirus for malware scanning and protection.",
   "license": "MIT",
   "source": {
     "kind": "github",
     "repo": "superdedkot/mousetrap"
   },
   "added_at": "2026-12-01",
-  "description": "Not an antivirus: logs which Windows programs access a decoy file for you to investigate. Also records CPU and GPU activity.",
+  "description": "Not an antivirus. Mousetrap uses decoy files to help spot data-stealing malware. Use it alongside an antivirus for malware scanning and protection.",
   "author": {
     "name": "Доктор Кот"
   },
@@ -19,7 +19,7 @@
   "i18n": {
     "ru": {
       "name": "Мышеловка",
-      "summary": "Не антивирус: показывает, какие программы открывали файл-приманку. Решение о проверке остаётся за вами. Также ведёт журнал нагрузки CPU и GPU."
+      "summary": "«Мышеловка» — не антивирус. Файлы-приманки помогают заметить программы, крадущие данные. Для проверки и защиты системы используйте плагин вместе с антивирусом."
     }
   }
 }
