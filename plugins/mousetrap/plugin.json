@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from superdedkot/mousetrap@v0.1.6 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "mousetrap",
+  "name": "Мышеловка",
+  "summary": "Not an antivirus: logs which Windows programs access a decoy file for you to investigate. Also records CPU and GPU activity.",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "superdedkot/mousetrap"
+  },
+  "added_at": "2026-12-01",
+  "description": "Not an antivirus: logs which Windows programs access a decoy file for you to investigate. Also records CPU and GPU activity.",
+  "author": {
+    "name": "Доктор Кот"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ru": {
+      "name": "Мышеловка",
+      "summary": "Не антивирус: показывает, какие программы открывали файл-приманку. Решение о проверке остаётся за вами. Также ведёт журнал нагрузки CPU и GPU."
+    }
+  }
+}
