@@ -1,0 +1,29 @@
+{
+  "$comment": "Derived from LilKALINOV/Astra-Vosk@v0.1.0 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "vosk-stt",
+  "name": "Vosk Speech Recognition",
+  "summary": "Offline speech recognition (STT) powered by Vosk with in-app model manager",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "LilKALINOV/Astra-Vosk"
+  },
+  "added_at": "2026-11-29",
+  "description": "Offline speech recognition (STT) powered by Vosk with in-app model manager",
+  "author": {
+    "name": "LilKALINOV"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ru": {
+      "name": "Распознавание речи Vosk",
+      "summary": "Офлайн-распознавание речи (STT) на базе Vosk с возможностью удобного скачивания и удаления компактных моделей прямо в Astra."
+    },
+    "uk": {
+      "name": "Розпізнавання мовлення Vosk",
+      "summary": "Офлайн-розпізнавання мовлення (STT) на базі Vosk зі зручним менеджером моделей"
+    }
+  }
+}

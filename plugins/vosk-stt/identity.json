@@ -1,0 +1,8 @@
+{
+  "schema": "astra.registry.identity/1",
+  "plugin_id": "vosk-stt",
+  "repository_id": "1466163241",
+  "repository_owner_id": "150132236",
+  "repo": "LilKALINOV/Astra-Vosk",
+  "token_hash": "c3e53e4a0ead2e87"
+}

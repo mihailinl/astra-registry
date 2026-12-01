@@ -574,14 +574,17 @@ const pinWith = (...keys) => A.pinOf(keys.map((k) => ({ ...(k.pinKey ?? k) })));
 const withStatus = (k, status) => ({ ...k.pinKey, status });
 
 test("the committed pin is the owner's genesis key, and it passes alone", () => {
-  // The owner enrolled s24ultra on 2026-11-27 (owner-run-2026-11-15-registry-passkey-genesis.md). It is pinned
-  // `pending`; a second change makes it `active` after he compared its fingerprint with the act page's.
+  // The owner enrolled s24ultra on 2026-11-27 (owner-run-2026-11-15-registry-passkey-genesis.md). Registry #533
+  // pinned it `pending`; this change made it `active` after he compared its fingerprint with the act page's.
   const pin = loadPin();
   assert.equal(pin.aud, "astra-registry:1331176498");
   assert.equal(pin.rp_id, "astra-registry-acts.github.io");
   assert.deepEqual(pin.origins, ["https://astra-registry-acts.github.io"]);
-  assert.deepEqual(pin.keys.map((k) => [k.kid, k.status, k.endorsed_by]), [["s24ultra", "pending", ""]]);
+  assert.deepEqual(pin.keys.map((k) => [k.kid, k.status, k.endorsed_by]), [["s24ultra", "active", ""]]);
   assert.deepEqual(pinProblems(pin, { base: undefined }), []);
+  // The step from #533's pin (the same key, `pending`) is one the rules allow.
+  const before = { ...pin, keys: pin.keys.map((k) => ({ ...k, status: "pending" })) };
+  assert.deepEqual(pinProblems(pin, { base: before }), []);
   const [key] = pin.keys;
   assert.equal(verifyAssertion({ key, bodyText: key.enrolment.body, assertion: key.enrolment.assertion, pin }).ok, true);
 });
