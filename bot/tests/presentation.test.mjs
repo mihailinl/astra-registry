@@ -906,3 +906,11 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(`PASS  ${passed} passed, 0 failed`);
+
+await test("BOT-113: the Release body is recorded as `notes`, normalised, and a body with nothing in it records no member", () => {
+  const record = (notes) => deriveListing({ ...baseInput, files: [], ...(notes === undefined ? {} : { notes }) }).version;
+  assertEqual(record("## Fixed\r\n- a\r\n").notes, "## Fixed\n- a", "the Release body was not recorded, normalised");
+  for (const empty of [undefined, null, "", " \r\n "]) {
+    assert(!Object.hasOwn(record(empty), "notes"), `an empty body ${JSON.stringify(empty)} recorded a member`);
+  }
+});

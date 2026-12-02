@@ -2471,6 +2471,25 @@ test("DEC-19: the committed version record is `unreviewed` whatever the check jo
   }
 });
 
+// BOT-113 (contract 6.47.0): the Release body travels in verify's answer, like
+// `published_at`, and the committed record carries what verify said, not what
+// the check job's listing said (that job opened a stranger's archive).
+// Watched: dropping the `delete version.notes` in `composeDerived` commits the
+// listing's text; dropping the normalise there commits a text over the cap.
+test("BOT-113: the committed version record's notes are verify's, normalised, whatever the check job's listing said", () => {
+  const notesOf = ({ listed, said }) => {
+    const l = listing();
+    if (listed !== undefined) l.version = { ...l.version, notes: listed };
+    const plan = decideWith({ listing: l, verified: verified(said === undefined ? {} : { notes: said }), git: git({ existing: existing(), records: [baseline()] }) });
+    assert.equal(plan.state, "published", JSON.stringify(plan.reasons?.map((r) => r.code)));
+    return plan.listing.version.notes;
+  };
+  assert.equal(notesOf({ said: "## 1.3\r\n- fixed" }), "## 1.3\n- fixed", "verify's text is recorded, normalised");
+  assert.equal(notesOf({ listed: "the check job's own text" }), undefined, "a listing's text that verify did not say is dropped");
+  assert.equal(notesOf({ listed: "x", said: "  " }), undefined, "an empty body records no member");
+  assert.equal(Buffer.byteLength(notesOf({ said: "é".repeat(5000) }), "utf8"), 8192, "a text over the cap is cut");
+});
+
 test("verify's alert, wait and refusal each keep their own shape", () => {
   const alert = decideWith({ verified: { submission_id: P.sid, outcome: "alert", code: "E_ATTESTATION_REPO_MISMATCH", reason: "x", findings: [] } });
   assert.equal(alert.kind, "none");

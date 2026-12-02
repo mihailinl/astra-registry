@@ -22,6 +22,7 @@ import { unsafeDisplayText } from "../../tools/lib/ids.mjs";
 import { reservedPrefixViolation, stagingListingId } from "../../tools/lib/reserved.mjs";
 import { README_NAME, checkIcon, pickIcon, rewriteReadme } from "./assets.mjs";
 import { deriveLocaleText, isLanguageExempt } from "./locales.mjs";
+import { normaliseNotes } from "./release-notes.mjs";
 
 /**
  * Trim to a length without cutting a word, leaving a dangling space, or
@@ -161,7 +162,7 @@ function derivePresentation(files, { repo, commit, limits }) {
 
 /**
  * @param {{facts: object, manifest: object, repo: string, tag: string,
- *          commit: string|null, publishedAt: string, artifacts: object,
+ *          commit: string|null, publishedAt: string, notes?: string|null, artifacts: object,
  *          files: {name: string, bytes: Buffer}[], existingPlugin: object|null,
  *          policy: object}} input
  * @returns {{findings: object[], plugin: object|null, version: object|null,
@@ -170,7 +171,7 @@ function derivePresentation(files, { repo, commit, limits }) {
 export function deriveListing(input) {
   const {
     facts, manifest, repo, tag, commit, publishedAt, artifacts, existingPlugin, policy,
-    ownershipMethod = null, files = [],
+    ownershipMethod = null, files = [], notes,
   } = input;
   const findings = [];
 
@@ -373,6 +374,11 @@ export function deriveListing(input) {
     release: { kind: "github_release", repo, tag, ...(commit ? { commit } : {}) },
     artifacts,
   };
+  // BOT-113 (contract 6.47.0): the Release's body, normalised, recorded here
+  // like `published_at` and never re-read, so a later edit of the Release is not
+  // followed. Absent when the body is empty.
+  const releaseNotes = normaliseNotes(notes);
+  if (releaseNotes !== undefined) version.notes = releaseNotes;
   if (Number.isInteger(manifest.protocol)) version.protocol = manifest.protocol;
   if (facts.min_astra_version) version.min_astra_version = facts.min_astra_version;
   if (facts.capabilities.length) version.capabilities = [...facts.capabilities].sort();

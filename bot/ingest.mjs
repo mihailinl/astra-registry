@@ -53,6 +53,7 @@ import { ijsonProblems } from "../tools/lib/canonical.mjs";
 import { inspectBundle } from "./lib/bundle.mjs";
 import { CODES, LEVEL_GLYPH, codeDef } from "./lib/codes.mjs";
 import { deriveListing } from "./lib/derive.mjs";
+import { normaliseNotes } from "./lib/release-notes.mjs";
 import * as gh from "./lib/github.mjs";
 import { loadWorkflowAllowlist, verifyAttestation } from "./lib/attestation.mjs";
 import { checkBundlesAgree } from "./lib/certificate.mjs";
@@ -600,6 +601,7 @@ export async function ingest(opts, deps = {}) {
     tag: opts.tag,
     commit,
     publishedAt: normaliseTime(release.published_at),
+    notes: release.body,
     artifacts,
     // The bundle's own contents, for the icon and the README. Taken from the
     // first bundle because these two files are the plugin's, not the platform's
@@ -1370,6 +1372,9 @@ export async function verifyFacts(opts, deps = {}) {
     repository_owner_id: identity.repository_owner_id,
     renamed: Boolean(checked.renamed),
     published_at: normaliseTime(release.published_at),
+    // BOT-113: the Release's body, normalised once here; `check` and
+    // composeDerived record it.
+    ...(normaliseNotes(release.body) !== undefined ? { notes: normaliseNotes(release.body) } : {}),
     assets: assets.map(({ id: _i, version: _v, ...a }) => a),
     binding,
     owner_file: ownerFile,
@@ -1507,6 +1512,7 @@ export async function checkFacts(opts, deps = {}) {
   const derived = deriveListing({
     facts, manifest, repo: repo ?? "unknown/unknown", tag: v.tag ?? null, commit: v.commit ?? null,
     publishedAt: typeof v.published_at === "string" ? v.published_at : normaliseTime(null),
+    notes: v.notes,
     artifacts, files: first.files, ownershipMethod: null, existingPlugin: existing?.doc ?? null, policy,
   });
   f.absorb(derived.findings, "metadata");

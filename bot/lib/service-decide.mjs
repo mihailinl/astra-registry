@@ -84,6 +84,7 @@ import { decisionId, submissionKey } from "./decisions.mjs";
 import { ID_PATTERN } from "../../tools/lib/ids.mjs";
 import { SEMVER_PATTERN } from "../../tools/lib/semver.mjs";
 import { isFirstPartyId, loadFirstParty, sameAccountRename, versionStandsUnderSource } from "../../tools/lib/first-party.mjs";
+import { normaliseNotes } from "./release-notes.mjs";
 
 const ID_RE = new RegExp(ID_PATTERN);
 const SEMVER_RE = new RegExp(SEMVER_PATTERN);
@@ -1914,6 +1915,12 @@ export function composeDerived(listing, verified) {
     commit: verified.commit,
   };
   if (isTime(verified.published_at)) version.published_at = verified.published_at;
+  // BOT-113: the Release's body is the verification's, like `published_at`;
+  // whatever the check job's listing carried is replaced, and re-normalised
+  // here so a hand-written verification cannot record a text over the cap.
+  delete version.notes;
+  const notes = normaliseNotes(verified.notes);
+  if (notes !== undefined) version.notes = notes;
   // DEC-19 / B.4: the publishing commit writes `unreviewed`, whatever the
   // check job's listing said. That job opened a stranger's archive (BOT-21's
   // second bullet), so a listing arriving with `reviewed` — or with no member,
