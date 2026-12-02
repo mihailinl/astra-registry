@@ -4,6 +4,8 @@
 //
 //   "icon":        {"path": "assets/<sha256>.<png|webp|jpg>", "sha256": "<hex>", "size": N, "media_type": "image/png"}
 //   "readme_file": {"path": "assets/<sha256>.md",             "sha256": "<hex>", "size": N}
+//   "notes_file":  {"path": "assets/<sha256>.md",             "sha256": "<hex>", "size": N}   (contract 6.47.0, BOT-113:
+//                  a member of each `releases[]` entry, the Release body recorded in the version record)
 //
 // WHY. The catalogue is one signed document every install fetches whole, and
 // every client refuses it over 1,048,576 bytes (SERVE-49/50, and the desktop's
@@ -38,6 +40,8 @@ import { sha256Hex } from "../../bot/lib/assets.mjs";
 export const ICON_ASSET_MAX_BYTES = 131_072;
 /** Table 5-A: the largest README file. Equal to bot/lib/assets.mjs MAX_README_BYTES. */
 export const README_ASSET_MAX_BYTES = 16_384;
+/** Contract 6.47.0 (BOT-113): the largest release-notes file. Equal to bot/lib/release-notes.mjs NOTES_MAX_BYTES. */
+export const NOTES_ASSET_MAX_BYTES = 8_192;
 /** 6.29.0: every distinct file one catalogue names, together. */
 export const ASSETS_TOTAL_MAX_BYTES = 33_554_432;
 
@@ -53,6 +57,8 @@ const MEDIA_OF_EXTENSION = Object.freeze({ png: "image/png", webp: "image/webp",
 const KINDS = Object.freeze({
   icon: { member: "icon", cap: ICON_ASSET_MAX_BYTES },
   readme_file: { member: "readme_file", cap: README_ASSET_MAX_BYTES },
+  // 6.47.0: a member of each `releases[]` entry, not of the listing; see `namedAssets`.
+  notes_file: { member: "notes_file", cap: NOTES_ASSET_MAX_BYTES, perRelease: true },
 });
 
 /**
@@ -120,6 +126,24 @@ export function readmeAsset(text) {
   return pair({ ext: "md", bytes, extra: {} });
 }
 
+/**
+ * The `notes_file` member for a version record's recorded notes, and the file
+ * it names; `null` for none or empty text. Same bytes rule as the README's:
+ * the UTF-8 of the recorded text, which bot/lib/release-notes.mjs has already
+ * cut to the cap, so only a hand-edited record can throw here.
+ *
+ * @param {string | undefined} text
+ */
+export function notesAsset(text) {
+  if (typeof text !== "string") return null;
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length === 0) return null;
+  if (bytes.length > NOTES_ASSET_MAX_BYTES) {
+    throw new Error(`the release notes are ${bytes.length} bytes, over the ${NOTES_ASSET_MAX_BYTES} for a notes file (BOT-113)`);
+  }
+  return pair({ ext: "md", bytes, extra: {} });
+}
+
 function pair({ ext, bytes, extra }) {
   const sha256 = sha256Hex(bytes);
   const name = `${sha256}.${ext}`;
@@ -146,10 +170,15 @@ export function namedAssets(doc) {
   const byName = new Map();
   for (const listing of Array.isArray(plugins) ? plugins : []) {
     const id = typeof listing?.id === "string" ? listing.id : "(no id)";
-    for (const kind of Object.values(KINDS)) {
-      if (!listing || !Object.hasOwn(listing, kind.member)) continue;
-      const m = listing[kind.member];
-      const bad = (why) => problems.push(`listing ${id}: \`${kind.member}\` ${why}`);
+    // A listing's own members, then each release's (`notes_file`, 6.47.0).
+    const holders = [{ holder: listing, where: `listing ${id}`, kinds: Object.values(KINDS).filter((k) => !k.perRelease) }];
+    for (const r of Array.isArray(listing?.releases) ? listing.releases : []) {
+      holders.push({ holder: r, where: `listing ${id} release ${typeof r?.version === "string" ? r.version : "(no version)"}`, kinds: Object.values(KINDS).filter((k) => k.perRelease) });
+    }
+    for (const { holder, where, kinds } of holders) for (const kind of kinds) {
+      if (!holder || typeof holder !== "object" || !Object.hasOwn(holder, kind.member)) continue;
+      const m = holder[kind.member];
+      const bad = (why) => problems.push(`${where}: \`${kind.member}\` ${why}`);
       if (m === null || typeof m !== "object" || Array.isArray(m)) {
         bad("is not an object");
         continue;
@@ -168,7 +197,7 @@ export function namedAssets(doc) {
         bad(`has the path ${JSON.stringify(m.path)}, whose name is not its \`sha256\``);
         continue;
       }
-      if (kind.member === "readme_file" && ext !== "md") {
+      if ((kind.member === "readme_file" || kind.member === "notes_file") && ext !== "md") {
         bad(`has the path ${JSON.stringify(m.path)}, which is not a .md file`);
         continue;
       }
