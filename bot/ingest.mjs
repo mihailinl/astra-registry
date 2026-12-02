@@ -53,7 +53,7 @@ import { ijsonProblems } from "../tools/lib/canonical.mjs";
 import { inspectBundle } from "./lib/bundle.mjs";
 import { CODES, LEVEL_GLYPH, codeDef } from "./lib/codes.mjs";
 import { deriveListing } from "./lib/derive.mjs";
-import { normaliseNotes } from "./lib/release-notes.mjs";
+import { RECORD_NOTES, notesToRecord } from "./lib/release-notes.mjs";
 import * as gh from "./lib/github.mjs";
 import { loadWorkflowAllowlist, verifyAttestation } from "./lib/attestation.mjs";
 import { checkBundlesAgree } from "./lib/certificate.mjs";
@@ -190,6 +190,9 @@ const clippedName = (name) => `${[...name].slice(0, 40).join("")}…`;
  *
  * @returns {{level: string, code: string, where: string, message: string}[]}
  */
+/** BOT-113: where `verify` leaves a release's notes, inside the submission's asset directory. */
+export const NOTES_FILE = "notes.md";
+
 export function unholdableStrings(derived) {
   const found = [
     ...(derived?.plugin ? ijsonProblems(derived.plugin, "plugin.json") : []),
@@ -1357,6 +1360,15 @@ export async function verifyFacts(opts, deps = {}) {
     }
   }
 
+  // BOT-113: the Release's notes, as a file beside the assets and their digest.
+  const releaseNotes = notesToRecord(release.body, opts.recordNotes);
+  let notesBinding = {};
+  if (releaseNotes !== undefined) {
+    const text = Buffer.from(releaseNotes, "utf8");
+    fs.writeFileSync(path.join(dir, NOTES_FILE), text);
+    notesBinding = { notes_sha256: crypto.createHash("sha256").update(text).digest("hex") };
+  }
+
   const digests = assets.map((a) => `${a.platform}:${a.sha256}`).sort();
   const [pluginId] = ids;
   const [version] = versions;
@@ -1372,9 +1384,12 @@ export async function verifyFacts(opts, deps = {}) {
     repository_owner_id: identity.repository_owner_id,
     renamed: Boolean(checked.renamed),
     published_at: normaliseTime(release.published_at),
-    // BOT-113: the Release's body, normalised once here; `check` and
-    // composeDerived record it.
-    ...(normaliseNotes(release.body) !== undefined ? { notes: normaliseNotes(release.body) } : {}),
+    // BOT-113: only the digest of the notes travels here (a job output and an
+    // argv value are bounded; 8 KB of JSON-escaped text per submission passes
+    // Linux's 128 KiB single-string limit). The text is the file
+    // `<assets>/<submission_id>/notes.md`, which `check` reads and holds to this
+    // digest, and the listing artifact carries on to `decide`.
+    ...notesBinding,
     assets: assets.map(({ id: _i, version: _v, ...a }) => a),
     binding,
     owner_file: ownerFile,
@@ -1407,6 +1422,18 @@ export async function checkFacts(opts, deps = {}) {
   const files = fs.existsSync(opts.assetsDir)
     ? fs.readdirSync(opts.assetsDir).filter((n) => n.endsWith(".astraplugin"))
     : [];
+  // BOT-113: the notes `verify` left beside the assets, held to the digest it
+  // put in `verified`. A mismatch is a refusal to proceed, never a quiet drop:
+  // the file is the one thing here an exploited job could have swapped.
+  let notes;
+  if (typeof v.notes_sha256 === "string") {
+    const text = fs.readFileSync(path.join(opts.assetsDir, NOTES_FILE));
+    const got = crypto.createHash("sha256").update(text).digest("hex");
+    if (got !== v.notes_sha256) {
+      throw new Error(`BOT-113: ${NOTES_FILE} digests to ${got} and verify said ${v.notes_sha256}`);
+    }
+    notes = text.toString("utf8");
+  }
   const perBundle = [];
   const artifacts = {};
 
@@ -1512,7 +1539,8 @@ export async function checkFacts(opts, deps = {}) {
   const derived = deriveListing({
     facts, manifest, repo: repo ?? "unknown/unknown", tag: v.tag ?? null, commit: v.commit ?? null,
     publishedAt: typeof v.published_at === "string" ? v.published_at : normaliseTime(null),
-    notes: v.notes,
+    notes,
+    recordNotes: opts.recordNotes,
     artifacts, files: first.files, ownershipMethod: null, existingPlugin: existing?.doc ?? null, policy,
   });
   f.absorb(derived.findings, "metadata");

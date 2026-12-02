@@ -2471,23 +2471,25 @@ test("DEC-19: the committed version record is `unreviewed` whatever the check jo
   }
 });
 
-// BOT-113 (contract 6.47.0): the Release body travels in verify's answer, like
-// `published_at`, and the committed record carries what verify said, not what
-// the check job's listing said (that job opened a stranger's archive).
+// BOT-113 (contract 6.47.0): verify's answer carries the DIGEST of the Release
+// body (the text is a file, never an env or argv value), and the committed
+// record carries the check job's listing text only when it is that text,
+// normalised. The switch ships off, so the writer is injected here.
 // Watched: dropping the `delete version.notes` in `composeDerived` commits the
-// listing's text; dropping the normalise there commits a text over the cap.
-test("BOT-113: the committed version record's notes are verify's, normalised, whatever the check job's listing said", () => {
-  const notesOf = ({ listed, said }) => {
+// listing's text; dropping the digest comparison commits any text.
+test("BOT-113: the committed version record's notes are the listing's text, only when it is the one verify digested", () => {
+  const sha = (t) => crypto.createHash("sha256").update(Buffer.from(t, "utf8")).digest("hex");
+  const compose = ({ listed, said }) => {
     const l = listing();
     if (listed !== undefined) l.version = { ...l.version, notes: listed };
-    const plan = decideWith({ listing: l, verified: verified(said === undefined ? {} : { notes: said }), git: git({ existing: existing(), records: [baseline()] }) });
-    assert.equal(plan.state, "published", JSON.stringify(plan.reasons?.map((r) => r.code)));
-    return plan.listing.version.notes;
+    return serviceDecide.composeDerived(l, verified(said === undefined ? {} : { notes_sha256: sha(said) }), { recordNotes: true }).version.notes;
   };
-  assert.equal(notesOf({ said: "## 1.3\r\n- fixed" }), "## 1.3\n- fixed", "verify's text is recorded, normalised");
-  assert.equal(notesOf({ listed: "the check job's own text" }), undefined, "a listing's text that verify did not say is dropped");
-  assert.equal(notesOf({ listed: "x", said: "  " }), undefined, "an empty body records no member");
-  assert.equal(Buffer.byteLength(notesOf({ said: "é".repeat(5000) }), "utf8"), 8192, "a text over the cap is cut");
+  assert.equal(compose({ listed: "## 1.3\n- fixed", said: "## 1.3\n- fixed" }), "## 1.3\n- fixed", "the digested text is recorded");
+  assert.equal(compose({ listed: "the check job's own text" }), undefined, "a text verify did not digest is dropped");
+  assert.equal(compose({}), undefined, "no digest, no notes");
+  assert.throws(() => compose({ listed: "another text", said: "## 1.3" }), /BOT-113/, "a text that is not the digested one is refused");
+  const off = serviceDecide.composeDerived(Object.assign(listing(), {}), verified({ notes_sha256: sha("x") }));
+  assert.equal(off.version.notes, undefined, "the shipped switch records nothing");
 });
 
 test("verify's alert, wait and refusal each keep their own shape", () => {

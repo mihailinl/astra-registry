@@ -55,6 +55,7 @@
 // it WOULD have posted is kept only so the caller can print its kind and body
 // hash to the step summary (B-T3.5).
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -84,7 +85,7 @@ import { decisionId, submissionKey } from "./decisions.mjs";
 import { ID_PATTERN } from "../../tools/lib/ids.mjs";
 import { SEMVER_PATTERN } from "../../tools/lib/semver.mjs";
 import { isFirstPartyId, loadFirstParty, sameAccountRename, versionStandsUnderSource } from "../../tools/lib/first-party.mjs";
-import { normaliseNotes } from "./release-notes.mjs";
+import { RECORD_NOTES, normaliseNotes } from "./release-notes.mjs";
 
 const ID_RE = new RegExp(ID_PATTERN);
 const SEMVER_RE = new RegExp(SEMVER_PATTERN);
@@ -1900,7 +1901,7 @@ export function compareListing(listing, verified) {
  * The listing as it will be committed: the check job's card, with every
  * identity member overwritten from the verification (BOT-21).
  */
-export function composeDerived(listing, verified) {
+export function composeDerived(listing, verified, { recordNotes = RECORD_NOTES } = {}) {
   const applied = applyIdentity(listing, { repo: verified.repo });
   if (!applied.ok) throw new Error(`BOT-21: ${applied.reason}`);
   const { plugin } = applied.derived;
@@ -1915,12 +1916,18 @@ export function composeDerived(listing, verified) {
     commit: verified.commit,
   };
   if (isTime(verified.published_at)) version.published_at = verified.published_at;
-  // BOT-113: the Release's body is the verification's, like `published_at`;
-  // whatever the check job's listing carried is replaced, and re-normalised
-  // here so a hand-written verification cannot record a text over the cap.
+  // BOT-113: the Release's body is the verification's, like `published_at`:
+  // `verified` carries its sha256 and the check job's listing the text, which
+  // is recorded only when it is that text, normalised (so a text over the cap
+  // or another text cannot be recorded), and only while the switch is on.
+  const listed = version.notes;
   delete version.notes;
-  const notes = normaliseNotes(verified.notes);
-  if (notes !== undefined) version.notes = notes;
+  if (recordNotes && typeof verified.notes_sha256 === "string") {
+    const text = normaliseNotes(listed);
+    const got = text === undefined ? null : crypto.createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
+    if (got !== verified.notes_sha256) throw new Error(`BOT-113: the listing's notes are not the ones verify digested (${verified.notes_sha256})`);
+    version.notes = text;
+  }
   // DEC-19 / B.4: the publishing commit writes `unreviewed`, whatever the
   // check job's listing said. That job opened a stranger's archive (BOT-21's
   // second bullet), so a listing arriving with `reviewed` — or with no member,

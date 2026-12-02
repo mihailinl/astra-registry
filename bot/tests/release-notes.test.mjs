@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { NOTES_MAX_BYTES, normaliseNotes } from "../lib/release-notes.mjs";
+import { NOTES_MAX_BYTES, RECORD_NOTES, normaliseNotes, notesToRecord } from "../lib/release-notes.mjs";
 
 const bytes = (s) => Buffer.byteLength(s, "utf8");
 
@@ -55,4 +55,17 @@ test("BOT-113: trailing whitespace left by the cut is trimmed, and a cut that le
 test("BOT-113: normalising is idempotent, so a writer may normalise what another already did", () => {
   const once = normaliseNotes(`${"é\r\n".repeat(6000)}`);
   assert.equal(normaliseNotes(once), once);
+});
+
+test("BOT-113 / 6.47.1: C0 (but LF and TAB), DEL and C1 are removed, and lone surrogates and noncharacters become U+FFFD", () => {
+  assert.equal(normaliseNotes("a\u0000b\u0007\tc\u007fd\u0085e\u009ff"), "ab\tcdef");
+  assert.equal(normaliseNotes("x\ufdd0y\ufdefz\ufffe\uffff\ud800q\udc00r"), "x\ufffdy\ufffdz\ufffd\ufffd\ufffdq\ufffdr");
+  assert.equal(normaliseNotes("p\u{1fffe}\u{10ffff}q"), "p\ufffd\ufffdq", "noncharacters in the other planes");
+  assert.equal(normaliseNotes("😀 é"), "😀 é", "valid pairs and ordinary characters stay");
+});
+
+test("BOT-113: the shipped switch records nothing, and only the switch decides", () => {
+  assert.equal(RECORD_NOTES, false, "the writer ships off until the plugins service has re-pinned (see release-notes.mjs)");
+  assert.equal(notesToRecord("## notes"), undefined);
+  assert.equal(notesToRecord("## notes", true), "## notes");
 });
