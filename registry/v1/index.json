@@ -2677,10 +2677,11 @@
 "added_at":"2026-11-26",
 "author":"VovaBOOMs",
 "capabilities":[
-"tools"
+"tools",
+"ui_contributions"
 ],
 "description":"Turns MMD (.pmx/.pmd) and FBX character models into VRM avatars, saved next to the original. For more precise tuning, use the built-in editor.",
-"download_url":"https://github.com/VolodymyrXK/fbx-to-vrm-clicks/releases/download/v1.3.2/fbx-to-vrm-clicks-1.3.2-noarch.astraplugin",
+"download_url":"https://github.com/VolodymyrXK/fbx-to-vrm-clicks/releases/download/v1.4.0/fbx-to-vrm-clicks-1.4.0-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -2700,17 +2701,43 @@
 "name":"FBX to VRM in a couple of clicks",
 "owner_id":230037260,
 "platform_downloads":{
-"linux-x64":"https://github.com/VolodymyrXK/fbx-to-vrm-clicks/releases/download/v1.3.2/fbx-to-vrm-clicks-1.3.2-noarch.astraplugin",
-"noarch":"https://github.com/VolodymyrXK/fbx-to-vrm-clicks/releases/download/v1.3.2/fbx-to-vrm-clicks-1.3.2-noarch.astraplugin",
-"windows-x64":"https://github.com/VolodymyrXK/fbx-to-vrm-clicks/releases/download/v1.3.2/fbx-to-vrm-clicks-1.3.2-noarch.astraplugin"
+"linux-x64":"https://github.com/VolodymyrXK/fbx-to-vrm-clicks/releases/download/v1.4.0/fbx-to-vrm-clicks-1.4.0-noarch.astraplugin",
+"noarch":"https://github.com/VolodymyrXK/fbx-to-vrm-clicks/releases/download/v1.4.0/fbx-to-vrm-clicks-1.4.0-noarch.astraplugin",
+"windows-x64":"https://github.com/VolodymyrXK/fbx-to-vrm-clicks/releases/download/v1.4.0/fbx-to-vrm-clicks-1.4.0-noarch.astraplugin"
 },
-"readme":"# FBX to VRM in a couple of clicks / Из FBX в VRM за пару кликов\n\nAuthor / Автор: **VovaBOOMs** · License / Лицензия: **GPL-3.0-only** (see / см. `COPYING`)\n\n[English](#english) · [Русский](#русский)\n\n---\n\n## English\n\nAn Astra plugin built on the mmd2vrm 2.3 converter. It turns character models into VRM 0.x / 1.0 avatars:\nMMD (.pmx, .pmd), FBX (game rips, Mixamo, Blender, Unity, Unreal) and VRM.\n\n### What it does\n\nJust ask the assistant:\n\n- \"Make a VRM from D:\\models\\Kei.fbx\": the model is converted and the .vrm is saved **next to the original**\n  (or into the folder from the settings). The original file is never changed, moved or deleted.\n- \"…as VRM 1.0\", \"…and save the wave and bow animations\": VRM version and built-in animations\n  (.vrma files next to the VRM).\n- \"Which animations are there?\": the list of built-in animations.\n- \"Open the VRM editor with this model\": the full editor (3D preview, physics, materials, body fill,\n  animations) opens in the browser, just like the stand-alone program.\n\n> **Recommended:** automatic conversion gives a good result for most models, but for **more precise tuning**\n> (physics of hair, skirts and tails, expressions, materials and transparency, skeleton) open the model in the\n> editor. The edits are saved for that model, and the next conversion through Astra uses them automatically.\n\n### Differences from the stand-alone mmd2vrm\n\n- No \"Wardrobe\" tab (wardrobe clothes from the stand-alone program are not applied).\n- Hair and clothes physics defaults to **smooth** (`soft`), so models converted by Astra on its own move softly.\n  You can change it in the plugin settings or in the editor.\n\n### Settings\n\nWorkshop → Plugins → this plugin → settings: VRM version, output folder, hair and clothes physics,\nbest texture quality, file size limit, Russian names for expressions and parts, plugin language.\n\nThe settings page is shown in Astra's interface language (Russian and English are included). The\n\"Plugin language\" option forces the language of the plugin's own messages (Like Astra / Русский / English).\n\n### Installing for testing\n\n1. Astra → Settings → Privacy → turn on \"Allow unsigned plugins\".\n2. Workshop → Development → paste the path to this folder into \"Load a plugin\" and press the load button.\n3. On first start Astra installs the required libraries (numpy, Pillow and others); this can take a couple of minutes.\n4. After Astra restarts, a plugin loaded from a folder is switched off: turn it on in the Installed tab.\n\nDetails about the converter itself: `src/engine/README_mmd2vrm.md` (in Russian).\n\n---\n\n## Русский\n\nПлагин для Astra на основе конвертера mmd2vrm 2.3. Превращает модели персонажей в аватары VRM 0.x / 1.0:\nMMD (.pmx, .pmd), FBX (рипы из игр, Mixamo, Blender, Unity, Unreal) и VRM.\n\n### Что умеет\n\nПросто попросите ассистента:\n\n- «Сделай VRM из D:\\models\\Kei.fbx» — модель конвертируется, файл .vrm сохраняется **рядом с исходником**\n  (или в папку из настроек). Исходный файл не изменяется, не переносится и не удаляется.\n- «…в VRM 1.0», «…и сохрани анимации wave и bow» — версия VRM и встроенные анимации (.vrma рядом с VRM).\n- «Какие есть анимации?» — список встроенных анимаций.\n- «Открой редактор VRM с этой моделью» — полный редактор (3D-превью, физика, материалы, достройка тела,\n  анимации) открывается в браузере, как в обычной программе.\n\n> **Рекомендация:** автоматическая конвертация даёт хороший результат для большинства моделей, но для\n> **более точной настройки** (физика волос, юбок и хвостов, выражения лица, материалы и прозрачность, скелет)\n> откройте модель в редакторе. Настройки сохраняются для этой модели, и следующая конвертация через Astra\n> использует их автоматически.\n\n### Отличия от обычной программы mmd2vrm\n\n- Нет вкладки «Гардероб» (одежда из гардероба обычной программы при конвертации не применяется).\n- По умолчанию физика волос и одежды **«Плавная»** (`soft`) — чтобы модели, которые Astra конвертирует сама,\n  двигались мягко. Поменять можно в настройках плагина или в редакторе.\n\n### Настройки\n\nWorkshop → Plugins → этот плагин → настройки: версия VRM, папка для результата, физика волос и одежды,\nмаксимальное качество текстур, ограничение размера файла, русские названия выражений и частей, язык плагина.\n\nСтраница настроек показывается на языке интерфейса Astra (есть русский и английский). Пункт «Язык плагина»\nпринудительно переключает язык сообщений самого плагина (Как в Astra / Русский / English).\n\n### Установка для проверки\n\n1. Astra → Settings → Privacy → включить «Allow unsigned plugins».\n2. Workshop → Development → вставить путь к этой папке в поле «Load a plugin» и нажать кнопку загрузки.\n3. При первом запуске Astra сама поставит нужные библиотеки (numpy, Pillow и др.) — это может занять пару минут.\n4. После перезапуска Astra плагин, загруженный из папки, выключен — включите его на вкладке Installed.\n\nПодробности о самом конвертере — в `src/engine/README_mmd2vrm.md`.\n",
+"readme":"# FBX to VRM in a couple of clicks / Из FBX в VRM за пару кликов\n\nAuthor / Автор: **VovaBOOMs** · License / Лицензия: **GPL-3.0-only** (see / см. `COPYING`)\n\n[Русский](#русский) · [English](#english)\n\n---\n\n## Русский\n\nПлагин для Astra, который превращает 3D-модели персонажей в аватары **VRM 0.x / 1.0**:\nMMD (.pmx, .pmd), FBX (модели из игр, Mixamo, Blender, Unity, Unreal) и VRM.\nРаботает целиком на вашем компьютере: ничего не нужно устанавливать отдельно (ни Blender, ни другие программы),\nмодели никуда не отправляются.\n\n### Быстрый старт\n\n1. Установите плагин в Astra: Workshop → Plugins → найдите «Из FBX в VRM за пару кликов» → Install.\n   При первом запуске Astra сама поставит нужные библиотеки — это может занять пару минут.\n2. Скажите ассистенту: **«Сделай VRM из D:\\models\\Kei.fbx»**.\n3. Готовый файл `.vrm` появится **рядом с исходной моделью** (или в папке из настроек).\n   Исходный файл не изменяется, не переносится и не удаляется.\n\n### Что можно попросить\n\n| Просьба | Что произойдёт |\n|---|---|\n| «Сделай VRM из D:\\models\\Kei.fbx» | конвертация с настройками по умолчанию |\n| «…в VRM 1.0» | сохранить в формате VRM 1.0 вместо 0.x |\n| «…и сохрани анимации wave и bow» | рядом с VRM появятся файлы анимаций `.vrma` |\n| «Какие есть анимации?» | список встроенных анимаций |\n| **«Астра, открой VRM конвертер»** | открыть 3D-редактор в браузере |\n| «Открой VRM конвертер с моделью D:\\models\\Kei.fbx» | открыть редактор сразу с этой моделью |\n\n### 3D-редактор\n\nАвтоматическая конвертация даёт хороший результат для большинства моделей, но для **точной настройки**\nоткройте редактор. Это можно сделать двумя способами:\n\n- попросить ассистента: **«Астра, открой VRM конвертер»**;\n- или нажать **«Открыть 3D-редактор»** в карточке плагина: Workshop → Plugins → Installed →\n  «Из FBX в VRM за пару кликов» (раздел «3D-редактор»). Там же можно указать путь к модели.\n\nРедактор открывается в обычном браузере. В нём:\n\n- **Части** — материалы и прозрачность, какие части модели оставить.\n- **Физика** — волосы, юбки, хвосты, уши: какие цепочки качаются и насколько мягко.\n- **Коллайдеры** (в разделе «Физика») — «шарики», которыми тело отталкивает волосы и одежду:\n  - кликните по шарику на модели — он подсветится красным и выделится в списке;\n  - его можно увеличить, уменьшить, сдвинуть (влево/вправо, вверх/вниз, вперёд/назад), выключить,\n    удалить только этот шар или весь коллайдер;\n  - с галочкой «Менять левую и правую сторону вместе» размер и положение меняются и у парного шарика\n    (удаление — только у выбранного);\n  - **«➕ Добавить коллайдер»** — кликните по телу, и в этом месте появится новый шарик на ближайшей кости;\n    дальше его можно настроить так же, как остальные. Esc — отменить добавление.\n- **Лицо** — выражения (эмоции, моргание, рот).\n- **Скелет** — кости и поза.\n- **Ещё** — формат и масштаб, размер текстур и файла, сведения о модели, шаблоны настроек, журнал.\n\nВсе правки сохраняются для этой модели: следующая конвертация через Astra использует их автоматически.\n\n### Настройки\n\nWorkshop → Plugins → этот плагин → настройки:\nверсия VRM, папка для готовых файлов, физика волос и одежды (по умолчанию **«Плавная»** — лучше всего для Astra),\nмаксимальное качество текстур, ограничение размера файла, русские названия выражений и частей, язык плагина.\n\nСтраница настроек показывается на языке интерфейса Astra (русский и английский). Пункт «Язык плагина»\nпринудительно переключает язык сообщений плагина (Как в Astra / Русский / English).\n\n### Если что-то не так\n\n- **Модель не находится** — укажите полный путь к файлу, например `D:\\models\\Kei.fbx`.\n- **Архив .7z не открывается** (бывает на Windows 10) — распакуйте его сами и укажите файл модели. Архивы .zip открываются всегда.\n- **Текстуры серые или белые** — положите текстуры рядом с моделью (в ту же папку или подпапку `textures`).\n- **Волосы проходят сквозь тело** — откройте редактор → «Физика» → «Коллайдеры» и увеличьте или добавьте шарик\n  в нужном месте.\n- **Плагин не запускается после установки** — подождите, пока Astra поставит библиотеки, и перезапустите плагин\n  кнопкой «Перезапустить» в его карточке.\n\n### Установка из папки (для проверки)\n\n1. Astra → Settings → Privacy → включить «Allow unsigned plugins».\n2. Workshop → Development → вставить путь к папке плагина в «Load a plugin» и нажать кнопку загрузки.\n3. После перезапуска Astra плагин, загруженный из папки, выключен — включите его на вкладке Installed.\n\n---\n\n## English\n\nAn Astra plugin that turns 3D character models into **VRM 0.x / 1.0** avatars:\nMMD (.pmx, .pmd), FBX (game models, Mixamo, Blender, Unity, Unreal) and VRM.\nEverything runs on your own computer: nothing else to install (no Blender, no other programs),\nand your models are never uploaded anywhere.\n\n### Quick start\n\n1. Install the plugin in Astra: Workshop → Plugins → find \"FBX to VRM in a couple of clicks\" → Install.\n   On first start Astra installs the required libraries itself; this can take a couple of minutes.\n2. Tell the assistant: **\"Make a VRM from D:\\models\\Kei.fbx\"**.\n3. The `.vrm` file appears **next to the original model** (or in the folder from the settings).\n   The original file is never changed, moved or deleted.\n\n### What you can ask\n\n| Request | What happens |\n|---|---|\n| \"Make a VRM from D:\\models\\Kei.fbx\" | conversion with the default settings |\n| \"…as VRM 1.0\" | save as VRM 1.0 instead of 0.x |\n| \"…and save the wave and bow animations\" | `.vrma` animation files next to the VRM |\n| \"Which animations are there?\" | the list of built-in animations |\n| **\"Astra, open the VRM converter\"** | opens the 3D editor in your browser |\n| \"Open the VRM converter with D:\\models\\Kei.fbx\" | opens the editor with that model |\n\n### 3D editor\n\nAutomatic conversion gives a good result for most models; for **fine-tuning**, open the editor:\n\n- ask the assistant: **\"Astra, open the VRM converter\"**;\n- or press **\"Open 3D editor\"** on the plugin's card: Workshop → Plugins → Installed →\n  \"FBX to VRM in a couple of clicks\" (\"3D editor\" section). You can enter a model path there too.\n\nThe editor opens in your normal browser (its interface is in Russian for now):\n\n- **Parts** — materials and transparency, which parts of the model to keep.\n- **Physics** — hair, skirts, tails, ears: which chains swing and how softly.\n- **Colliders** (in \"Physics\") — the spheres the body pushes hair and clothes away with:\n  - click a sphere on the model to pick it (it lights up red and is highlighted in the list);\n  - make it bigger or smaller, move it (left/right, up/down, back/forward), switch it off,\n    delete just that sphere or the whole collider;\n  - with \"change left and right together\" on, size and position also change on the paired side\n    (deleting only affects the picked one);\n  - **«➕ Добавить коллайдер»** (Add collider) — click on the body and a new sphere appears there on the nearest bone;\n    then tune it like the others. Esc cancels.\n- **Face** — expressions (emotions, blinking, mouth).\n- **Skeleton** — bones and pose.\n- **More** — format and scale, texture and file size, model info, setting templates, log.\n\nAll edits are saved for that model, and the next conversion through Astra uses them automatically.\n\n### Settings\n\nWorkshop → Plugins → this plugin → settings:\nVRM version, output folder, hair and clothes physics (default **Smooth** — best for Astra),\nbest texture quality, file size limit, Russian names for expressions and parts, plugin language.\n\nThe settings page follows Astra's interface language (Russian and English). \"Plugin language\" forces the\nlanguage of the plugin's own messages (Like Astra / Русский / English).\n\n### Troubleshooting\n\n- **Model not found** — give the full path, e.g. `D:\\models\\Kei.fbx`.\n- **A .7z archive won't open** (can happen on Windows 10) — unpack it yourself and give the model file. .zip archives always work.\n- **Grey or white textures** — put the textures next to the model (same folder or a `textures` subfolder).\n- **Hair goes through the body** — open the editor → Physics → Colliders and enlarge or add a sphere there.\n- **The plugin doesn't start after install** — wait until Astra has installed the libraries, then press\n  \"Restart\" on the plugin's card.\n\n### Installing from a folder (for testing)\n\n1. Astra → Settings → Privacy → turn on \"Allow unsigned plugins\".\n2. Workshop → Development → paste the plugin folder path into \"Load a plugin\" and press the load button.\n3. After Astra restarts, a plugin loaded from a folder is switched off: turn it on in the Installed tab.\n",
 "readme_file":{
-"path":"assets/99ede0377e4423ab2db375e4e3321e8d802b19658bebdd7c06d487a23e68e94d.md",
-"sha256":"99ede0377e4423ab2db375e4e3321e8d802b19658bebdd7c06d487a23e68e94d",
-"size":6552
+"path":"assets/23fbd0a1ebdaa07d069ea8b9a80fdc320b489a7239261d3a5584193194024973.md",
+"sha256":"23fbd0a1ebdaa07d069ea8b9a80fdc320b489a7239261d3a5584193194024973",
+"size":11486
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"fbx-to-vrm-clicks-1.4.0-noarch.astraplugin",
+"sha256":"8813631a4376a5db861288998e3e31c72bc0d6903b257835967262e96385d36c",
+"size":509597,
+"url":"https://github.com/VolodymyrXK/fbx-to-vrm-clicks/releases/download/v1.4.0/fbx-to-vrm-clicks-1.4.0-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{},
+"protocol":1,
+"published_at":"2026-12-03T18:09:49Z",
+"release":{
+"commit":"7864480c961d0054ca96c9dd4cd17634caef687a",
+"kind":"github_release",
+"repo":"VolodymyrXK/fbx-to-vrm-clicks",
+"tag":"v1.4.0"
+},
+"review":"unreviewed",
+"version":"1.4.0"
+},
 {
 "artifacts":{
 "noarch":{
@@ -2743,8 +2770,8 @@
 "repo":"VolodymyrXK/fbx-to-vrm-clicks"
 },
 "stars":0,
-"updated_at":"2026-11-26T21:22:50Z",
-"version":"1.3.2"
+"updated_at":"2026-12-03T18:09:49Z",
+"version":"1.4.0"
 },
 {
 "added_at":"2026-11-10",
@@ -6855,6 +6882,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":168
+"serial":169
 }
 }
