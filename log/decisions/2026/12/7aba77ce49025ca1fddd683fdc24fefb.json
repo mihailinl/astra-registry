@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:58017f7277a858c535a3150fbea80d242cf892fdf493d904bf518a97ae42d70c"
+  ],
+  "commit": "c2e430024285ec3050941e89016716efc1080ee9",
+  "decided_at": "2026-12-03T18:47:00Z",
+  "decision_id": "7aba77ce49025ca1fddd683fdc24fefb",
+  "fingerprint": "940df6155e92c6c1",
+  "plugin_id": "fbx-to-vrm-clicks",
+  "reasons": [
+    "P_PUBLISHED"
+  ],
+  "repo": "VolodymyrXK/fbx-to-vrm-clicks",
+  "repository_id": "1473626870",
+  "repository_owner_id": "230037260",
+  "run": "47177232279/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "dc0f3727-a5c5-4a07-a002-93f19aae7280",
+  "tag": "v1.4.1",
+  "trigger": "ci",
+  "version": "1.4.1"
+}

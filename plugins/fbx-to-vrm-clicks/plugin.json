@@ -1,5 +1,5 @@
 {
-  "$comment": "Derived from VolodymyrXK/fbx-to-vrm-clicks@v1.4.0 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "$comment": "Derived from VolodymyrXK/fbx-to-vrm-clicks@v1.4.1 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
   "schema": "astra.registry.plugin/1",
   "id": "fbx-to-vrm-clicks",
   "name": "FBX to VRM in a couple of clicks",

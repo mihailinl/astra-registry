@@ -45,7 +45,7 @@ MMD (.pmx, .pmd), FBX (модели из игр, Mixamo, Blender, Unity, Unreal)
 
 - **Части** — материалы и прозрачность, какие части модели оставить.
 - **Физика** — волосы, юбки, хвосты, уши: какие цепочки качаются и насколько мягко.
-- **Коллайдеры** (в разделе «Физика») — «шарики», которыми тело отталкивает волосы и одежду:
+- **Коллайдеры** (отдельная вкладка) — «шарики», которыми тело отталкивает волосы и одежду:
   - кликните по шарику на модели — он подсветится красным и выделится в списке;
   - его можно увеличить, уменьшить, сдвинуть (влево/вправо, вверх/вниз, вперёд/назад), выключить,
     удалить только этот шар или весь коллайдер;
@@ -73,7 +73,7 @@ Workshop → Plugins → этот плагин → настройки:
 - **Модель не находится** — укажите полный путь к файлу, например `D:\models\Kei.fbx`.
 - **Архив .7z не открывается** (бывает на Windows 10) — распакуйте его сами и укажите файл модели. Архивы .zip открываются всегда.
 - **Текстуры серые или белые** — положите текстуры рядом с моделью (в ту же папку или подпапку `textures`).
-- **Волосы проходят сквозь тело** — откройте редактор → «Физика» → «Коллайдеры» и увеличьте или добавьте шарик
+- **Волосы проходят сквозь тело** — откройте редактор → вкладка «Коллайдеры» и увеличьте или добавьте шарик
   в нужном месте.
 - **Плагин не запускается после установки** — подождите, пока Astra поставит библиотеки, и перезапустите плагин
   кнопкой «Перезапустить» в его карточке.
@@ -124,7 +124,7 @@ The editor opens in your normal browser (its interface is in Russian for now):
 
 - **Parts** — materials and transparency, which parts of the model to keep.
 - **Physics** — hair, skirts, tails, ears: which chains swing and how softly.
-- **Colliders** (in "Physics") — the spheres the body pushes hair and clothes away with:
+- **Colliders** (a tab of its own) — the spheres the body pushes hair and clothes away with:
   - click a sphere on the model to pick it (it lights up red and is highlighted in the list);
   - make it bigger or smaller, move it (left/right, up/down, back/forward), switch it off,
     delete just that sphere or the whole collider;
@@ -152,7 +152,7 @@ language of the plugin's own messages (Like Astra / Русский / English).
 - **Model not found** — give the full path, e.g. `D:\models\Kei.fbx`.
 - **A .7z archive won't open** (can happen on Windows 10) — unpack it yourself and give the model file. .zip archives always work.
 - **Grey or white textures** — put the textures next to the model (same folder or a `textures` subfolder).
-- **Hair goes through the body** — open the editor → Physics → Colliders and enlarge or add a sphere there.
+- **Hair goes through the body** — open the editor → the Colliders tab and enlarge or add a sphere there.
 - **The plugin doesn't start after install** — wait until Astra has installed the libraries, then press
   "Restart" on the plugin's card.
 
