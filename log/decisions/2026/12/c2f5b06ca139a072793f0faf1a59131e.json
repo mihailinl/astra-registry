@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:1acfd4eb55a0c1176632a28d8c8e4d5db5663b5686d21f294b1e165602417e22"
+  ],
+  "commit": "3907c549bd69fc2f7261f17d4300ff2a9405665f",
+  "decided_at": "2026-12-04T20:15:35Z",
+  "decision_id": "c2f5b06ca139a072793f0faf1a59131e",
+  "fingerprint": "b38ca90bbaf2edfa",
+  "plugin_id": "astrapixelart",
+  "reasons": [
+    "B_BINDING_UNUSABLE"
+  ],
+  "repo": "superdedkot/astrapixelart",
+  "repository_id": "1422860692",
+  "repository_owner_id": "343763115",
+  "run": "47416315824/1",
+  "schema": "astra.registry.decision/1",
+  "state": "refused",
+  "submission_id": "78074008-bc04-4ca9-bd07-58aa46bb8564",
+  "tag": "v0.4.0",
+  "trigger": "ci",
+  "version": "0.4.0"
+}
