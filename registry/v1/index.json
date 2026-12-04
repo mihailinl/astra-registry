@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"QGKxepRpOQP3YrYgFndn2c5RMo2LhnDoX8y4RhTreLx5mAxa/BEPKI1ZG+zcjAJ4/5hw5y/Izw63A1VG7C8tCQ=="
+"sig":"5qWUL9vNXwQ4W2n3vXw3Pa6JBiJTBA2anueVsifmXNyflNP8AqMFVXQPeN5FPI+N00Q6wrvWE6JWwWO2bYmnCg=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-03T13:02:49Z",
-"issued_at":"2026-12-04T13:02:49Z",
+"expires_at":"2027-01-03T13:31:41Z",
+"issued_at":"2026-12-04T13:31:41Z",
 "plugins":[
 {
 "added_at":"2026-10-25",
@@ -2037,7 +2037,7 @@
 "ui_contributions"
 ],
 "description":"Free AI for Astra and photo generation.",
-"download_url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.23/dwertyfa-prime-ai-0.2.23-noarch.astraplugin",
+"download_url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.24/dwertyfa-prime-ai-0.2.24-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -2051,9 +2051,9 @@
 "name":"PrimeAI",
 "owner_id":332264680,
 "platform_downloads":{
-"linux-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.23/dwertyfa-prime-ai-0.2.23-noarch.astraplugin",
-"noarch":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.23/dwertyfa-prime-ai-0.2.23-noarch.astraplugin",
-"windows-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.23/dwertyfa-prime-ai-0.2.23-noarch.astraplugin"
+"linux-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.24/dwertyfa-prime-ai-0.2.24-noarch.astraplugin",
+"noarch":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.24/dwertyfa-prime-ai-0.2.24-noarch.astraplugin",
+"windows-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.24/dwertyfa-prime-ai-0.2.24-noarch.astraplugin"
 },
 "readme":"# PrimeAI for Astra\n\nPrimeAI gives Astra access to AI chat, web search, and image and video generation through a single plugin.\n\n## Features\n\n- **AI chat (`ai_provider`)** — text models with automatic routing or manual model selection and native vision support (`AiMessage.images` + `acceptsImages`).\n- **Image generation (`image_provider`)** — serves Astra's built-in `generate_image` tool directly with PNG/JPEG/WEBP bytes and model selection.\n- **Web search (`primeai_web_search`)** — search tool for current information.\n- **Video generation (`primeai_generate_video`)** — video generation tool returning temporary links.\n\n## Settings\n\nThe PrimeAI plugin page lets you sign in with Google, pick chat/image/video models, toggle strict model mode and concise responses, and test server/model availability.\n\nTo point the plugin to a custom deployment, create `deployment.json` in the plugin directory:\n\n```json\n{\n  \"serverUrl\": \"https://<host>/\",\n  \"pluginToken\": \"\"\n}\n```\n\n## Build\n\n```sh\nbun install\nbun run typecheck\nbun run build\nbun run bundle\n```\n\nOutput: `dwertyfa-prime-ai-<version>-noarch.astraplugin`.\n",
 "readme_file":{
@@ -2062,6 +2062,41 @@
 "size":1121
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"dwertyfa-prime-ai-0.2.24-noarch.astraplugin",
+"sha256":"90fac851f0563c8e81cff57732766fbfcf54ecf4c5b615438d061b6b92ef321b",
+"size":276000,
+"url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.24/dwertyfa-prime-ai-0.2.24-noarch.astraplugin"
+}
+},
+"capabilities":[
+"ai_provider",
+"image_provider",
+"tools",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"read_user_identity":{
+"reason":"Counts generation limits using Astra's per-plugin anonymous identity instead of device identifiers"
+},
+"request_settings_change":{
+"reason":"Switches Astra's chat and image providers to PrimeAI after your confirmation"
+}
+},
+"protocol":1,
+"published_at":"2026-12-04T13:27:43Z",
+"release":{
+"commit":"67ac595f3549191ea783fb230321ceaa3d100bf0",
+"kind":"github_release",
+"repo":"SpherePrime/PrimeAi",
+"tag":"v0.2.24"
+},
+"review":"unreviewed",
+"version":"0.2.24"
+},
 {
 "artifacts":{
 "noarch":{
@@ -2549,8 +2584,8 @@
 "repo":"SpherePrime/PrimeAi"
 },
 "stars":0,
-"updated_at":"2026-12-04T12:58:24Z",
-"version":"0.2.23"
+"updated_at":"2026-12-04T13:27:43Z",
+"version":"0.2.24"
 },
 {
 "added_at":"2026-10-25",
@@ -6980,6 +7015,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":172
+"serial":173
 }
 }
