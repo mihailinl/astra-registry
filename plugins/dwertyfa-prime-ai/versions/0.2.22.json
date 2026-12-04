@@ -1,0 +1,35 @@
+{
+  "$comment": "Derived from SpherePrime/PrimeAi@v0.2.22. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "dwertyfa-prime-ai",
+  "version": "0.2.22",
+  "published_at": "2026-12-04T12:53:44Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "SpherePrime/PrimeAi",
+    "tag": "v0.2.22",
+    "commit": "5f7b34f95d3e79aa804ad24f4c85348a809f69a6"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.22/dwertyfa-prime-ai-0.2.22-noarch.astraplugin",
+      "filename": "dwertyfa-prime-ai-0.2.22-noarch.astraplugin",
+      "sha256": "9b515babc337d5d9ba072e06d29a35d7890ebde2096f044be02489ef19f549a2",
+      "size": 275263
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "ai_provider",
+    "image_provider",
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "read_user_identity": {
+      "reason": "Counts generation limits using Astra's per-plugin anonymous identity instead of device identifiers"
+    }
+  }
+}
