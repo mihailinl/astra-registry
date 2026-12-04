@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"eLDXCgAjWSt3w7HbSR+AKGWKzw5frGv/HHbD4XkjLoWxKTh3QKa0YFa5w5JcUZi1/1aP2FlkE97iZkUqdh9+Dg=="
+"sig":"QGKxepRpOQP3YrYgFndn2c5RMo2LhnDoX8y4RhTreLx5mAxa/BEPKI1ZG+zcjAJ4/5hw5y/Izw63A1VG7C8tCQ=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-03T12:57:32Z",
-"issued_at":"2026-12-04T12:57:32Z",
+"expires_at":"2027-01-03T13:02:49Z",
+"issued_at":"2026-12-04T13:02:49Z",
 "plugins":[
 {
 "added_at":"2026-10-25",
@@ -2036,12 +2036,12 @@
 "tools",
 "ui_contributions"
 ],
-"description":"AI chat, web search, and image and video generation. Automatic model routing, manual model selection, and connection checks in the plugin settings.",
-"download_url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.22/dwertyfa-prime-ai-0.2.22-noarch.astraplugin",
+"description":"Free AI for Astra and photo generation.",
+"download_url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.23/dwertyfa-prime-ai-0.2.23-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
-"description":"Общение с ИИ, поиск в интернете, генерация изображений и видео. Автоматический подбор доступной модели, ручной выбор моделей и проверка подключения в панели настроек.",
+"description":"Бесплатный ИИ для Астры и генерация фото.",
 "name":"PrimeAI"
 }
 },
@@ -2051,9 +2051,9 @@
 "name":"PrimeAI",
 "owner_id":332264680,
 "platform_downloads":{
-"linux-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.22/dwertyfa-prime-ai-0.2.22-noarch.astraplugin",
-"noarch":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.22/dwertyfa-prime-ai-0.2.22-noarch.astraplugin",
-"windows-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.22/dwertyfa-prime-ai-0.2.22-noarch.astraplugin"
+"linux-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.23/dwertyfa-prime-ai-0.2.23-noarch.astraplugin",
+"noarch":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.23/dwertyfa-prime-ai-0.2.23-noarch.astraplugin",
+"windows-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.23/dwertyfa-prime-ai-0.2.23-noarch.astraplugin"
 },
 "readme":"# PrimeAI for Astra\n\nPrimeAI gives Astra access to AI chat, web search, and image and video generation through a single plugin.\n\n## Features\n\n- **AI chat (`ai_provider`)** — text models with automatic routing or manual model selection and native vision support (`AiMessage.images` + `acceptsImages`).\n- **Image generation (`image_provider`)** — serves Astra's built-in `generate_image` tool directly with PNG/JPEG/WEBP bytes and model selection.\n- **Web search (`primeai_web_search`)** — search tool for current information.\n- **Video generation (`primeai_generate_video`)** — video generation tool returning temporary links.\n\n## Settings\n\nThe PrimeAI plugin page lets you sign in with Google, pick chat/image/video models, toggle strict model mode and concise responses, and test server/model availability.\n\nTo point the plugin to a custom deployment, create `deployment.json` in the plugin directory:\n\n```json\n{\n  \"serverUrl\": \"https://<host>/\",\n  \"pluginToken\": \"\"\n}\n```\n\n## Build\n\n```sh\nbun install\nbun run typecheck\nbun run build\nbun run bundle\n```\n\nOutput: `dwertyfa-prime-ai-<version>-noarch.astraplugin`.\n",
 "readme_file":{
@@ -2062,6 +2062,38 @@
 "size":1121
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"dwertyfa-prime-ai-0.2.23-noarch.astraplugin",
+"sha256":"f371caa3dfa1ff87064c98363e1b76d3c5ef345d28ef55ecfd5e46100477851c",
+"size":275038,
+"url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.23/dwertyfa-prime-ai-0.2.23-noarch.astraplugin"
+}
+},
+"capabilities":[
+"ai_provider",
+"image_provider",
+"tools",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"read_user_identity":{
+"reason":"Counts generation limits using Astra's per-plugin anonymous identity instead of device identifiers"
+}
+},
+"protocol":1,
+"published_at":"2026-12-04T12:58:24Z",
+"release":{
+"commit":"529aef9b72f3ac3f982c1f3910b28f6b26018343",
+"kind":"github_release",
+"repo":"SpherePrime/PrimeAi",
+"tag":"v0.2.23"
+},
+"review":"unreviewed",
+"version":"0.2.23"
+},
 {
 "artifacts":{
 "noarch":{
@@ -2517,8 +2549,8 @@
 "repo":"SpherePrime/PrimeAi"
 },
 "stars":0,
-"updated_at":"2026-12-04T12:53:44Z",
-"version":"0.2.22"
+"updated_at":"2026-12-04T12:58:24Z",
+"version":"0.2.23"
 },
 {
 "added_at":"2026-10-25",
@@ -6948,6 +6980,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":171
+"serial":172
 }
 }
