@@ -1,6 +1,6 @@
 {
-  "contract_version": "6.42.0",
-  "source_commit": "ebf504952f4652f7eb4ce92c59d3ac8a2f8ad2bf",
+  "contract_version": "6.43.0",
+  "source_commit": "abdf1f1ffd0ecee872385149d8e92cdcfffe71af",
   "source_file": "astra-plugins-ops dev/server-registry-contract.md",
   "generated_by": "astra-plugins-ops tools/contract-tokens.mjs (registry plan RC-R2-1)",
   "readme": [
@@ -18,7 +18,8 @@
     "A `schema_path` carries types and nothing else: which members an entry publishes, and whether each is required, optional or conditional, is the entry's, and where B.4 names only the members other parties read — the listing, version, publisher and queue records — the schema also types members that are the registry's alone and outside SCOPE-8's test.",
     "`presence_paths` lists each registry-only git path a party other than the registry reads for whether a file is there, and for nothing else; each record's `rule` is B.4's own sentence saying so. A path's one `<identifier>` placeholder takes §0.7's format for that identifier.",
     "`pending` is what SCOPE-7 says this file carries and the contract does not yet record. Each record names what is missing, who owes it, the version that lands it and what the floor asserts until then. The generator refuses to run once the contract records one of them and no extractor has been written.",
-    "`trust31_tracked_set_sha256` is TRUST-31's `tracked_set_sha256` for this contract version's set: the SHA-256 of each entry of TRUST-31's fenced block followed by a newline, in byte order. The generator computes it from the block, and no party writes it by hand. A party compiling the set holds its copy's digest equal to it."
+    "`trust31_tracked_set_sha256` is TRUST-31's `tracked_set_sha256` for this contract version's set: the SHA-256 of each entry of TRUST-31's fenced block followed by a newline, in byte order. The generator computes it from the block, and no party writes it by hand. A party compiling the set holds its copy's digest equal to it.",
+    "`trust31_root_set_sha256` is TRUST-31's `root_set_sha256` for this contract version's trust root: the SHA-256 of each entry of TRUST-31's trust-root block followed by a newline, in byte order, every entry a file the set covers. The generator computes it from the block, and no party writes it by hand. A party compiling the root holds its copy's digest equal to it."
   ],
   "parties": [
     "client",
@@ -8265,7 +8266,8 @@
     "tools/testkeys/vectors/signed-set-v1.json",
     "tests/results/"
   ],
-  "trust31_tracked_set_sha256": "ab7858bc2b2255721140bcda2aa98e63a8de193be8afa43c0c83f7c9d2cb7f7f",
+  "trust31_tracked_set_sha256": "c50e27de3de2706ee707304382aca62552c0c8498ab3c1cc2d606e42784e4047",
+  "trust31_root_set_sha256": "77e6dd0c873fcaf3c7e44b5a0695bea879f28f5018c0020501d3b1bb9b4cfa9f",
   "pending": [
     {
       "id": "report_outcome_codes",

@@ -611,9 +611,17 @@ const NOT_MEMBER_READERS = [
     file: "tools/trust31-pr-check.mjs",
     reads: [],
     why:
-      "the pull-request check for TRUST-31. It takes one top-level member, `trust31_tracked_set_sha256`, out of " +
+      "the pull-request check for TRUST-31. It takes two top-level members, `trust31_tracked_set_sha256` and " +
+      "`trust31_root_set_sha256`, out of " +
       "the token file as a commit carries it, to hold the registry's copy of the set to the digest the contract " +
       "publishes. It opens no entry of the token file and evaluates no condition",
+  },
+  {
+    file: "tools/lib/trust31-set.mjs",
+    reads: [],
+    why:
+      "TRUST-31's set as data, and the refusal of a bot commit into it (contract 6.43.0). It names the token " +
+      "file only to refuse a bot commit that writes it, and never opens it",
   },
 ];
 

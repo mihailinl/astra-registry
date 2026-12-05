@@ -31,8 +31,9 @@ import test from "node:test";
 
 import { fixtureEnv } from "../../tools/lib/git-env.mjs";
 import {
-  CANNOT_SAY, CHANGED, CannotRead, NOT_TOUCHED, NO_READ_YET, PRE_ACKNOWLEDGED, TOKEN_MEMBER,
-  compare, covers, lineText, main, parseEntries, proposedRead, readEndpoint, report, setDigest, shown,
+  AUTO_ON_MERGE, CANNOT_SAY, CHANGED, CannotRead, NOT_TOUCHED, NO_READ_YET, PRE_ACKNOWLEDGED, ROOT_NEEDS_OWNER,
+  ROOT_TOKEN_MEMBER, TOKEN_MEMBER,
+  compare, compareRoot, covers, lineText, main, parseEntries, proposedRead, readEndpoint, report, rootOf, setDigest, shown,
   sortEntries, stateOf, treeLines, parseLsTree,
 } from "../../tools/trust31-pr-check.mjs";
 
@@ -323,13 +324,119 @@ test("a branch or a file name a stranger chose is printed as inert text", () => 
   assert.ok(!r.text.split("\n").some((l) => l.startsWith("## owned")));
 });
 
+// ── the trust root (contract 6.43.0) ────────────────────────────────────────
+
+const ROOTED = `${SET}\nexport const ROOT = ["bot/ingest.mjs", "bot/lib/sign.mjs"];\n`;
+const rootToken = (source, root = setDigest(parseEntries(source, "ROOT"))) =>
+  JSON.stringify({ [TOKEN_MEMBER]: setDigest(parseEntries(source)), [ROOT_TOKEN_MEMBER]: root });
+const rooted = (rows, source = ROOTED, tokenText = rootToken(source)) => stateOf({ source, tokenText, lsTree: ls(rows) });
+const ROOT_ROWS = [
+  ["100644", "blob", oid(2), "bot/ingest.mjs"],
+  ["100644", "blob", oid(5), "bot/lib/sign.mjs"],
+];
+const rootLines = (rows, source = ROOTED) => treeLines(parseEntries(source, "ROOT"), parseLsTree(ls(rows)));
+
+test("the root list is read as data, by the set's recipe, and a tree before 6.43.0 has none", () => {
+  const r = rootOf(ROOTED, rootToken(ROOTED));
+  assert.deepEqual(r.entries, ["bot/ingest.mjs", "bot/lib/sign.mjs"]);
+  assert.equal(r.set, sha256("bot/ingest.mjs\nbot/lib/sign.mjs\n"));
+  assert.equal(r.token, r.set);
+  assert.deepEqual(rootOf(SET), { entries: null, set: null, token: null });
+  assert.throws(() => rootOf(`${SET}\nconst ROOT = ["bot/lib/"];\n`), /the trust root is files/);
+  assert.throws(() => rootOf(`${SET}\nconst ROOT = [compute()];\n`), CannotRead);
+});
+
+test("a change outside the root from the registry's own repository reads as the service's to acknowledge", () => {
+  const base = rooted(BASE_ROWS);
+  const merged = rooted(swap("policy/limits.json", ["100644", "blob", oid(9), "policy/limits.json"]));
+  const diff = compare(base, merged, [{ status: "M", path: "policy/limits.json", modeBefore: "100644", modeAfter: "100644" }]);
+  const root = compareRoot({ base, merged, baseLines: rootLines(ROOT_ROWS), mergedLines: rootLines(ROOT_ROWS) });
+  assert.deepEqual([root.known, root.touched], [true, false]);
+
+  const r = report({ base, merged, head: merged, diff, root, refs: refs() });
+  assert.equal(r.verdict, AUTO_ON_MERGE);
+  assert.equal(r.verdict, "TRUST-31: this PR changes the bot's acknowledged tree outside the trust root; the service " +
+    "acknowledges it on merge when checks pass.");
+  assert.equal(r.exit, 1, "the exit is what it was: this check cannot see whether the service acknowledges yet");
+  assert.match(r.text, /Nothing from the owner\. When `suites` and `registry-selftest` pass/);
+  assert.match(r.text, /No root entry and no part of the root list changes/);
+
+  // A fork never: the automatic acknowledgement needs a head in the registry's own repository.
+  const fork = report({ base, merged, head: merged, diff, root, refs: refs({ headRepo: "stranger/astra-registry" }) });
+  assert.equal(fork.verdict, CHANGED);
+  assert.match(fork.text, /A fork's branch can never be pre-acknowledged/);
+  // Nor a head whose repository was not said.
+  assert.equal(report({ base, merged, head: merged, diff, root, refs: refs({ headRepo: null }) }).verdict, CHANGED);
+  // Nor a tree with no root list: what is root cannot be said.
+  const old = touched();
+  assert.equal(report({ ...old, root: compareRoot({ base: old.base, merged: old.merged }), refs: refs() }).verdict, CHANGED);
+  // A pre-acknowledgement still turns it green.
+  const yes = { ok: true, kind: "acknowledged", reason: "acknowledged", expiresAt: "2026-11-12T00:00:00.000Z" };
+  assert.equal(report({ base, merged, head: merged, diff, root, refs: refs(), read: yes }).exit, 0);
+});
+
+test("a change to a root file, or to the root list alone, needs the owner's pre-ack", () => {
+  const moved = swap("bot/ingest.mjs", ["100644", "blob", oid(8), "bot/ingest.mjs"]);
+  const base = rooted(BASE_ROWS);
+  const merged = rooted(moved);
+  const diff = compare(base, merged, [{ status: "M", path: "bot/ingest.mjs", modeBefore: "100644", modeAfter: "100644" }]);
+  const root = compareRoot({
+    base, merged, baseLines: rootLines(ROOT_ROWS),
+    mergedLines: rootLines([["100644", "blob", oid(8), "bot/ingest.mjs"], ROOT_ROWS[1]]),
+  });
+  assert.deepEqual([root.touched, root.changed.map((c) => c.entry)], [true, ["bot/ingest.mjs"]]);
+  const r = report({ base, merged, head: merged, diff, root, refs: refs() });
+  assert.equal(r.verdict, ROOT_NEEDS_OWNER);
+  assert.match(r.verdict, /needs the owner's pre-ack/);
+  assert.equal(r.exit, 1);
+  assert.match(r.text, /root files whose line differs \(1\): `bot\/ingest\.mjs`/);
+  assert.match(r.text, /The owner acknowledges branch `policy\/spdx`/);
+
+  // The list alone: SET_FILE and the token file are outside the set, so nothing in the set moves.
+  const wider = `${SET}\nexport const ROOT = ["bot/ingest.mjs", "bot/lib/sign.mjs", "policy/limits.json"];\n`;
+  const listed = rooted(BASE_ROWS, wider);
+  const listDiff = compare(base, listed, []);
+  assert.deepEqual([listDiff.setChanged, listDiff.treeChanged], [false, false]);
+  const listRoot = compareRoot({ base, merged: listed, baseLines: [], mergedLines: [] });
+  assert.deepEqual([listRoot.setChanged, listRoot.added], [true, ["policy/limits.json"]]);
+  const l = report({ base, merged: listed, head: listed, diff: listDiff, root: listRoot, refs: refs() });
+  assert.equal(l.verdict, ROOT_NEEDS_OWNER);
+  assert.equal(l.exit, 1);
+  assert.match(l.text, /the root list: \*\*changed\*\*; added `policy\/limits\.json`/);
+
+  // A list where there was none (this repository's 6.43.0 pull request) is a changed root.
+  const first = compareRoot({ base: state(BASE_ROWS), merged: base, baseLines: rootLines([]), mergedLines: rootLines(ROOT_ROWS) });
+  assert.deepEqual([first.known, first.touched, first.added], [true, true, ["bot/ingest.mjs", "bot/lib/sign.mjs"]]);
+});
+
+test("a root list the token file does not name is no answer", () => {
+  const off = rooted(BASE_ROWS, ROOTED, rootToken(ROOTED, "0".repeat(64)));
+  const r = report({ base: off, merged: off, head: off, diff: compare(off, off, []), root: compareRoot({ base: off, merged: off }), refs: refs() });
+  assert.ok(r.verdict.startsWith(CANNOT_SAY));
+  assert.match(r.verdict, /is not the root the contract's token file names/);
+  assert.equal(r.exit, 1);
+  const missing = rooted(BASE_ROWS, ROOTED, JSON.stringify({ [TOKEN_MEMBER]: setDigest(parseEntries(ROOTED)) }));
+  assert.match(report({ base: missing, merged: missing, head: missing, diff: compare(missing, missing, []), refs: refs() }).verdict,
+    /names no `trust31_root_set_sha256`/);
+  const orphan = stateOf({ source: SET, tokenText: rootToken(ROOTED), lsTree: ls(BASE_ROWS) });
+  assert.match(report({ base: orphan, merged: orphan, head: orphan, diff: compare(orphan, orphan, []), refs: refs() }).verdict,
+    /declares no `ROOT`/);
+});
+
 // ── the read of a pre-acknowledgement, against a fake fetch ─────────────────
 
 const NOW = Date.parse("2026-11-10T12:00:00Z");
 const DIGESTS = { set: "1".repeat(64), tree: "2".repeat(64) };
 const answer = (body, status = 200) => async () => ({ status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
+// Contract 6.22.0's six members. The reader took the 6.21.0 four until 6.43.0's
+// registry side, so every answer the service gives read as unreadable.
+const SCHEMA = "astra.plugins.trust31-proposed/1";
 const acknowledged = (more = {}) => ({
+  schema: SCHEMA, state: "acknowledged",
   acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set, expires_at: NOW / 1000 + 3600, ...more,
+});
+const stateless = (state, more = {}) => ({
+  schema: SCHEMA, state, acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null, ...more,
 });
 const ask = (fetch, more = {}) => proposedRead({ url: "https://plugins.example", head: HEAD, ...DIGESTS, fetch, now: NOW, ...more });
 
@@ -374,8 +481,12 @@ test("the read: green only for acknowledged, the same two digests and a time sti
       acknowledged({ expires_at: "2026-11-10T11:59:59Z" }),
     ],
     "not-acknowledged": [
-      { acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null },
+      stateless("none"),
+      stateless("annulled"),
+      stateless("used"),
+      acknowledged({ state: "pending", acknowledged: false }),
     ],
+
     "unreadable": [
       acknowledged({ expires_at: NOW + 3600_000 }), // milliseconds, read as seconds: the year 58000
       acknowledged({ expires_at: NOW / 1000 + 73 * 3600 }),
@@ -392,6 +503,15 @@ test("the read: green only for acknowledged, the same two digests and a time sti
       { acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set },
       { acknowledged: false, tree_sha256: DIGESTS.tree, tracked_set_sha256: null, expires_at: null },
       { acknowledged: false },
+      // 6.21.0's four, which the service no longer answers
+      { acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set, expires_at: NOW / 1000 + 3600 },
+      { acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null },
+      acknowledged({ schema: "astra.plugins.trust31-proposed" }),
+      acknowledged({ schema: null }),
+      acknowledged({ state: "granted" }),
+      acknowledged({ acknowledged: false }),
+      stateless("none", { acknowledged: true }),
+      stateless("used", { tree_sha256: DIGESTS.tree }),
       [acknowledged()],
       null,
       "true",
@@ -407,6 +527,17 @@ test("the read: green only for acknowledged, the same two digests and a time sti
       assert.ok(r.reason.length > 10);
     }
   }
+});
+
+test("the read: each of the six states says what it is, and only `acknowledged` is green", async () => {
+  const expired = await ask(answer(stateless("expired")));
+  assert.deepEqual([expired.ok, expired.kind], [false, "expired"]);
+  assert.match(expired.reason, /propose it again/);
+  assert.match((await ask(answer(stateless("none")))).reason, /never proposed/);
+  assert.match((await ask(answer(acknowledged({ state: "pending", acknowledged: false })))).reason, /waits for the owner's acknowledgement/);
+  assert.match((await ask(answer(stateless("annulled")))).reason, /void/);
+  assert.match((await ask(answer(stateless("used")))).reason, /used up by a merge/);
+  assert.equal((await ask(answer(acknowledged()))).ok, true);
 });
 
 test("the read: 429, 5xx, a refused connection and ten seconds are \"did not answer\", apart from \"not acknowledged\"", async () => {
@@ -439,7 +570,7 @@ test.after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force:
 const git = (root, ...args) => execFileSync("git", ["-C", root, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
   "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", env: fixtureEnv(root) }).trim();
 
-const setFile = (entries) => [
+const setFile = (entries, root = null) => [
   "const WORKFLOWS = [",
   "  \".github/workflows/plugins-ingest.yml\",",
   "];",
@@ -447,13 +578,17 @@ const setFile = (entries) => [
   "  ...WORKFLOWS,",
   ...entries.map((e) => `  ${JSON.stringify(e)}, // a comment, with a "string" in it`),
   "];",
+  ...(root ? ["export const ROOT = [", ...root.map((e) => `  ${JSON.stringify(e)},`), "];"] : []),
   "",
 ].join("\n");
 const LIST = ["bot/ingest.mjs", "bot/lib/", "policy/limits.json", "policy/absent.json"];
-const tokenFile = (entries) => `${JSON.stringify({ [TOKEN_MEMBER]: setDigest([".github/workflows/plugins-ingest.yml", ...entries]) })}\n`;
+const tokenFile = (entries, root = null) => `${JSON.stringify({
+  [TOKEN_MEMBER]: setDigest([".github/workflows/plugins-ingest.yml", ...entries]),
+  ...(root ? { [ROOT_TOKEN_MEMBER]: setDigest(root) } : {}),
+})}\n`;
 
 /** A registry in miniature on `main`, and `change(write, root)` committed on branch `pr`. */
-function repository(change, { mainMoves = null } = {}) {
+function repository(change, { mainMoves = null, rootList = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "trust31-pr-check-"));
   roots.push(root);
   const write = (rel, text) => {
@@ -461,8 +596,8 @@ function repository(change, { mainMoves = null } = {}) {
     fs.writeFileSync(path.join(root, rel), text);
   };
   git(root, "init", "-q", "-b", "main");
-  write("bot/tests/code-paths.test.mjs", setFile(LIST));
-  write("schema/contract-tokens-v1.json", tokenFile(LIST));
+  write("bot/tests/code-paths.test.mjs", setFile(LIST, rootList));
+  write("schema/contract-tokens-v1.json", tokenFile(LIST, rootList));
   write(".github/workflows/plugins-ingest.yml", "name: ingest\n");
   write("bot/ingest.mjs", "export const a = 1;\n");
   write("bot/lib/deep/x.mjs", "export const x = 1;\n");
@@ -623,7 +758,7 @@ test("in a repository: the read turns a changed pull request green for the one a
   const tree = /tree_sha256 {29}([0-9a-f]{64})/.exec(values.out)[1];
   const env = { TRUST31_PROPOSED_READ_URL: "https://plugins.example" };
   const now = Math.floor(Date.now() / 1000);
-  const yes = { acknowledged: true, tree_sha256: tree, tracked_set_sha256: set, expires_at: now + 3600 };
+  const yes = { schema: SCHEMA, state: "acknowledged", acknowledged: true, tree_sha256: tree, tracked_set_sha256: set, expires_at: now + 3600 };
 
   const asked = [];
   const green = await run(repo, [], { env, fetch: async (url) => { asked.push(url); return answer(yes)(); } });
@@ -637,7 +772,7 @@ test("in a repository: the read turns a changed pull request green for the one a
   const down = await run(repo, [], { env, fetch: answer("", 503) });
   assert.equal(down.exit, 1);
   assert.match(down.out, /Red: the service did not answer \(HTTP 503\); run this check again later/);
-  const no = await run(repo, [], { env, fetch: answer({ acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null }) });
+  const no = await run(repo, [], { env, fetch: answer(stateless("none")) });
   assert.equal(no.exit, 1);
   assert.match(no.out, /Red: the service holds no pre-acknowledgement for this head/);
 
@@ -651,6 +786,49 @@ test("in a repository: the read turns a changed pull request green for the one a
   let cleanAsked = 0;
   const clean = await run(repository((write) => write("README.md", "x\n")), [], { env, fetch: async () => { cleanAsked += 1; return answer(yes)(); } });
   assert.deepEqual([clean.exit, cleanAsked], [0, 0]);
+});
+
+test("in a repository: with a trust root, a change outside it is the service's, one inside it the owner's", async () => {
+  const ROOT = ["bot/ingest.mjs", "bot/lib/deep/x.mjs"];
+  const same = ["--repo", "mihailinl/astra-registry", "--head-repo", "mihailinl/astra-registry"];
+
+  const outside = await run(repository((write) => write("policy/limits.json", "{\"a\":1}\n"), { rootList: ROOT }), same);
+  assert.equal(outside.exit, 1, outside.out);
+  assert.ok(outside.out.includes(AUTO_ON_MERGE), outside.out);
+  assert.match(outside.out, /No root entry and no part of the root list changes/);
+
+  // A file under a directory entry of the set that is a root file.
+  const inside = await run(repository((write) => write("bot/lib/deep/x.mjs", "export const x = 2;\n"), { rootList: ROOT }), same);
+  assert.equal(inside.exit, 1, inside.out);
+  assert.ok(inside.out.includes(ROOT_NEEDS_OWNER), inside.out);
+  assert.match(inside.out, /root files whose line differs \(1\): `bot\/lib\/deep\/x\.mjs`/);
+
+  // The root list grows: SET_FILE and the token file only.
+  const grown = await run(repository((write) => {
+    write("bot/tests/code-paths.test.mjs", setFile(LIST, [...ROOT, "policy/limits.json"]));
+    write("schema/contract-tokens-v1.json", tokenFile(LIST, [...ROOT, "policy/limits.json"]));
+  }, { rootList: ROOT }), same);
+  assert.equal(grown.exit, 1, grown.out);
+  assert.ok(grown.out.includes(ROOT_NEEDS_OWNER), grown.out);
+
+  // The first root list, over a base with none, as this repository's own 6.43.0 pull request.
+  const first = await run(repository((write) => {
+    write("bot/tests/code-paths.test.mjs", setFile(LIST, ROOT));
+    write("schema/contract-tokens-v1.json", tokenFile(LIST, ROOT));
+  }), same);
+  assert.equal(first.exit, 1, first.out);
+  assert.ok(first.out.includes(ROOT_NEEDS_OWNER), first.out);
+
+  // A tree outside both is green, root or not.
+  const clean = await run(repository((write) => write("README.md", "x\n"), { rootList: ROOT }), same);
+  assert.equal(clean.exit, 0, clean.out);
+  assert.ok(clean.out.includes(NOT_TOUCHED));
+
+  // `--at` prints the root's digest beside the other two.
+  const at = repository(() => {}, { rootList: ROOT });
+  const r = spawnSync(process.execPath, [TOOL, "--dir", at.root, "--at", at.head], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, new RegExp(`root_set_sha256     ${setDigest(ROOT)}   \\(2 files, the token file's digest\\)`));
 });
 
 test("in a repository: the command itself exits 1 on a changed tree, writes the summary, and says when it judged itself", async () => {

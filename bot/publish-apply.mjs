@@ -60,6 +60,8 @@ import path from "node:path";
 import { compareSemver, parseSemver } from "../tools/lib/semver.mjs";
 import { invalidId, unsafePathComponent } from "../tools/lib/ids.mjs";
 import { readTree, treeProblems } from "../tools/lib/tree-modes.mjs";
+import { entriesBesideMe, refusal } from "../tools/lib/trust31-set.mjs";
+import { setPathsInCommit } from "../tools/lib/trust31-refuse.mjs";
 import { PIN_REL, REVOKED_DIR, canonicalBody, keyByCredential, loadPin, pinRefusal } from "./lib/operator-act.mjs";
 import { baselineNamesRepository } from "./lib/identity.mjs";
 import { claimsVoiding } from "./lib/decisions.mjs";
@@ -1090,6 +1092,20 @@ export function run({
         swept.map((p) => `${p.path}: ${p.message}`).join("; "),
       ));
     }
+
+    // TRUST-31 (contract 6.43.0): the commit writes no path in the set. The
+    // pathspecs above name none, and this is what says so of the commit
+    // itself: a bot push to main has no pull request, and a set change goes
+    // live on the acknowledgement of a reviewed merge (tools/lib/trust31-refuse.mjs).
+    // The set is this checkout's, read beside this file, as the tree rule's
+    // limits are; it is the tree the run started from.
+    let intoSet = [];
+    try {
+      intoSet = setPathsInCommit(root, "HEAD", { entries: entriesBesideMe() ?? undefined }).paths;
+    } catch (err) {
+      attemptFailed(err);
+    }
+    if (intoSet.length > 0) attemptFailed(new ChecksFailed(refusal(intoSet, "the commit this run made")));
 
     if (!push) {
       return { outcome: "committed", attempts: attempt, touchedIds: [...state.touchedIds], queued: queued(), refusals };

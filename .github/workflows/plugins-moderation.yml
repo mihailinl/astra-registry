@@ -554,6 +554,9 @@ jobs:
             # job started from, and `git add` takes whatever stands at a
             # listed path, a link included; a refusal ends the step here.
             node tools/lib/tree-modes.mjs HEAD
+            # TRUST-31 (contract 6.43.0): a bot commit writes no path in the set;
+            # bot code changes only through a reviewed merge (tools/lib/trust31-refuse.mjs).
+            node tools/lib/trust31-refuse.mjs --refuse-commit HEAD
           }
           # The compile step and the two gate steps above, again, over the
           # `main` that moved. The gate lines are the gate steps' own, and
@@ -584,6 +587,9 @@ jobs:
               # The tree rule on the exact commit each push below sends: the
               # first one here, and a redone one in `commit_listed`.
               node tools/lib/tree-modes.mjs HEAD
+              # TRUST-31 (contract 6.43.0): a bot commit writes no path in the set;
+              # bot code changes only through a reviewed merge (tools/lib/trust31-refuse.mjs).
+              node tools/lib/trust31-refuse.mjs --refuse-commit HEAD
               # Review of #480: a rejected push is ALWAYS compiled again over
               # the new main, never rebased and pushed. A clean rebase carried
               # a commit compiled against the old tree, and TRUST-26's bound
