@@ -1,0 +1,24 @@
+{
+  "$comment": "Derived from superdedkot/nya-art-studio@v0.1.0 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "nya-art-studio",
+  "name": "Nya Art Studio",
+  "summary": "A simple, no-fuss drawing app right at your fingertips. Draw pixel art or regular artwork, redraw Astra's 2D avatars and create new animations. Make stickers and animate them, with export options…",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "superdedkot/nya-art-studio"
+  },
+  "added_at": "2026-12-05",
+  "description": "A simple, no-fuss drawing app right at your fingertips. Draw pixel art or regular artwork, redraw Astra's 2D avatars and create new animations. Make stickers and animate them, with export options for Telegram, Discord and VK. All without leaving Astra. The new Art mode with additional brushes is still in development.",
+  "author": {
+    "name": "Доктор Кот (superdedkot)"
+  },
+  "readme": "README.md",
+  "i18n": {
+    "ru": {
+      "name": "Nya Art Studio",
+      "summary": "Простая рисовалка без заморочек — прямо у тебя под рукой. Хочешь — рисуй пиксель-арты, хочешь — обычные арты. Перерисовывай 2D-аватаров для Astra и создавай для них новые анимации. А если захочешь —…"
+    }
+  }
+}

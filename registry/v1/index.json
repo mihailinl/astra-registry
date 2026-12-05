@@ -4006,6 +4006,74 @@
 "version":"2.5.0"
 },
 {
+"added_at":"2026-12-05",
+"author":"Доктор Кот (superdedkot)",
+"capabilities":[
+"ui_contributions"
+],
+"description":"A simple, no-fuss drawing app right at your fingertips. Draw pixel art or regular artwork, redraw Astra's 2D avatars and create new animations. Make stickers and animate them, with export options…",
+"download_url":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.0/nya-art-studio-0.1.0-noarch.astraplugin",
+"downloads":0,
+"i18n":{
+"ru":{
+"description":"Простая рисовалка без заморочек — прямо у тебя под рукой. Хочешь — рисуй пиксель-арты, хочешь — обычные арты. Перерисовывай 2D-аватаров для Astra и создавай для них новые анимации. А если захочешь —…",
+"name":"Nya Art Studio"
+}
+},
+"icon_url":"",
+"id":"nya-art-studio",
+"license":"MIT",
+"name":"Nya Art Studio",
+"owner_id":343763115,
+"platform_downloads":{
+"linux-x64":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.0/nya-art-studio-0.1.0-noarch.astraplugin",
+"noarch":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.0/nya-art-studio-0.1.0-noarch.astraplugin",
+"windows-x64":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.0/nya-art-studio-0.1.0-noarch.astraplugin"
+},
+"readme":"# Nya Art Studio 0.1.0 Pre-Alpha\n\n**NAS** — Nya Art Studio.\n\nПри переходе с Astra Pixel Art проекты, анимации и файловые настройки остаются в прежней папке `AstraPixelArtProjects` вашего профиля Windows. Не удаляйте её. Перед переустановкой сделайте резервную копию; не запускайте обе версии одновременно с одним проектом.\n\nПростая рисовалка без заморочек — прямо у тебя под рукой. Хочешь — рисуй пиксель-арты, хочешь — обычные арты. Перерисовывай 2D-аватаров для Astra и создавай для них новые анимации. А если захочешь — делай стикеры и анимируй их. В списке экспорта есть варианты для Telegram, Discord и ВКонтакте. И всё это — не выходя из Astra.\n\n**Pre-Alpha:** отдельный Арт-режим с новыми кистями пока показывает заглушку. Сейчас доступен пиксельный редактор. Размеры 2K/4K экспериментальные.\n\n## Что можно сделать\n\n- Рисовать на холсте от 8×8 до 512×512: слои, заливка, выделение, пипетка, поворот и деформация.\n- Создавать покадровую анимацию: отдельные слои для каждого кадра, миниатюры, калька соседних кадров и настройка скорости.\n- Заглянуть в «Эмоции Astra»: изучить доступные исходные анимации, сделать независимую копию в редактор и перерисовать её по-своему. Оригиналы не меняются; доступность исходников зависит от локальных файлов Astra.\n- Экспортировать PNG-спрайтшиты для 2D-моделей Astra, GIF, APNG, MP4 и прозрачные WebM-стикеры. Папку экспорта можно выбрать.\n- Настроить редактор под себя: цвета панелей и кнопок, прозрачность, скругления, стекло и шрифты.\n\n## Перед началом\n\nНужна Astra 0.2.6 или новее. Плагин проверялся на Windows; другие системы пока не проверены.\n\n**Версия 0.1.0 Pre-Alpha.** Важные работы сохраняйте дополнительно отдельными PNG. Если найдёте ошибку, пришлите последовательность действий, версию Astra и скриншот.\n\nНовости и обратная связь: https://t.me/super_ded_kot\n\nПользуйтесь Nya Art Studio с удовольствием! — Доктор Кот 🐱\n",
+"readme_file":{
+"path":"assets/531251dbef3b2fc3233da6d941b0a5fba955fad81f80f3563ef65e810b440a77.md",
+"sha256":"531251dbef3b2fc3233da6d941b0a5fba955fad81f80f3563ef65e810b440a77",
+"size":3161
+},
+"releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"nya-art-studio-0.1.0-noarch.astraplugin",
+"sha256":"22198de60f47cd70eb67b7551b48acb1963a476ee23cb7d0eda25ac78baed7aa",
+"size":917079,
+"url":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.0/nya-art-studio-0.1.0-noarch.astraplugin"
+}
+},
+"capabilities":[
+"ui_contributions"
+],
+"low_tools":[],
+"min_astra_version":"0.2.6",
+"permissions":{},
+"protocol":1,
+"published_at":"2026-12-05T10:02:08Z",
+"release":{
+"commit":"e1ac0e8c784ad773bee3b83503f1827deff48387",
+"kind":"github_release",
+"repo":"superdedkot/nya-art-studio",
+"tag":"v0.1.0"
+},
+"review":"unreviewed",
+"version":"0.1.0"
+}
+],
+"repository_url":"https://github.com/superdedkot/nya-art-studio",
+"source":{
+"kind":"github",
+"repo":"superdedkot/nya-art-studio"
+},
+"stars":0,
+"updated_at":"2026-12-05T10:02:08Z",
+"version":"0.1.0"
+},
+{
 "added_at":"2026-11-12",
 "author":"KNICE",
 "capabilities":[
@@ -6556,6 +6624,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":174
+"serial":175
 }
 }
