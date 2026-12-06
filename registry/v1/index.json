@@ -4081,7 +4081,7 @@
 "ui_contributions"
 ],
 "description":"A simple, no-fuss drawing app right at your fingertips. Draw pixel art or regular artwork, redraw Astra's 2D avatars and create new animations. Make stickers and animate them, with export options…",
-"download_url":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.0/nya-art-studio-0.1.0-noarch.astraplugin",
+"download_url":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.1/nya-art-studio-0.1.1-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -4089,15 +4089,21 @@
 "name":"Nya Art Studio"
 }
 },
-"icon_url":"",
+"icon":{
+"media_type":"image/webp",
+"path":"assets/2cc0ce078fa7aed12f42c2697aa5322acec09e03ef0dcb0035d801fd5e290c75.webp",
+"sha256":"2cc0ce078fa7aed12f42c2697aa5322acec09e03ef0dcb0035d801fd5e290c75",
+"size":4702
+},
+"icon_url":"data:image/webp;base64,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",
 "id":"nya-art-studio",
 "license":"MIT",
 "name":"Nya Art Studio",
 "owner_id":343763115,
 "platform_downloads":{
-"linux-x64":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.0/nya-art-studio-0.1.0-noarch.astraplugin",
-"noarch":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.0/nya-art-studio-0.1.0-noarch.astraplugin",
-"windows-x64":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.0/nya-art-studio-0.1.0-noarch.astraplugin"
+"linux-x64":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.1/nya-art-studio-0.1.1-noarch.astraplugin",
+"noarch":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.1/nya-art-studio-0.1.1-noarch.astraplugin",
+"windows-x64":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.1/nya-art-studio-0.1.1-noarch.astraplugin"
 },
 "readme":"# Nya Art Studio 0.1.0 Pre-Alpha\n\n**NAS** — Nya Art Studio.\n\nПри переходе с Astra Pixel Art проекты, анимации и файловые настройки остаются в прежней папке `AstraPixelArtProjects` вашего профиля Windows. Не удаляйте её. Перед переустановкой сделайте резервную копию; не запускайте обе версии одновременно с одним проектом.\n\nПростая рисовалка без заморочек — прямо у тебя под рукой. Хочешь — рисуй пиксель-арты, хочешь — обычные арты. Перерисовывай 2D-аватаров для Astra и создавай для них новые анимации. А если захочешь — делай стикеры и анимируй их. В списке экспорта есть варианты для Telegram, Discord и ВКонтакте. И всё это — не выходя из Astra.\n\n**Pre-Alpha:** отдельный Арт-режим с новыми кистями пока показывает заглушку. Сейчас доступен пиксельный редактор. Размеры 2K/4K экспериментальные.\n\n## Что можно сделать\n\n- Рисовать на холсте от 8×8 до 512×512: слои, заливка, выделение, пипетка, поворот и деформация.\n- Создавать покадровую анимацию: отдельные слои для каждого кадра, миниатюры, калька соседних кадров и настройка скорости.\n- Заглянуть в «Эмоции Astra»: изучить доступные исходные анимации, сделать независимую копию в редактор и перерисовать её по-своему. Оригиналы не меняются; доступность исходников зависит от локальных файлов Astra.\n- Экспортировать PNG-спрайтшиты для 2D-моделей Astra, GIF, APNG, MP4 и прозрачные WebM-стикеры. Папку экспорта можно выбрать.\n- Настроить редактор под себя: цвета панелей и кнопок, прозрачность, скругления, стекло и шрифты.\n\n## Перед началом\n\nНужна Astra 0.2.6 или новее. Плагин проверялся на Windows; другие системы пока не проверены.\n\n**Версия 0.1.0 Pre-Alpha.** Важные работы сохраняйте дополнительно отдельными PNG. Если найдёте ошибку, пришлите последовательность действий, версию Astra и скриншот.\n\nНовости и обратная связь: https://t.me/super_ded_kot\n\nПользуйтесь Nya Art Studio с удовольствием! — Доктор Кот 🐱\n",
 "readme_file":{
@@ -4106,6 +4112,32 @@
 "size":3161
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"nya-art-studio-0.1.1-noarch.astraplugin",
+"sha256":"e87bc44592eb4c38117e5b514656bb3b6ca0b017427df8470636481374c741a4",
+"size":488811,
+"url":"https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.1/nya-art-studio-0.1.1-noarch.astraplugin"
+}
+},
+"capabilities":[
+"ui_contributions"
+],
+"low_tools":[],
+"min_astra_version":"0.2.6",
+"permissions":{},
+"protocol":1,
+"published_at":"2026-12-06T11:23:46Z",
+"release":{
+"commit":"7591e6a79416c1735c632a5086c255e22e088bb1",
+"kind":"github_release",
+"repo":"superdedkot/nya-art-studio",
+"tag":"v0.1.1"
+},
+"review":"unreviewed",
+"version":"0.1.1"
+},
 {
 "artifacts":{
 "noarch":{
@@ -4139,8 +4171,8 @@
 "repo":"superdedkot/nya-art-studio"
 },
 "stars":0,
-"updated_at":"2026-12-05T10:02:08Z",
-"version":"0.1.0"
+"updated_at":"2026-12-06T11:23:46Z",
+"version":"0.1.1"
 },
 {
 "added_at":"2026-11-12",
@@ -6693,6 +6725,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":177
+"serial":178
 }
 }
