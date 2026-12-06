@@ -2061,7 +2061,7 @@
 "ui_contributions"
 ],
 "description":"Free AI for Astra and photo generation.",
-"download_url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.24/dwertyfa-prime-ai-0.2.24-noarch.astraplugin",
+"download_url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.25/dwertyfa-prime-ai-0.2.25-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -2075,9 +2075,9 @@
 "name":"PrimeAI",
 "owner_id":332264680,
 "platform_downloads":{
-"linux-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.24/dwertyfa-prime-ai-0.2.24-noarch.astraplugin",
-"noarch":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.24/dwertyfa-prime-ai-0.2.24-noarch.astraplugin",
-"windows-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.24/dwertyfa-prime-ai-0.2.24-noarch.astraplugin"
+"linux-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.25/dwertyfa-prime-ai-0.2.25-noarch.astraplugin",
+"noarch":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.25/dwertyfa-prime-ai-0.2.25-noarch.astraplugin",
+"windows-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.25/dwertyfa-prime-ai-0.2.25-noarch.astraplugin"
 },
 "readme":"# PrimeAI for Astra\n\nPrimeAI gives Astra access to AI chat, web search, and image and video generation through a single plugin.\n\n## Features\n\n- **AI chat (`ai_provider`)** — text models with automatic routing or manual model selection and native vision support (`AiMessage.images` + `acceptsImages`).\n- **Image generation (`image_provider`)** — serves Astra's built-in `generate_image` tool directly with PNG/JPEG/WEBP bytes and model selection.\n- **Web search (`primeai_web_search`)** — search tool for current information.\n- **Video generation (`primeai_generate_video`)** — video generation tool returning temporary links.\n\n## Settings\n\nThe PrimeAI plugin page lets you sign in with Google, pick chat/image/video models, toggle strict model mode and concise responses, and test server/model availability.\n\nTo point the plugin to a custom deployment, create `deployment.json` in the plugin directory:\n\n```json\n{\n  \"serverUrl\": \"https://<host>/\",\n  \"pluginToken\": \"\"\n}\n```\n\n## Build\n\n```sh\nbun install\nbun run typecheck\nbun run build\nbun run bundle\n```\n\nOutput: `dwertyfa-prime-ai-<version>-noarch.astraplugin`.\n",
 "readme_file":{
@@ -2086,6 +2086,44 @@
 "size":1121
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"dwertyfa-prime-ai-0.2.25-noarch.astraplugin",
+"sha256":"07d595b6b58279f00e11e975b9a332734c3ee972476d23dd2ab0675b32c2d668",
+"size":318796,
+"url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.25/dwertyfa-prime-ai-0.2.25-noarch.astraplugin"
+}
+},
+"capabilities":[
+"ai_provider",
+"image_provider",
+"tools",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"push_to_ui":{
+"reason":"Opens the PrimeAI subscription page in Astra automatically when usage limits are exhausted"
+},
+"read_user_identity":{
+"reason":"Counts generation limits using Astra's per-plugin anonymous identity instead of device identifiers"
+},
+"request_settings_change":{
+"reason":"Switches Astra's chat and image providers to PrimeAI after your confirmation"
+}
+},
+"protocol":1,
+"published_at":"2026-12-06T06:09:29Z",
+"release":{
+"commit":"63537a541b38ed8e514b8c44791fe8cfe7332196",
+"kind":"github_release",
+"repo":"SpherePrime/PrimeAi",
+"tag":"v0.2.25"
+},
+"review":"unreviewed",
+"version":"0.2.25"
+},
 {
 "artifacts":{
 "noarch":{
@@ -2608,8 +2646,8 @@
 "repo":"SpherePrime/PrimeAi"
 },
 "stars":0,
-"updated_at":"2026-12-04T13:27:43Z",
-"version":"0.2.24"
+"updated_at":"2026-12-06T06:09:29Z",
+"version":"0.2.25"
 },
 {
 "added_at":"2026-10-25",
@@ -6655,6 +6693,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":176
+"serial":177
 }
 }
