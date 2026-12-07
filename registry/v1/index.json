@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"tHBp5T3k2J4sAdT5A9GIKaAMfLRBAEx7woMwDte3DsfuLplyEOpEJCkNATNaFkN8ZuEBRIpEnaUWIpGNl+lZDQ=="
+"sig":"0NNjmBwR51Y9bk9ccjfIAdcitxjdsJCMAE9q6HfClfwR0f9qnqVl84sNR1ATQcK44LnaIJQMjN8xPXYi5LBhBg=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-05T11:27:24Z",
-"issued_at":"2026-12-06T11:27:24Z",
+"expires_at":"2027-01-06T08:27:59Z",
+"issued_at":"2026-12-07T08:27:59Z",
 "plugins":[
 {
 "added_at":"2026-10-25",
