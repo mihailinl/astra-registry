@@ -2613,6 +2613,41 @@ await test("W_HOST_RPC_UNDECLARED — the rest warn instead of blocking", async 
   assert(codes(r).includes("W_HOST_RPC_UNDECLARED"), JSON.stringify(codes(r)));
 });
 
+await test("an rpc name inside a longer word is not a call (Astra Music, 2026-12-05)", () => {
+  // `speak` matched as a substring, so a music player was refused
+  // E_HOST_RPC_UNDECLARED for Speak: `default_speaker()`, «speaker» and
+  // «speaks» in its plugin.toml. None of them names the rpc.
+  const declared = { capabilities: [], permissions: {} };
+  const innocent = [
+    { name: "src/player.py", bytes: Buffer.from("out = SoundCard.default_speaker()\ndef speak(text):\n    pass\n") },
+    { name: "plugin.toml", bytes: Buffer.from('description = "Pick a speaker. Astra speaks the track name."\n') },
+  ];
+  const clean = scanHostRpcs(innocent, declared);
+  assert(!clean.some((i) => i.code === "E_HOST_RPC_UNDECLARED" || i.code === "W_HOST_RPC_UNDECLARED"),
+    JSON.stringify(clean));
+
+  // The rpc itself, named the ways an SDK names it, is still found.
+  for (const call of [
+    "host.speak('hi')",
+    "await ctx.host.speak({ text })",
+    "host.Speak(req)",
+    "from astra_plugin_sdk.host import speak",
+    "use astra_plugin_sdk::host::speak;",
+    'const PATH = "/astra.plugin.Host/Speak";',
+  ]) {
+    const found = scanHostRpcs([{ name: "src/main.py", bytes: Buffer.from(call + "\n") }], declared);
+    assert(found.some((i) => i.code === "E_HOST_RPC_UNDECLARED"), `${call}: ${JSON.stringify(found)}`);
+  }
+
+  // A compiled file still reports the bare name: it carries no call to see.
+  const bin = scanHostRpcs(
+    [{ name: "bin/plugin", bytes: Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from("Speak")]) }], declared);
+  assert(bin.some((i) => i.code === "W_HOST_RPC_IN_OPAQUE_FILE"), JSON.stringify(bin));
+  const binWord = scanHostRpcs(
+    [{ name: "bin/plugin", bytes: Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from("default_speaker")]) }], declared);
+  assert(!binWord.some((i) => i.code === "W_HOST_RPC_IN_OPAQUE_FILE"), JSON.stringify(binWord));
+});
+
 await test("a vendored SDK stub is not evidence of anything", () => {
   const findings = scanHostRpcs(
     [{ name: "site-packages/astra_plugin_sdk/plugin_pb2.py", bytes: Buffer.from("FireTrigger SetVariable SendChatMessage") }],
