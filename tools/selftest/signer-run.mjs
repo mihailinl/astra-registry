@@ -1448,6 +1448,94 @@ export async function run() {
     assertEqual(withholdGainedMembers(changed, doc).ids.length, 0, "a changed member was withheld as if gained");
   });
 
+  // BOT-113 (contract 6.47.0): a release's notes, a content-addressed file
+  // beside the catalogue like the README, named by `releases[].notes_file`.
+  const NOTES = "## 1.0.0\n\n- Fixed the dice.\n- Café: non-ASCII survives.";
+  const notedRecord = (version, over = {}) => ({
+    ...release("noted"), version, release: { kind: "github_release", repo: "someone/noted", tag: `v${version}` },
+    artifacts: { "linux-x64": {
+      url: `https://github.com/someone/noted/releases/download/v${version}/noted-${version}-linux-x64.astraplugin`,
+      filename: `noted-${version}-linux-x64.astraplugin`, sha256: "a".repeat(64), size: 1234,
+    } },
+    ...over,
+  });
+  const notedTree = (name, opts) => {
+    const t = makeTree(name, opts);
+    t.addListing("noted");
+    t.write("plugins/noted/versions/1.0.0.json", notedRecord("1.0.0", { notes: NOTES }));
+    t.write("plugins/noted/versions/1.1.0.json", notedRecord("1.1.0"));
+    return t;
+  };
+  // A `direct` release names no GitHub Release: whatever a record carries (the
+  // validator refuses it, so only a tree that went round it), no member.
+  const directRecord = () => notedRecord("1.2.0", {
+    notes: "not a Release body", release: { kind: "direct", base_url: "https://example.invalid/noted/" },
+    artifacts: { "linux-x64": { url: "https://example.invalid/noted/n.astraplugin", filename: "n.astraplugin", sha256: "b".repeat(64), size: 5 } },
+  });
+
+  await test("BOT-113: a release's notes are emitted as notes_file beside the catalogue, never inline; none, and a direct release, have no member", async () => {
+    const t = notedTree("notes-emit", { trustKeys: [BOOTSTRAP] });
+    t.write("plugins/noted/versions/1.2.0.json", directRecord());
+    t.commit("a listing with notes on one release, and a direct one carrying a text");
+    const { doc, assets } = buildCatalogue({ root: t.dir, serial: 1 });
+    const releases = Object.fromEntries(doc.signed.plugins.find((p) => p.id === "noted").releases.map((r) => [r.version, r]));
+    const bytes = Buffer.from(NOTES, "utf8");
+    assertEqual(JSON.stringify(releases["1.0.0"].notes_file), JSON.stringify({
+      path: `assets/${sha256Hex(bytes)}.md`, sha256: sha256Hex(bytes), size: bytes.length,
+    }), "the notes_file member is not the recorded text's digest and size");
+    assert(Object.hasOwn(releases["1.1.0"], "notes_file") === false, "a release with no notes was given a member");
+    assert(Object.hasOwn(releases["1.2.0"], "notes_file") === false, "a direct release was given a member");
+    assert(!JSON.stringify(doc).includes("Fixed the dice"), "the notes text reached the catalogue inline");
+    assertEqual(assets.get(`${ASSETS_DIR}/${sha256Hex(bytes)}.md`).equals(bytes), true, "the notes file is not the recorded text");
+    assertEqual(namedAssets(doc).problems.join("; "), "", "the generator's own notes_file breaks the service's rules");
+
+    fs.rmSync(path.join(t.dir, "plugins/noted/versions/1.2.0.json"));
+    const sourceCommit = t.commit("without the direct record, which the validator refuses");
+    const record = await signRun({
+      root: t.dir, sourceCommit, head: { present: false }, now: "2026-09-19T00:00:00Z", available: [signerFor(BOOTSTRAP)],
+    });
+    assertEqual(record.refusals.join("; "), "", "the first run refused");
+    assertEqual(record.files[`${ASSETS_DIR}/${sha256Hex(bytes)}.md`]?.equals(bytes), true,
+      "the signer did not write the notes file into the signed commit");
+  });
+
+  await test("BOT-113 and BOT-109: a notes file over its 8,192-byte cap is refused by the signer's checks, and the generator refuses a record that carries one", () => {
+    const hex = (i) => i.toString(16).padStart(64, "0");
+    const notes = (size) => ({ path: `assets/${hex(1)}.md`, sha256: hex(1), size });
+    const docOf = (size) => ({ signed: { plugins: [{ id: "a", releases: [{ version: "1.0.0", notes_file: notes(size) }] }] } });
+    const over = assetFilesFor(docOf(8193), () => null);
+    assert(over.problems.some((p) => p.includes("notes_file") && p.includes("outside 1..8192")), `refused for something else: ${over.problems.join(" | ") || "(accepted)"}`);
+    assertEqual(Object.keys(over.files).length, 0, "an over-cap catalogue still produced files");
+    assertEqual(namedAssets(docOf(8192)).problems.join("; "), "", "the cap is one byte early");
+    assert(namedAssets(docOf(0)).problems.some((p) => p.includes("outside 1..8192")), "a zero-byte notes file was accepted");
+    // The notes count toward 6.29.0's total with the other files.
+    assertEqual(namedAssets(docOf(8192)).total, 8192, "the notes file is not in the total");
+    const t = makeTree("notes-over");
+    t.addListing("noted");
+    t.write("plugins/noted/versions/1.0.0.json", { ...release("noted"), notes: "a".repeat(8193) });
+    t.commit("a hand-edited record with notes over the cap");
+    let threw = "";
+    try { buildCatalogue({ root: t.dir, serial: 1 }); } catch (e) { threw = e.message; }
+    assert(threw.includes("release notes are 8193 bytes"), `the generator accepted an over-cap record: ${threw || "(no throw)"}`);
+  });
+
+  await test("BOT-113: a release that only gains notes_file at an equal serial is withheld, not carried, and a changed or new one is left to TRUST-28", () => {
+    const t = notedTree("notes-withhold");
+    t.commit("a listing with notes");
+    const { doc } = buildCatalogue({ root: t.dir, serial: 1 });
+    const before = structuredClone(doc);
+    for (const p of before.signed.plugins) for (const r of p.releases) delete r.notes_file;
+    const held = withholdGainedMembers(doc, before);
+    assertEqual(JSON.stringify(held.doc), JSON.stringify(before), "the gained notes_file was not withheld");
+    assertEqual(held.members.join(","), "notes_file", `withheld members: ${held.members.join(",")}`);
+    const changed = structuredClone(doc);
+    changed.signed.plugins[0].releases.find((r) => r.notes_file).notes_file.size += 1;
+    assertEqual(withholdGainedMembers(changed, doc).ids.length, 0, "a changed notes_file was withheld as if gained");
+    const fresh = structuredClone(before);
+    for (const p of fresh.signed.plugins) p.releases = p.releases.filter((r) => r.version !== "1.0.0");
+    assertEqual(withholdGainedMembers(doc, fresh).ids.length, 0, "a new release's notes_file was withheld, and the release itself left in");
+  });
+
   await test("contract 6.38.0: an omitted README at an equal serial is withheld, at a higher serial it publishes, and no other loss is", async () => {
     const t = presentationTree("readme-loss");
     t.commit("three listings with pictures and prose");
