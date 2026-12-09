@@ -83,6 +83,8 @@ import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
 import { REPO_ROOT } from "../lib/sources.mjs";
 import { runValidation } from "../validate.mjs";
 import { blobAt, gitMaybe, revCount } from "./git.mjs";
+// The service API base, compiled in (BOT-20); its one use here is TRUST-31's verdict read.
+import { API_BASE } from "../../bot/lib/service.mjs";
 
 export const SIGNED_BRANCH = "signed";
 
@@ -605,8 +607,14 @@ export function listGate({ root, serial, head }) {
  * and there is nothing to carry — either because `signed` has no head yet, or
  * because D10 forbids carrying this one.
  *
+ * `hold` is a sentence, or null. When it is set, a document whose content
+ * changed is carried at the head instead of signed, and the result says so
+ * with `held: true`: it is how a run whose TRUST-31 verdict could not be read
+ * keeps a catalogue change unpublished (`verdictHold`, below). A re-sign of
+ * identical content is not held, because it serves nothing the head did not.
+ *
  * @param {{name: string, file: string, gate: object, head: object, now: string,
- *          resignAfterHours?: number, carryAllowed?: boolean}} opts
+ *          resignAfterHours?: number, carryAllowed?: boolean, hold?: string|null}} opts
  */
 export function decideDocument({
   name,
@@ -616,6 +624,7 @@ export function decideDocument({
   now,
   resignAfterHours = RESIGN_AFTER_HOURS,
   carryAllowed = true,
+  hold = null,
 }) {
   const headDoc = head?.present ? head.documents[name] : null;
   const headBytes = head?.present ? head.bytes[name] : null;
@@ -657,6 +666,11 @@ export function decideDocument({
   const headContent = headDoc ? stableStringify(contentOf(headDoc)) : null;
 
   if (headContent !== candidateContent) {
+    if (hold) {
+      return canCarry
+        ? { ...carry([hold]), held: true }
+        : blocked([hold], "`signed` has no copy of this document to keep while the change is held");
+    }
     // SERVE-89: a CHANGED document must carry an `issued_at` later than the
     // one it replaces. Not a style rule — two documents at two serials with the
     // same instant, or with time going backwards, is how a reader that orders
@@ -747,13 +761,23 @@ export function decideCopy({ name, file, bytes, head }) {
  * with this function, over the same three inputs, rather than with a
  * comparison of its own that could come to another answer.
  *
- * @param {{root: string, sourceCommit: string, head: object}} opts
+ * With `hold` set, a copy that changed is kept at `signed`'s head instead
+ * (`decision: "held"`, which is no reason to commit), and a copy the head does
+ * not have is `blocked`, because there is nothing to keep (`verdictHold`).
+ *
+ * @param {{root: string, sourceCommit: string, head: object, hold?: string|null}} opts
  */
-export function copiesAt({ root, sourceCommit, head }) {
-  return Object.fromEntries(COPIED_DOCUMENTS.map((name) => [
-    name,
-    decideCopy({ name, file: SIGNED_FILES[name], bytes: blobAt({ root, ref: sourceCommit, path: SIGNED_FILES[name] }), head }),
-  ]));
+export function copiesAt({ root, sourceCommit, head, hold = null }) {
+  return Object.fromEntries(COPIED_DOCUMENTS.map((name) => {
+    const decided = decideCopy({
+      name, file: SIGNED_FILES[name], bytes: blobAt({ root, ref: sourceCommit, path: SIGNED_FILES[name] }), head,
+    });
+    if (!hold || decided.decision !== "changed") return [name, decided];
+    const kept = head?.present && typeof head.bytes?.[name] === "string";
+    return [name, kept
+      ? { ...decided, decision: "held", reason: `${decided.reason}; kept at \`signed\`'s head: ${hold}` }
+      : { ...decided, decision: "blocked", reason: `${decided.reason}, and \`signed\` has no copy to keep: ${hold}` }];
+  }));
 }
 
 /** D4: every carry alerts, and the alert says what is being served meanwhile. */
@@ -793,6 +817,9 @@ export function carryAlert(result) {
  * @param {number} [opts.limit]       SERVE-49's cap; defaults to policy/limits.json
  * @param {number} [opts.resignAfterHours]
  * @param {boolean} [opts.carryCatalogueAllowed]
+ * @param {string|null} [opts.hold]   `verdictHold`'s sentence: the catalogue
+ *   and the two copies are kept at `signed`'s head unless unchanged, and only
+ *   the withdrawal list may be signed
  */
 export async function planRun({
   root,
@@ -802,6 +829,7 @@ export async function planRun({
   limit,
   resignAfterHours = RESIGN_AFTER_HOURS,
   carryCatalogueAllowed = true,
+  hold = null,
 }) {
   const serials = serialsAt({ root, sha: sourceCommit });
   const cap = limit ?? maxIndexBytes();
@@ -820,6 +848,7 @@ export async function planRun({
       now,
       resignAfterHours,
       carryAllowed: carryCatalogueAllowed,
+      hold,
     }),
     revocations: decideDocument({
       name: "revocations",
@@ -845,7 +874,14 @@ export async function planRun({
 
   // D2's byte copies. A changed one commits on its own, beside the catalogue
   // and the list exactly as decided above (see the header, 2026-10-12).
-  const copies = copiesAt({ root, sourceCommit, head });
+  const copies = copiesAt({ root, sourceCommit, head, hold });
+  for (const c of Object.values(copies)) {
+    if (c.decision === "blocked") refusals.push(`BLOCKED ${c.file}: ${c.reason}. A \`signed\` commit holds all four documents (D2), so the run commits nothing.`);
+  }
+  const held = [
+    ...Object.values(documents).filter((d) => d.held).map((d) => `${d.file} changed and is carried at \`signed\`'s head`),
+    ...Object.values(copies).filter((c) => c.decision === "held").map((c) => c.reason),
+  ];
 
   const notes = [...gates.index.notes, ...gates.revocations.notes];
   const commitReasons = [
@@ -866,7 +902,205 @@ export async function planRun({
     alerts,
     notes,
     refusals,
+    held,
     commit_reasons: commitReasons,
     commit,
   };
+}
+
+// ── TRUST-31: the signer asks before it signs (contract 6.43.0) ────────────
+//
+// Shadow used to withhold bot calls and nothing else. This job holds no bot
+// token and read nothing from the plugins service, so a commit in shadow — one
+// the owner stopped with «Вернуть» included — was signed and served at the
+// next run, and a stop did not stop what installations are served. So before
+// it signs, the publish job asks the public verdict read about the two commits
+// it runs: the Source-Commit, whose scripts produce the bytes, and
+// GITHUB_WORKFLOW_SHA, whose sign.yml runs them. They differ on
+// `workflow_run` and `schedule`.
+//
+// The answer can only withhold a signing; it never chooses a byte. Three
+// outcomes for the run:
+//
+//   live    every answer is `live`: sign as planned;
+//   refuse  an answer is `shadow` without `root_acknowledged: true` (false,
+//           or a service that predates the member), `unjudged` past
+//           VERDICT_BUDGET_MS, or an error (a 3xx, a 4xx other than those
+//           below, a 200 naming another commit): sign nothing, the step
+//           fails, `signed` keeps its head;
+//   hold    an answer is `shadow` with `root_acknowledged: true` (the bot is
+//           stopped for a cause outside the root, so the code that would sign
+//           is the code the owner accepted), or there is no answer — a
+//           transport error or no connection within 10 s, 404, a 5xx or 429
+//           that persists through retries within the budget, a 200 without
+//           this read's shape, or the 422 below: the withdrawal-only run
+//           (`verdictHold`), because a withdrawal only takes away and has to
+//           keep going out (TRUST-38). The catalogue, its assets, trust.json
+//           and root.json are kept at `signed`'s head unless they are
+//           unchanged; a re-sign of identical content is not a change.
+//
+// This lives in a rooted file on purpose. The trust root is a fixed list in
+// the contract and in `bot/tests/code-paths.test.mjs`; a new module would be
+// a root entry that needs a contract MINOR before it lands, while code here is
+// already the owner's, so a writer cannot take the question out without him.
+
+/** The read, relative to API_BASE (contract 6.43.0, TRUST-31 "A read for the signer"). */
+export const VERDICT_PATH = "trust31/verdict";
+/** The whole wait for an `unjudged` or a 5xx, and the cap on one wait. */
+export const VERDICT_BUDGET_MS = 300_000;
+export const VERDICT_STEP_MS = 30_000;
+/** A 5xx or a 429 without `Retry-After` waits this long before asking again. */
+export const VERDICT_RETRY_MS = 10_000;
+/** No connection within this is no answer. */
+export const VERDICT_TIMEOUT_MS = 10_000;
+
+const SHA_RE = /^[0-9a-f]{40}$/;
+/** "The form of the service's other public reads, under the area `plugins`"; the name is the service's. */
+const VERDICT_SCHEMA_RE = /^astra\.plugins\.[a-z0-9][a-z0-9.-]*\/[1-9][0-9]*$/;
+const VERDICT_WORDS = new Set(["live", "shadow", "unjudged"]);
+
+/** The URL asked for one commit. Refuses a sha that is not 40 lowercase hex before anything is sent. */
+export function verdictUrl(sha, base = API_BASE) {
+  if (!SHA_RE.test(String(sha))) throw new Error(`the verdict read takes 40 lowercase hex, not ${JSON.stringify(sha)}`);
+  const url = new URL(VERDICT_PATH, base);
+  url.searchParams.set("sha", sha);
+  return url.toString();
+}
+
+/** `Retry-After` in seconds, as milliseconds; null when absent or not a number of seconds. */
+function retryAfterMs(headers) {
+  const raw = headers?.get ? headers.get("retry-after") : headers?.["retry-after"];
+  if (raw === null || raw === undefined || !/^\s*\d+\s*$/.test(String(raw))) return null;
+  return Number(String(raw).trim()) * 1000;
+}
+
+/**
+ * One answer, read.
+ *
+ * `answer` is `{status, headers, body}` (body the response text), or `{error}`
+ * when no response came. Returns `{kind, detail, waitMs?, rootAcknowledged?}`,
+ * kind one of `live`, `shadow`, `unjudged`, `retry`, `unreadable`, `error`;
+ * `rootAcknowledged` is the 200's boolean, or null when the member is absent
+ * (a service that predates it).
+ */
+export function readVerdictAnswer(sha, answer) {
+  if (!answer || answer.error !== undefined) {
+    return { kind: "unreadable", detail: `no answer: ${answer?.error ?? "nothing came back"}` };
+  }
+  const { status, headers } = answer;
+  let body = null;
+  try { body = JSON.parse(answer.body ?? ""); } catch { body = null; }
+  if (status === 200) {
+    const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body).sort().join(",") : "";
+    const shaped = (keys === "schema,sha,verdict" ||
+        (keys === "root_acknowledged,schema,sha,verdict" && typeof body.root_acknowledged === "boolean")) &&
+      VERDICT_SCHEMA_RE.test(String(body.schema)) && VERDICT_WORDS.has(body.verdict);
+    if (!shaped) {
+      return { kind: "unreadable", detail: "a 200 without the verdict read's shape {schema, sha, verdict, root_acknowledged}" };
+    }
+    if (body.sha !== sha) {
+      return { kind: "error", detail: `the answer names ${JSON.stringify(body.sha)}, not the commit asked about` };
+    }
+    const rootAcknowledged = typeof body.root_acknowledged === "boolean" ? body.root_acknowledged : null;
+    if (body.verdict === "unjudged") {
+      return { kind: "unjudged", detail: "unjudged", waitMs: retryAfterMs(headers) ?? VERDICT_RETRY_MS, rootAcknowledged };
+    }
+    if (body.verdict === "shadow") {
+      return {
+        kind: "shadow", rootAcknowledged,
+        detail: rootAcknowledged === true ? "shadow, root acknowledged"
+          : rootAcknowledged === false ? "shadow, root not acknowledged" : "shadow, no root_acknowledged",
+      };
+    }
+    return { kind: body.verdict, detail: body.verdict, rootAcknowledged };
+  }
+  if (status === 404) return { kind: "unreadable", detail: "404, the service does not serve the read" };
+  // A service that does not have the route yet answers every unknown
+  // `plugins/v1/` path with 422 {"error":"invalid"} (measured on api.minice.ai
+  // 2026-11-29, before the read was built). The sha was checked by
+  // `verdictUrl` before it was sent, so for this request that answer can only
+  // mean the operation is missing: no answer, not an error.
+  if (status === 422 && body?.error === "invalid") {
+    return { kind: "unreadable", detail: "422 invalid to a well-formed sha: the service does not have the read yet" };
+  }
+  // 429 is "ask later", as the read's 30-a-minute limit answers; treated as a 5xx.
+  if (status >= 500 || status === 429) {
+    return { kind: "retry", detail: `HTTP ${status}`, waitMs: retryAfterMs(headers) ?? VERDICT_RETRY_MS };
+  }
+  return { kind: "error", detail: `HTTP ${status}${body?.error ? ` ${body.error}` : ""}` };
+}
+
+/**
+ * Ask about every commit, waiting as the answers say, within one budget.
+ *
+ * Effects are passed in, so every branch runs in a test with no network:
+ * `ask(url)` resolves to an answer `readVerdictAnswer` reads (or rejects,
+ * which is no answer); `sleep(ms)`; `clock()` in milliseconds.
+ *
+ * @returns {Promise<{outcome: "live"|"refuse"|"hold", answers: {sha: string, kind: string, detail: string}[], message: string}>}
+ */
+export async function askVerdicts({
+  shas, ask, sleep, clock = Date.now, base = API_BASE,
+  budgetMs = VERDICT_BUDGET_MS, stepMs = VERDICT_STEP_MS,
+}) {
+  const commits = [...new Set(shas)];
+  const start = clock();
+  const answers = [];
+  for (const sha of commits) {
+    const url = verdictUrl(sha, base);
+    let read;
+    for (;;) {
+      let answer;
+      try { answer = await ask(url); } catch (e) { answer = { error: e?.message ?? String(e) }; }
+      read = readVerdictAnswer(sha, answer);
+      if (read.kind !== "unjudged" && read.kind !== "retry") break;
+      const left = budgetMs - (clock() - start);
+      if (left <= 0) {
+        read = read.kind === "unjudged"
+          ? { kind: "error", detail: `still unjudged after ${Math.round(budgetMs / 1000)} s` }
+          : { kind: "unreadable", detail: `${read.detail}, through every retry for ${Math.round(budgetMs / 1000)} s` };
+        break;
+      }
+      await sleep(Math.max(0, Math.min(read.waitMs, stepMs, left)));
+    }
+    answers.push({ sha, kind: read.kind, detail: read.detail, rootAcknowledged: read.rootAcknowledged ?? null });
+    // A refusal needs no second answer; a shadow does, to know whether every answer carries the root.
+    if (refuses(answers.at(-1))) break;
+  }
+  const name = (a) => `${a.sha.slice(0, 12)} (${a.detail})`;
+  const refused = answers.filter(refuses);
+  if (refused.length) {
+    return {
+      outcome: "refuse",
+      answers,
+      message:
+        `TRUST-31's verdict read withholds this signing: ${refused.map(name).join(", ")}. Nothing is signed and ` +
+        "`signed` keeps its head; a commit in shadow is signed once the service reads it `live` (the owner's " +
+        "acknowledgement, or `main` back at an accepted tree).",
+    };
+  }
+  const held = answers.filter((a) => a.kind === "unreadable" || a.kind === "shadow");
+  if (held.length) {
+    const unread = held.filter((a) => a.kind === "unreadable");
+    const stopped = held.filter((a) => a.kind === "shadow");
+    return {
+      outcome: "hold",
+      answers,
+      message: [
+        unread.length ? `TRUST-31's verdict read gave no answer for ${unread.map(name).join(", ")}` : null,
+        stopped.length ? `TRUST-31 holds ${stopped.map(name).join(", ")} in shadow for a cause outside the trust root` : null,
+      ].filter(Boolean).join("; "),
+    };
+  }
+  return { outcome: "live", answers, message: `TRUST-31 reads ${answers.map((a) => a.sha.slice(0, 12)).join(" and ")} live` };
+}
+
+/** An answer that signs nothing: an error, or a shadow without the root acknowledged. */
+const refuses = (a) => a.kind === "error" || (a.kind === "shadow" && a.rootAcknowledged !== true);
+
+/** The `hold` sentence `planRun` takes for the withdrawal-only run, or null when the verdict was `live`. */
+export function verdictHold(verdict) {
+  if (!verdict || verdict.outcome === "live") return null;
+  if (verdict.outcome !== "hold") throw new Error(`a ${verdict.outcome} verdict signs nothing, so it plans nothing`);
+  return `${verdict.message}, so only the withdrawal list may be signed (TRUST-31, contract 6.43.0)`;
 }

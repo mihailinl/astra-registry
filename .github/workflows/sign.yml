@@ -88,8 +88,8 @@ on:
   schedule:
     - cron: '23 * * * *'
 
-  # No inputs. There is nothing to aim a signer run at: it reads main's head
-  # and decides. An input here would be a way to ask for a different answer.
+  # No inputs. There is nothing to aim a signer run at: it reads its own
+  # commit, main's head when the run was created, and decides. An input here would be a way to ask for a different answer.
   workflow_dispatch:
 
 # One signer in flight at a time, and never cancelled. Two runs racing would
@@ -157,29 +157,50 @@ jobs:
       # signed, not whatever `main` says by the time that job starts.
       source_commit: ${{ steps.source.outputs.sha }}
     steps:
-      # main's head at run start, with the whole history: D3's serials are
+      # The run's own commit, with the whole history: D3's serials are
       # `rev-list --count` and a shallow clone counts what it was given, which
       # would publish serial 1 over a catalogue at 46.
       #
-      # `ref: main` and not `github.sha`, because on a `workflow_run` event
-      # `github.sha` is the head the TRIGGERING run saw. The signer signs what
-      # `main` says now — including the commit that triggering run just made.
+      # `github.sha` and never `main` at the job's start (contract 6.43.0, "The
+      # service gates the key's environment"): the deployment protection rule
+      # on environment `publish` approves THIS commit, and the code that runs
+      # with the key has to be the code it approved. Until 6.43.0 this read
+      # `ref: main`, so that a `workflow_run` signed the commit its triggering
+      # run had just made. A bot commit pushed with GITHUB_TOKEN starts no
+      # workflow, so it has no `push` run of its own: the `workflow_run` that
+      # follows its job is what signs it, and that event's `github.sha` is
+      # the default branch's last commit when the event was created, the bot's
+      # commit included (the `source` step logs it beside the triggering run's
+      # `head_sha`). A commit that lands while this run waits is a later run's:
+      # its push, the next `workflow_run`, or the hourly schedule. Every event
+      # this file takes runs the workflow at the same commit.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
 
-      - name: The Source-Commit is main's head at run start
+      - name: The Source-Commit is the run's own commit, the one the deployment rule approved
         id: source
+        env:
+          TRIGGER_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
           sha=$(git rev-parse HEAD)
+          # A commit that is not on `main` signs nothing: a `workflow_dispatch`
+          # on another branch runs this file from that branch, and the store
+          # serves main's tree (TRUST-31, 6.43.0; the deployment rule asks the
+          # same of `head_branch`).
+          git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$sha" refs/remotes/origin/main; then
+            echo "::error::the run's commit $sha is not on main; a signer run signs main's commits only"
+            exit 1
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "ok    Source-Commit $sha"
+          echo "ok    Source-Commit $sha (github.sha $GITHUB_SHA${TRIGGER_HEAD_SHA:+, head_sha of the triggering run $TRIGGER_HEAD_SHA})"
 
       # The key is in this step's `env:` and in no other. It is passed through
       # the environment and never on a command line: `ps` is readable by every
@@ -195,6 +216,11 @@ jobs:
       # re-signs an unchanged one only at the 34 h backstop, so that a merge
       # just past the 20-hour mark no longer takes the unattended re-sign
       # ROLL-14 counts (tools/signer/plan.mjs, RESIGN_HOURS_BY_EVENT).
+      # TRUST-31 (contract 6.43.0): before it signs, `run.mjs` asks the public
+      # verdict read under bot/lib/service.mjs's API_BASE about the Source-Commit
+      # and $GITHUB_WORKFLOW_SHA. `shadow`, or `unjudged` for 300 s, signs nothing
+      # and fails this step; no answer signs the withdrawal list alone, with a
+      # warning, and keeps the rest at `signed`'s head (tools/signer/plan.mjs).
       - name: Plan the run, sign what changed, and verify it against the trust.json beside it
         id: sign
         env:
@@ -209,6 +235,7 @@ jobs:
           node tools/signer/run.mjs \
             --step sign \
             --source-commit "${{ steps.source.outputs.sha }}" \
+            --workflow-sha "$GITHUB_WORKFLOW_SHA" \
             --event "$GITHUB_EVENT_NAME" \
             --out dist/signed \
             --record record.json

@@ -17,6 +17,16 @@
 # this head first (the summary says how), or the merge is made knowing the bot
 # goes to shadow until he acknowledges `main`. docs/RUNBOOK.md §7.12.
 #
+# **Since contract 6.43.0 the verdict says whose acknowledgement it is.** The
+# check reads the trust root (`ROOT` in bot/tests/code-paths.test.mjs, held to
+# `trust31_root_set_sha256`) at each side. A change to a root file or to the
+# root list reads "needs the owner's pre-ack". A change outside the root from
+# a branch of this repository reads "the service acknowledges it on merge when
+# checks pass": the service acknowledges such a merge itself once `suites` and
+# `registry-selftest` pass, and the owner gets a notice with «Вернуть». That
+# one stays red as well, with the exit it always had, because this check
+# cannot see whether the service makes that acknowledgement yet.
+#
 # **A red check blocks no merge.** ROLL-5 allows no required checks on `main`,
 # so this is a check a person reads, like the door in bot-checks.yml.
 #

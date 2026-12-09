@@ -15,6 +15,7 @@ import { pathToFileURL } from "node:url";
 import { REPO_ROOT } from "../lib/sources.mjs";
 import { DOCUMENT_MEMBERS } from "../lib/priv-rules.mjs";
 import { cleanEnv } from "../lib/git-env.mjs";
+import { VERDICT_PATH, verdictUrl } from "../signer/plan.mjs";
 import { test, assert, assertEqual, walkRepo, grepRepo, isSuiteFile, tmp } from "./harness.mjs";
 
 export async function run() {
@@ -591,16 +592,27 @@ export async function run() {
       if (pattern.test(body)) problems.push(`sign.yml's publish job holds ${what}`);
     }
 
-    // TRUST-5. One URL is allowed in this job and it is SERVE-94's wake hint:
-    // a POST with no token and an empty body, whose answer is discarded. Any
-    // other host reached from the job that holds the index key is a job that
-    // can be made to hand it somewhere.
+    // TRUST-5. Two reaches are allowed from this job, and no other. SERVE-94's
+    // wake hint: a POST with no token and an empty body, whose answer is
+    // discarded, and the one URL the YAML may name. And since contract 6.43.0
+    // TRUST-31's verdict read: a GET with no credential, asked by
+    // `tools/signer/run.mjs` before it signs, whose answer can only withhold a
+    // signing. That URL is built in code from bot/lib/service.mjs's API_BASE,
+    // never written in the YAML, and is pinned here to the one path. Any other
+    // host reached from the job that holds the index key is a job that can be
+    // made to hand it somewhere.
     const WAKE = "https://api.minice.ai/plugins/v1/signed/wake";
+    const VERDICT = "https://api.minice.ai/plugins/v1/trust31/verdict";
     for (const line of job.body) {
       for (const m of line.matchAll(/https?:\/\/[^\s"'`)]+/g)) {
         if (m[0] === WAKE) continue;
         problems.push(`sign.yml's publish job reaches ${m[0]}, and the only URL it may name is the wake hint (TRUST-5)`);
       }
+    }
+    const asked = new URL(verdictUrl("0".repeat(40)));
+    if (`${asked.origin}${asked.pathname}` !== VERDICT || [...asked.searchParams.keys()].join(",") !== "sha" ||
+        VERDICT_PATH !== "trust31/verdict") {
+      problems.push(`the signer asks ${asked} before it signs, and the only read it may ask is ${VERDICT}?sha= (TRUST-31)`);
     }
     assertEqual(problems.join("; "), "", "the job that holds the index signing key can do more than sign");
   });
