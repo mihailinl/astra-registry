@@ -1,0 +1,29 @@
+{
+  "$comment": "Derived from megapunk04/vrm-workshop@v1.1.1. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "vrm-workshop",
+  "version": "1.1.1",
+  "published_at": "2026-12-09T00:48:18Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "megapunk04/vrm-workshop",
+    "tag": "v1.1.1",
+    "commit": "39afc0ad8061a4f537f4c8749ab49b36ab19aa4d"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/megapunk04/vrm-workshop/releases/download/v1.1.1/vrm-workshop-1.1.1-noarch.astraplugin",
+      "filename": "vrm-workshop-1.1.1-noarch.astraplugin",
+      "sha256": "c37bb426a5bc5f31167032226e6b9d88037d9c94e3a215d9c8d000d98ca71712",
+      "size": 195503
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}
