@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:0313e0f630f2ac10e38137163d1f7d096307f5b6a7f1f82b3df93fd873fe0379"
+  ],
+  "commit": "447de2e8a07775f05b360b9c6b6d7ffb4d1c77bd",
+  "decided_at": "2026-12-10T11:05:30Z",
+  "decision_id": "d02a9a1e028cd8bc6ea1673e7206b050",
+  "fingerprint": "083c0cc8ebb3441a",
+  "plugin_id": "companion-life",
+  "reasons": [
+    "E_HOST_RPC_UNDECLARED"
+  ],
+  "repo": "FluffyTaill/astra-companion-life",
+  "repository_id": "1441372074",
+  "repository_owner_id": "195410205",
+  "run": "48531301752/1",
+  "schema": "astra.registry.decision/1",
+  "state": "refused",
+  "submission_id": "63c9abc9-cf95-4568-8248-bbbe34c8c89c",
+  "tag": "v1.7.0",
+  "trigger": "ci",
+  "version": "1.7.0"
+}
