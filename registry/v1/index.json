@@ -4437,7 +4437,7 @@
 "ui_contributions"
 ],
 "description":"Per-thread CPU, GPU engines and foreground application FPS monitoring for Windows.",
-"download_url":"https://github.com/superdedkot/nya-control/releases/download/v0.1.1/nya-control-0.1.1-noarch.astraplugin",
+"download_url":"https://github.com/superdedkot/nya-control/releases/download/v0.1.2/nya-control-0.1.2-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -4451,17 +4451,43 @@
 "name":"Nya Control",
 "owner_id":343763115,
 "platform_downloads":{
-"linux-x64":"https://github.com/superdedkot/nya-control/releases/download/v0.1.1/nya-control-0.1.1-noarch.astraplugin",
-"noarch":"https://github.com/superdedkot/nya-control/releases/download/v0.1.1/nya-control-0.1.1-noarch.astraplugin",
-"windows-x64":"https://github.com/superdedkot/nya-control/releases/download/v0.1.1/nya-control-0.1.1-noarch.astraplugin"
+"linux-x64":"https://github.com/superdedkot/nya-control/releases/download/v0.1.2/nya-control-0.1.2-noarch.astraplugin",
+"noarch":"https://github.com/superdedkot/nya-control/releases/download/v0.1.2/nya-control-0.1.2-noarch.astraplugin",
+"windows-x64":"https://github.com/superdedkot/nya-control/releases/download/v0.1.2/nya-control-0.1.2-noarch.astraplugin"
 },
-"readme":"# Nya Control\n\n**Русский:** экспериментальный плагин Astra для Windows: FPS активной игры, нагрузка ядер и потоков CPU, видеокарт, оперативной и видеопамяти. Настраиваемый полупрозрачный виджет поверх окон и локальная запись показаний.\n\n**English:** an experimental Astra plugin for Windows with foreground-application FPS, per-thread CPU load, GPU engines, RAM/VRAM, optional hardware sensors, a configurable native overlay and bounded local telemetry logs.\n\n## Возможности / Features\n\n- FPS, среднее время кадра и доступный GPU Busy через PresentMon.\n- Общая загрузка CPU и CPU активного процесса; физические ядра и логические потоки, классы ядер Windows.\n- Несколько GPU: нагрузка движков, занятая VRAM и общая память.\n- NVIDIA NVML: доступные температуры, частоты и мощность. Неподдерживаемые датчики не заменяются нулями.\n- Температуры CPU из уже запущенного LibreHardwareMonitor/OpenHardwareMonitor с WMI.\n- Выбор дисплея, разрешение в пикселях, частоты и обозначение дублирования. Номера списка могут отличаться от «Определить» в Windows.\n- Нативный виджет: по умолчанию только FPS; выбор показателей, непрозрачность, перемещение и фиксация со сквозными кликами. Управление находится в Astra.\n- Тема страницы наследуется от Astra. Палитра виджета обновляется при открытой странице, без браузерного размытия.\n- Журнал JSONL раз в секунду, до пяти файлов по 10 МиБ.\n\n## Установка из исходников / Source installation\n\nТребуются Windows x64, Astra 0.2.7+, Python 3.13 и Astra Plugin CLI.\n\n```powershell\ngit clone https://github.com/superdedkot/nya-control.git\nSet-Location nya-control\npython -m venv .venv\n.\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt\n```\n\nДля FPS скачайте **консольный PresentMon 2.3.1 x64** из официального выпуска:\nhttps://github.com/GameTechDev/PresentMon/releases/download/v2.3.1/PresentMon-2.3.1-x64.exe\n\nПоместите файл в `tools/PresentMon.exe`. Он не включён в репозиторий; не подменяйте его GUI-приложением. CPU/GPU-мониторинг работает без него.\n\nВключите Developer Mode в Astra и подключите папку с `plugin.toml` через Sideload либо выполните:\n\n```powershell\nastra-plugin dev .\n```\n\n**Права FPS:** полностью завершите Astra, включая трей, и запустите от администратора. Другой вариант — настроенное администратором членство в Performance Log Users с повторным входом в Windows. Плагин не повышает права самостоятельно. Обычный автозапуск Astra не сохраняет повышенный запуск прошлого сеанса.\n\nЕсли Windows отказывает в доступе к ETW, нажмите **«Да, перезапустить от администратора»** и подтвердите запрос Windows (UAC) от той же учётной записи. Astra может быть закрыта принудительно, поэтому завершите текущие операции перед нажатием. Отмена UAC оставляет Astra запущенной. Автозапуск не меняется; CPU, GPU, память и виджет продолжают работать без FPS.\n\n**English setup:** clone this repository, install requirements, download the official PresentMon console executable as `tools/PresentMon.exe`, enable Astra Developer Mode and sideload the source folder. ETW capture requires appropriate Windows privileges. This is a source distribution, not an Astra Store listing.\n\n## Виджет\n\nВключите «Виджет поверх окон». В «Настроить виджет» выберите показатели. Для игры включите «Зафиксировать виджет»: мышь проходит сквозь окно. Чтобы переместить его, снимите фиксацию в Astra.\n\nИспользуйте оконный режим или «без рамки». Эксклюзивный fullscreen, защищённый рабочий стол и другие topmost-окна могут скрыть виджет. Позиция после перезапуска пока не сохраняется.\n\n## Данные и ограничения\n\n- Настройки: `%LOCALAPPDATA%/NyaControl/overlay.json`.\n- Журнал при ручном включении: `%LOCALAPPDATA%/NyaControl/recordings/telemetry-*.jsonl`. Старые файлы этого шаблона удаляются при ротации. Содержит PID, названия устройств и метрики, но не заголовки окон или чаты. После перезапуска запись выключена.\n- Диагностика: `%LOCALAPPDATA%/NyaControl/fps-diagnostic.json`. Может содержать имена процессов и фрагменты CSV; проверяйте перед публикацией.\n- FPS — частота отправки кадров процессом, не герцы монитора и не гарантированное число показанных кадров. Усреднение за 2 секунды, виджет обновляется 5 раз в секунду. Сбор перезапускается при смене процесса и примерно раз в минуту.\n- CPU/GPU load is system-wide unless explicitly marked as process CPU. Child render processes and multiple swap chains may need additional support.\n- GPU Busy может быть неточным при HAGS и отдельных API/драйверах, он не устанавливает причину ограничения FPS.\n- Опрос оборудования примерно раз в секунду, NVIDIA — раз в две секунды, CPU-температур — примерно раз в пять секунд. Замеры не являются синхронизированной покадровой трассировкой.\n- Температуры AMD/Intel GPU пока не реализованы. Несколько NVIDIA с одинаковыми названиями могут сделать сопоставление датчиков неоднозначным.\n- Плагин не устанавливает драйверы датчиков и не меняет системные политики. При запуске может очищать только осиротевшие ETW-сеансы NyaControl с подтверждённо завершённым владельцем.\n- Влияние мониторинга на производительность количественно не измерено. Запись синхронная; медленный диск может удлинить аппаратный интервал.\n- Локальная сборка `.astraplugin` пока не включает `tools/PresentMon.exe`; для полного FPS используйте исходную папку.\n\n## Проверки / Development\n\n```powershell\n.\\.venv\\Scripts\\python.exe tools/validate.py\n.\\.venv\\Scripts\\python.exe tools/probe_overlay.py\n```\n\n`validate.py` запускает unittest, проверки JavaScript/DOM, строгую проверку манифеста и протокольные тесты Astra. Пробы оборудования читают реальные датчики. `probe_overlay.py` кратковременно показывает тестовое окно, не измеряя реальный FPS.\n\n`compare_presentmon.py` и `probe_etw.py` запускайте отдельно от плагина: они создают временные ETW-сеансы и сохраняют локальные отчёты. Для `probe_etw.py` нужен отдельно загруженный PresentMon 2.6.1. Повышение прав пользователь подтверждает сам.\n\n## Лицензия / License\n\nNya Control — MIT, см. [LICENSE](LICENSE). PresentMon — отдельный проект Intel под MIT: [официальный репозиторий](https://github.com/GameTechDev/PresentMon). Astra Plugin SDK устанавливается как зависимость и имеет собственные лицензионные условия.\n",
+"readme":"# Nya Control\n\n**Русский:** экспериментальный плагин Astra для Windows: FPS активной игры, нагрузка ядер и потоков CPU, видеокарт, оперативной и видеопамяти. Настраиваемый полупрозрачный виджет поверх окон и локальная запись показаний.\n\n**English:** an experimental Astra plugin for Windows with foreground-application FPS, per-thread CPU load, GPU engines, RAM/VRAM, optional hardware sensors, a configurable native overlay and bounded local telemetry logs.\n\n## Возможности / Features\n\n- FPS, среднее время кадра и доступный GPU Busy через PresentMon.\n- Общая загрузка CPU и CPU активного процесса; физические ядра и логические потоки, классы ядер Windows.\n- Несколько GPU: нагрузка движков, занятая VRAM и общая память.\n- NVIDIA NVML: доступные температуры, частоты и мощность. Неподдерживаемые датчики не заменяются нулями.\n- Температуры CPU из уже запущенного LibreHardwareMonitor/OpenHardwareMonitor с WMI.\n- Выбор дисплея, разрешение в пикселях, частоты и обозначение дублирования. Номера списка могут отличаться от «Определить» в Windows.\n- Нативный виджет: по умолчанию только FPS; выбор показателей, непрозрачность, перемещение и фиксация со сквозными кликами. Управление находится в Astra.\n- Тема страницы наследуется от Astra. Палитра виджета обновляется при открытой странице, без браузерного размытия.\n- Журнал JSONL раз в секунду, до пяти файлов по 10 МиБ.\n\n## Установка из исходников / Source installation\n\nТребуются Windows x64, Astra 0.2.7+, Python 3.13 и Astra Plugin CLI.\n\n```powershell\ngit clone https://github.com/superdedkot/nya-control.git\nSet-Location nya-control\npython -m venv .venv\n.\\.venv\\Scripts\\python.exe -m pip install -r requirements.txt\n```\n\nДля FPS скачайте **консольный PresentMon 2.3.1 x64** из официального выпуска:\nhttps://github.com/GameTechDev/PresentMon/releases/download/v2.3.1/PresentMon-2.3.1-x64.exe\n\nПоместите файл в `tools/PresentMon.exe`. Он не включён в репозиторий; не подменяйте его GUI-приложением. CPU/GPU-мониторинг работает без него.\n\nВключите Developer Mode в Astra и подключите папку с `plugin.toml` через Sideload либо выполните:\n\n```powershell\nastra-plugin dev .\n```\n\n**Права FPS:** полностью завершите Astra, включая трей, и запустите от администратора. Другой вариант — настроенное администратором членство в Performance Log Users с повторным входом в Windows. Плагин не повышает права самостоятельно. Обычный автозапуск Astra не сохраняет повышенный запуск прошлого сеанса.\n\nЕсли Windows отказывает в доступе к ETW, нажмите **«Да, перезапустить от администратора»** и подтвердите запрос Windows (UAC) от той же учётной записи. Astra может быть закрыта принудительно, поэтому завершите текущие операции перед нажатием. Отмена UAC оставляет Astra запущенной. Автозапуск не меняется; CPU, GPU, память и виджет продолжают работать без FPS.\n\n**English setup:** clone this repository, install requirements, download the official PresentMon console executable as `tools/PresentMon.exe`, enable Astra Developer Mode and sideload the source folder. ETW capture requires appropriate Windows privileges. This is a source distribution, not an Astra Store listing.\n\n## Виджет\n\nВключите «Виджет поверх окон». В «Настроить виджет» выберите показатели. Для игры включите «Зафиксировать виджет»: мышь проходит сквозь окно. Чтобы переместить его, снимите фиксацию в Astra.\n\nИспользуйте оконный режим или «без рамки». Эксклюзивный fullscreen, защищённый рабочий стол и другие topmost-окна могут скрыть виджет. Позиция после перезапуска пока не сохраняется.\n\nОтдельно можно добавить карточку **Nya Control** через каталог виджетов Astra. По умолчанию формат «FPS» показывает счётчик кадров, а «Мониторинг» — также CPU, GPU и ОЗУ. В штатных настройках карточки выберите «Все показатели» или «Выбрать показатели» и отметьте нужные строки. Astra сохраняет выбор отдельно для каждого экземпляра карточки. Кнопка «Подробнее» открывает увеличенное окно внутри Astra. Карточка не включает нативный виджет поверх окон и не меняет его настройки.\n\n## Данные и ограничения\n\n- Настройки: `%LOCALAPPDATA%/NyaControl/overlay.json`.\n- Журнал при ручном включении: `%LOCALAPPDATA%/NyaControl/recordings/telemetry-*.jsonl`. Старые файлы этого шаблона удаляются при ротации. Содержит PID, названия устройств и метрики, но не заголовки окон или чаты. После перезапуска запись выключена.\n- Диагностика: `%LOCALAPPDATA%/NyaControl/fps-diagnostic.json`. Может содержать имена процессов и фрагменты CSV; проверяйте перед публикацией.\n- FPS — частота отправки кадров процессом, не герцы монитора и не гарантированное число показанных кадров. Усреднение за 2 секунды, виджет обновляется 5 раз в секунду. Сбор перезапускается при смене процесса и примерно раз в минуту.\n- CPU/GPU load is system-wide unless explicitly marked as process CPU. Child render processes and multiple swap chains may need additional support.\n- GPU Busy может быть неточным при HAGS и отдельных API/драйверах, он не устанавливает причину ограничения FPS.\n- Опрос оборудования примерно раз в секунду, NVIDIA — раз в две секунды, CPU-температур — примерно раз в пять секунд. Замеры не являются синхронизированной покадровой трассировкой.\n- Температуры AMD/Intel GPU пока не реализованы. Несколько NVIDIA с одинаковыми названиями могут сделать сопоставление датчиков неоднозначным.\n- Плагин не устанавливает драйверы датчиков и не меняет системные политики. При запуске может очищать только осиротевшие ETW-сеансы NyaControl с подтверждённо завершённым владельцем.\n- Влияние мониторинга на производительность количественно не измерено. Запись синхронная; медленный диск может удлинить аппаратный интервал.\n- Локальная сборка `.astraplugin` пока не включает `tools/PresentMon.exe`; для полного FPS используйте исходную папку.\n\n## Проверки / Development\n\n```powershell\n.\\.venv\\Scripts\\python.exe tools/validate.py\n.\\.venv\\Scripts\\python.exe tools/probe_overlay.py\n```\n\n`validate.py` запускает unittest, проверки JavaScript/DOM, строгую проверку манифеста и протокольные тесты Astra. Пробы оборудования читают реальные датчики. `probe_overlay.py` кратковременно показывает тестовое окно, не измеряя реальный FPS.\n\n`compare_presentmon.py` и `probe_etw.py` запускайте отдельно от плагина: они создают временные ETW-сеансы и сохраняют локальные отчёты. Для `probe_etw.py` нужен отдельно загруженный PresentMon 2.6.1. Повышение прав пользователь подтверждает сам.\n\n## Лицензия / License\n\nNya Control — MIT, см. [LICENSE](LICENSE). PresentMon — отдельный проект Intel под MIT: [официальный репозиторий](https://github.com/GameTechDev/PresentMon). Astra Plugin SDK устанавливается как зависимость и имеет собственные лицензионные условия.\n",
 "readme_file":{
-"path":"assets/1d71ab0da87f0a14838023e4988b4a3b9ceaba7ab8aa64c5ea0b6618793ffce2.md",
-"sha256":"1d71ab0da87f0a14838023e4988b4a3b9ceaba7ab8aa64c5ea0b6618793ffce2",
-"size":9405
+"path":"assets/26c8950b58e87b99191123e060e7738975366ec25db9e2e08852ceef4334f874.md",
+"sha256":"26c8950b58e87b99191123e060e7738975366ec25db9e2e08852ceef4334f874",
+"size":10251
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"nya-control-0.1.2-noarch.astraplugin",
+"sha256":"a004239a78c27fabd96169224718c17ce4d7249f8326b3db132ca869a06d0c1e",
+"size":55844,
+"url":"https://github.com/superdedkot/nya-control/releases/download/v0.1.2/nya-control-0.1.2-noarch.astraplugin"
+}
+},
+"capabilities":[
+"ui_contributions"
+],
+"low_tools":[],
+"min_astra_version":"0.2.7",
+"permissions":{},
+"protocol":1,
+"published_at":"2026-12-11T21:40:54Z",
+"release":{
+"commit":"7dfdf9265970cc7bb39e5c82e4b1a50431037eef",
+"kind":"github_release",
+"repo":"superdedkot/nya-control",
+"tag":"v0.1.2"
+},
+"review":"unreviewed",
+"version":"0.1.2"
+},
 {
 "artifacts":{
 "noarch":{
@@ -4521,8 +4547,8 @@
 "repo":"superdedkot/nya-control"
 },
 "stars":0,
-"updated_at":"2026-12-11T17:52:56Z",
-"version":"0.1.1"
+"updated_at":"2026-12-11T21:40:54Z",
+"version":"0.1.2"
 },
 {
 "added_at":"2026-11-12",
@@ -7095,6 +7121,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":187
+"serial":188
 }
 }
