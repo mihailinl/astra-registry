@@ -1,16 +1,16 @@
 {
-  "$comment": "Derived from HaruhakuGIT/astra-spotify-plugin@v0.2.4 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "$comment": "Derived from HaruhakuGIT/astra-spotify-plugin@v0.3.1 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
   "schema": "astra.registry.plugin/1",
   "id": "music-control",
   "name": "Music Control",
-  "summary": "Music control for Astra through the official Spotify Web API: playback, pause, seeking, volume, shuffle and repeat, devices and queue, search, playlists and library — 32 tools. Requires Windows,…",
+  "summary": "Music control for Astra through the official Spotify Web API: playback, pause, seeking, volume, shuffle and repeat, devices and queue, search, playlists and library — 33 tools. Requires Windows,…",
   "license": "MIT",
   "source": {
     "kind": "github",
     "repo": "HaruhakuGIT/astra-spotify-plugin"
   },
   "added_at": "2026-12-11",
-  "description": "Music control for Astra through the official Spotify Web API: playback, pause, seeking, volume, shuffle and repeat, devices and queue, search, playlists and library — 32 tools. Requires Windows, Spotify Premium, a running Spotify client and your own Client ID.",
+  "description": "Music control for Astra through the official Spotify Web API: playback, pause, seeking, volume, shuffle and repeat, devices and queue, search, playlists and library — 33 tools. Requires Windows, Spotify Premium, an installed Spotify client and your own Client ID.",
   "author": {
     "name": "HaruhakuGIT"
   },
