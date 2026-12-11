@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a1f1c"/>
+      <stop offset="1" stop-color="#050706"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.55">
+      <stop offset="0" stop-color="#1DB954" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#1DB954" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#glow)"/>
+
+  <circle cx="256" cy="258" r="150" fill="none" stroke="#1DB954" stroke-opacity="0.22" stroke-width="3"/>
+
+  <g fill="#1DB954" stroke-linecap="round" fill-rule="evenodd">
+    <path d="M148 214 q108 -46 216 6" fill="none" stroke="#1DB954" stroke-width="30"/>
+    <path d="M160 276 q96 -38 192 8" fill="none" stroke="#1DB954" stroke-width="26"/>
+    <path d="M172 332 q84 -30 168 10" fill="none" stroke="#1DB954" stroke-width="22"/>
+  </g>
+
+  <g fill="#ffffff">
+    <circle cx="352" cy="150" r="7"/>
+    <circle cx="392" cy="186" r="4.5"/>
+    <circle cx="318" cy="118" r="4"/>
+    <circle cx="170" cy="150" r="3.5" opacity="0.85"/>
+  </g>
+
+  <rect width="512" height="512" rx="112" fill="url(#shine)"/>
+</svg>
