@@ -1,0 +1,28 @@
+{
+  "$comment": "Derived from HardinSK/companion-2d-studio@v1.0.0. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "companion-2d-studio",
+  "version": "1.0.0",
+  "published_at": "2026-12-12T18:24:26Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "HardinSK/companion-2d-studio",
+    "tag": "v1.0.0",
+    "commit": "38de396f2a3c35f0631e5049bab770cefbf570b2"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/HardinSK/companion-2d-studio/releases/download/v1.0.0/companion-2d-studio-1.0.0-noarch.astraplugin",
+      "filename": "companion-2d-studio-1.0.0-noarch.astraplugin",
+      "sha256": "b9d6b106c21353d50c4881e045bb67c321d57681ca40d7552039b57b03018129",
+      "size": 202047
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}
