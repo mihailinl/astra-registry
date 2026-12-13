@@ -2056,6 +2056,33 @@ id = "sink-panel"
         }
     }
 
+    /// `native_widgets` came in with the pin bump to AstraPlugins 613df11. As with
+    /// `[plugin] target`, the probe has no rule of its own: the crate accepts the
+    /// capability with its `[[native_widgets]]` and refuses either without the
+    /// other or a widget it cannot show. Held here so a pin move that stopped
+    /// accepting the capability (the catalogue refusing a plugin the daemon
+    /// runs) or stopped refusing a broken declaration is red.
+    #[test]
+    fn native_widgets_are_judged_by_the_crate() {
+        const WIDGET: &str = "\n[[native_widgets]]\nid = \"timer\"\nname = \"Timer\"\nformats = [\"bar.m\", \"flyout\"]\n";
+        let with = |cap: bool, widgets: &str| {
+            let caps = if cap { "[capabilities]\nnative_widgets = true\n" } else { "[capabilities]\n" };
+            probe(&req(&format!("{}{widgets}", GOOD.replacen("[capabilities]\n", caps, 1))))
+        };
+        let ok = with(true, WIDGET);
+        assert!(ok.ok, "{:?}", ok.findings);
+        let v: serde_json::Value = serde_json::from_str(&serde_json::to_string(&ok).unwrap()).unwrap();
+        assert!(v["known_capabilities"].as_array().unwrap().contains(&"native_widgets".into()));
+        for (cap, widgets, why) in [
+            (true, "", "the capability without a widget"),
+            (false, WIDGET, "a widget without the capability"),
+            (true, &*WIDGET.replace(r#"["bar.m", "flyout"]"#, r#"["flyout"]"#), "flyout only"),
+            (true, &*WIDGET.replace("timer", "Timer!"), "a bad id"),
+        ] {
+            assert!(!with(cap, widgets).ok, "{why}");
+        }
+    }
+
     /// `[tools.danger]` as the crate reads it (`PluginManifest::tool_danger`,
     /// Astra #377). A reviewer approves a version whose Low tools Astra will
     /// then run without asking, so the list the bot records must be exactly the

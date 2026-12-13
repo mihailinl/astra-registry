@@ -694,8 +694,8 @@ export function policyCodeDef(code, opts = {}) {
 export const KNOWN_AUTHORITY = [
   // [capabilities]
   "tools", "tts", "stt", "wakeword", "ai_provider", "web_search", "image_provider",
-  "music_provider", "client", "actions", "triggers", "ui_contributions",
-  "event_handlers", "dom_access",
+  "music_provider", "native_widgets", "client", "actions", "triggers",
+  "ui_contributions", "event_handlers", "dom_access",
   // [permissions] (§5.6, and the ids the daemon added after it: read_ai_settings,
   // then speak, read_user_identity, receive_attachments, request_settings_change
   // and propose_commands — AstraPlugins 23134b8)
