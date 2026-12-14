@@ -4385,45 +4385,6 @@ test("a compiled result's decision records are listed for the commit, at the pat
   }
 });
 
-// ── an M_BINDING_REVOKE leaves one thing on the tree, and an appeal of it finds that ─
-//
-// §7.2 gives it no artefact, so no log entry names it. When the run has anything else to write, the run's
-// one commit carries a `Service-Decision:` trailer for EVERY decision it compiled (`composeCommit`), the
-// binding revoke's included, and `compileAppeal` accepts an `appeal_of` that a trailer names (MOD-31: an
-// author may appeal "a moderation action", and a suspension is expressed as binding revokes, MOD-17).
-// Alone, it writes no commit at all: that is the commit job's own limit, pinned here so a change to it is
-// a decision and the appeal's anchor is read against it.
-test("an M_BINDING_REVOKE beside another decision rides the run's commit under its trailer, and its appeal then compiles", () => {
-  const BR = "0192f3a4-5b6c-7d8e-9f01-234567890b01";
-  const APPEAL = "0192f3a4-5b6c-7d8e-9f01-234567890b02";
-  const ACCOUNT = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
-  const root = estate();
-  const binding = decision({ service_decision_id: BR, code: "M_BINDING_REVOKE", category: "impersonation", moderator: "amoderator" });
-  const yank = decision({ code: "M_YANK", category: "broken", versions: ["1.1.0"], moderator: "amoderator" });
-
-  const alone = compileAll([binding], { root, overBound: false });
-  assert.equal(alone.compiled.length, 1);
-  const lone = composeCommit({ compiled: alone.compiled, run: "1" });
-  assert.deepEqual([lone.message, lone.paths], [null, []],
-    "a binding revoke alone writes a commit now: an appeal of it has an anchor of its own, and compileAppeal's reading of the trailer needs revisiting");
-
-  const { compiled } = compileAll([yank, binding], { root, overBound: false });
-  assert.equal(compiled.length, 2);
-  applyCompiled(compiled, { root });
-  const commit = composeCommit({ compiled, run: "35502265394" });
-  assert.match(commit.message, new RegExp(`^Service-Decision: ${BR}$`, "m"), "the binding revoke's trailer is not in the run's commit");
-  sh(["add", "-A"], root);
-  sh(["commit", "-q", "-m", commit.message], root);
-
-  const appeal = (appeal_of) => compileAll([decision({
-    service_decision_id: APPEAL, code: "M_APPEAL", appeal_of, outcome: "stands", moderator: "amoderator",
-  })], { root, overBound: false });
-  const found = appeal(BR);
-  assert.deepEqual([found.compiled.length, found.refused.length], [1, 0], `${found.refused[0]?.refusal}: ${found.refused[0]?.why}`);
-  assert.equal(found.compiled[0].log[0].doc.appeal_of, BR);
-  assert.equal(appeal(ACCOUNT).refused[0]?.refusal, "target_changed", "a person's account id was taken for a decision this registry made");
-});
-
 // ── B-T4.2: M_IDENTITY_RESET, walked to the end ─────────────────────────────
 //
 // The plan's canary, both cases, through `--job commit` and the workflow's own

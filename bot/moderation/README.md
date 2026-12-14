@@ -45,7 +45,7 @@ what a reader of a commit, an alarm or a transparency page was given.
 | `appeal` | Optional https URL of the appeal thread. Only on an entry dated **before** `log/cutover.json`'s `cutover_at` — the public issue channel closes there, and a link to a thread nobody can open reads as the estate having hidden the appeal. |
 | `category` | Optional. §7.2's table, per action; see below. Refused on an `appeal`. |
 | `reverses` | Only on `relist` and `unrevoke`. The `service_decision_id` being undone — or, on an `unrevoke` of a hand advisory that had no service decision behind it, that advisory's own `ASTRA-YYYY-NNNN`. |
-| `appeal_of` | **Required** on an `appeal`, refused elsewhere. The `service_decision_id` or `decision_id` appealed. The bot compiles an appeal only when it names a decision this tree shows: a `service_decision_id` in this log, the `Service-Decision:` trailer of a commit in this tree's history (an `M_BINDING_REVOKE`, which has no log entry, is found there), or the `decision_id` of a record in `log/decisions/` (or a decision compiled earlier in the same run); any other id is refused `target_changed`. |
+| `appeal_of` | **Required** on an `appeal`, refused elsewhere. The `service_decision_id` or `decision_id` appealed. |
 | `outcome` | **Required** on an `appeal`, refused elsewhere. `stands` or `reversed`. |
 | `service_decision_id` | Optional. §0.7's lowercase UUID, for an entry a service decision produced (BOT-81). |
 | `declared_interest` | Optional, and a **flag**: `true` when a moderator declared a conflict (MOD-12). Never a name — this document carries no `moderator` member and `tools/priv-scan.mjs` permits no handle in any of its members. |
