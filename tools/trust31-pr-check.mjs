@@ -294,7 +294,7 @@ export function compare(base, merged, files = []) {
 // ── the read of a pre-acknowledgement ───────────────────────────────────────
 
 /** The contract's lifetime of a pre-acknowledgement, and the clock difference allowed on top of it. */
-const PROPOSED_LIFETIME_MS = 72 * 3600 * 1000;
+const PROPOSED_LIFETIME_MS = 14 * 24 * 3600 * 1000;
 /** The read's answer, as contract 6.22.0 states it: its schema, its six members and its six state words. */
 export const PROPOSED_SCHEMA = "astra.plugins.trust31-proposed/1";
 export const PROPOSED_MEMBERS = ["acknowledged", "expires_at", "schema", "state", "tracked_set_sha256", "tree_sha256"];
@@ -420,7 +420,7 @@ export async function proposedRead({ url, head, set, tree, fetch = globalThis.fe
   }
   if (expires <= now) return red("expired", `the acknowledgement expired at ${new Date(expires).toISOString()}`);
   if (expires > now + PROPOSED_LIFETIME_MS + CLOCK_SLACK_MS) {
-    return red("unreadable", "`expires_at` is further away than the 72 hours a pre-acknowledgement lasts, so it is not a time this check understands");
+    return red("unreadable", "`expires_at` is further away than the 14 days a pre-acknowledgement lasts, so it is not a time this check understands");
   }
   return { ok: true, kind: "acknowledged", reason: `acknowledged, until ${new Date(expires).toISOString()}`, expiresAt: new Date(expires).toISOString() };
 }
@@ -491,7 +491,7 @@ export function report({ base, merged, head, diff, refs, read = null }) {
       out.push(
         `The owner acknowledges branch ${shown(refs.branch ?? "(branch not given)")} at head \`${refs.head}\` on the site's operator page ` +
         "(Workshop → operator → \"pre-acknowledge\"), comparing the two digests below with what the page shows. Then merge " +
-        "within 72 hours and without pushing again: a new head needs a new acknowledgement.",
+        "within 14 days and without pushing again: a new head needs a new acknowledgement.",
         "");
     }
   }

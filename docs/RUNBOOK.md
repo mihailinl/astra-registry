@@ -932,7 +932,7 @@ acknowledges `main` again. Instead:
 1. The owner acknowledges the branch on the site's operator page (Workshop →
    operator → "pre-acknowledge"), comparing the head and the two digests the
    summary prints with what the page shows.
-2. Merge within 72 hours, and **do not push to the branch again**: a new head
+2. Merge within 14 days, and **do not push to the branch again**: a new head
    is a new tree, and needs a new acknowledgement.
 
 If the summary says to update the branch first, `main` has moved inside the
