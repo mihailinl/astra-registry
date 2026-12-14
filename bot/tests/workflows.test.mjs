@@ -561,7 +561,8 @@ const ALERT_EVENTS = new Map([
   ["plugins-moderation.yml/alert", "MOD-8 alerts every advisory and hold before the push, and gates the push on it"],
   ["alarm-drill.yml/drill", "BOT-86's weekly drill pages every week, and its start signal follows a delivered alarm"],
   ["operator.yml/alert", "each refused operator act is somebody with dispatch access trying; each one pages"],
-  ["passkey-pins.yml/alert", "each key a pull request adds to the owner's passkey pin is a fingerprint he must compare; each one pages"],
+  // passkey-pins.yml/alert left this list with contract 6.48.0: it sends through its own root sender
+  // (tools/lib/passkey-pins-send.mjs), never the alert action, and holds no state.
   ["plugins-moderation.yml/takedown-alert", "TRUST-26 since 6.32.0: every run that takes the day past three withdrawals pages, with the ids a revert names"],
 ]);
 const STATE_SPARSE = [".github/actions/alert-state", "bot/alert.mjs", "bot/lib/alert-verdict.mjs", "bot/lib/alert-checks.mjs", "tools/lib/ids.mjs"];
