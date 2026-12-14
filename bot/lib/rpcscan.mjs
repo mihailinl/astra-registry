@@ -315,30 +315,52 @@ function isBundledClient(fileName, text) {
 // «speaks» in a plugin.toml, so «Astra Music» (2026-12-05) was refused
 // E_HOST_RPC_UNDECLARED for Speak it never called. Two tests, in order:
 //
-//   1. a whole identifier: no letter, digit, `_` or `$` on either side;
+//   1. a whole identifier: no letter, digit, `_` or `$` on either side —
+//      except the suffixes an SDK or a generated client puts on the same
+//      call (RPC_SUFFIXES): the Rust SDK's `fire_trigger_caused_by`, C#
+//      gRPC's `SpeakAsync`. Without them those were missed outright;
 //   2. in author SOURCE, also a use of it: a member or path access before it
 //      (`host.speak`, `host::speak`, `/astra.plugin.Host/Speak`), a call after
 //      it (`speak (…)`, but not `def speak(`, `fn speak(` or `function speak(`,
-//      which define the author's own), or a line that imports it.
+//      which define the author's own), a line that imports it, and — in a
+//      code file, never in a manifest or prose — the name alone in quotes as
+//      an argument or index (`getattr(host, "speak")`, `host["speak"]`,
+//      `_rpc("Speak", …)`; not `{"name": "speak"}`, a plugin's own tool) or
+//      as a destructured key (`const { speak: say } = ctx.host`).
 //
 // A compiled file or a bundled client is judged on (1) alone: its strings are
 // method paths and symbols with no call to see, and a hit there only warns.
+//
+// The daemon refuses an undeclared rpc at run time whatever this decides;
+// a miss here only means the author hears about it late, and a false hit
+// refuses a plugin that is fine. Both are tested in bot/tests/ingest.test.mjs.
 const IDENT_CHARS = "A-Za-z0-9_$";
+const RPC_SUFFIXES = ["_caused_by", "CausedBy", "_async", "Async"];
 const DEFINES = /(?:^|[^A-Za-z0-9_$])(?:def|fn|function)\s+$/;
 const IMPORT_LINE = /^\s*(?:import|from|use|export)\b/;
+const PROSE_FILE = /\.(?:toml|json|ya?ml|md|markdown|txt|rst|html?|ini|cfg|lock)$/i;
+const QUOTES = new Set(['"', "'", "`"]);
 
-function namedIn(text, name, needUse) {
-  const re = new RegExp(`(^|[^${IDENT_CHARS}])${name}(?![${IDENT_CHARS}])`, "g");
+function namedIn(text, name, needUse, codeFile) {
+  const suffix = `(?:${RPC_SUFFIXES.join("|")})?`;
+  const re = new RegExp(`(^|[^${IDENT_CHARS}])${name}${suffix}(?![${IDENT_CHARS}])`, "g");
   for (const m of text.matchAll(re)) {
     if (!needUse) return true;
     const start = m.index + m[1].length;
-    const end = start + name.length;
+    const end = m.index + m[0].length;
     const before = text.slice(Math.max(0, start - 2), start);
     if (before.endsWith(".") || before.endsWith("/") || before === "::") return true;
     const lineStart = text.lastIndexOf("\n", start - 1) + 1;
     const lead = text.slice(lineStart, start);
     if (/^\s*\(/.test(text.slice(end, end + 64)) && !DEFINES.test(lead)) return true;
     if (IMPORT_LINE.test(lead)) return true;
+    if (!codeFile) continue;
+    // Quoted alone AND passed or indexed — `getattr(host, "speak")`,
+    // `host["speak"]`, `_rpc("Speak", req)` — never a value like
+    // `{"name": "speak"}`, which is how a plugin names its OWN tool.
+    const prev = text[start - 1];
+    if (QUOTES.has(prev) && text[end] === prev && /[([,]\s*$/.test(text.slice(lineStart, start - 1))) return true;
+    if (/[{,]\s*$/.test(lead) && /^\s*:\s*[A-Za-z_$]/.test(text.slice(end, end + 64))) return true;
   }
   return false;
 }
@@ -390,7 +412,7 @@ export function scanHostRpcs(files, declared) {
       // was firing, on the wrong evidence.
       const snake = rpc.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
       const camel = rpc.charAt(0).toLowerCase() + rpc.slice(1);
-      if (![rpc, snake, camel].some((name) => namedIn(text, name, needUse))) continue;
+      if (![rpc, snake, camel].some((name) => namedIn(text, name, needUse, !PROSE_FILE.test(f.name)))) continue;
       if (!hits.has(rpc)) hits.set(rpc, { source: [], opaque: [], weak: [] });
       const bucket =
         !needUse

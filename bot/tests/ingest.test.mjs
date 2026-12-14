@@ -2670,6 +2670,48 @@ await test("an rpc name inside a longer word is not a call (Astra Music, 2026-12
   assert(!binWord.some((i) => i.code === "W_HOST_RPC_IN_OPAQUE_FILE"), JSON.stringify(binWord));
 });
 
+await test("a call the SDKs and generated clients really write is still a call (review of #538)", () => {
+  // The whole-identifier rule above first dropped these, each of which the
+  // old substring scan refused: the Rust SDK's own `fire_trigger_caused_by`,
+  // C# gRPC's `…Async`, and an rpc reached by its name in quotes or through a
+  // destructured key. The daemon would still refuse the call at run time;
+  // the author would only hear it late. Each must stay an error.
+  const declared = { capabilities: [], permissions: {} };
+  const cases = [
+    ["src/lib.rs", 'ctx.fire_trigger_caused_by("on_x", "{}", None).await?;', "FireTrigger"],
+    ["Plugin.cs", "await client.SpeakAsync(req);", "Speak"],
+    ["Plugin.cs", "client.FireTriggerAsync(req);", "FireTrigger"],
+    ["src/plugin.py", 'getattr(self.host, "speak")("hi")', "Speak"],
+    ["src/plugin.py", 'fn = getattr(host, "fire_trigger")', "FireTrigger"],
+    ["src/plugin.py", 'host["speak"]("hi")', "Speak"],
+    ["src/index.js", "host['sendChatMessage']('hi')", "SendChatMessage"],
+    ["src/index.js", "host[`speak`]('hi')", "Speak"],
+    ["src/plugin.py", 'self._rpc("Speak", req)', "Speak"],
+    ["src/plugin.py", 'host.call("fire_trigger", payload)', "FireTrigger"],
+    ["src/index.ts", "const { speak: say } = ctx.host;", "Speak"],
+  ];
+  for (const [name, code, rpc] of cases) {
+    const found = scanHostRpcs([{ name, bytes: Buffer.from(code + "\n") }], declared);
+    assert(found.some((i) => i.code === "E_HOST_RPC_UNDECLARED" && i.message.includes(`\`${rpc}\``)),
+      `${name}: ${code} → ${JSON.stringify(found)}`);
+  }
+  // And what must stay clean: a word containing the name, the author's own
+  // definition, a plugin's own tool called "speak", prose in a manifest.
+  const clean = [
+    ["src/player.py", "out = SoundCard.default_speaker()"],
+    ["src/player.py", "async def speak(text):\n    pass"],
+    ["src/tts.py", 'TOOLS = [{"name": "speak", "description": "Read text aloud"}]'],
+    ["src/ui.cs", "host.StopSpeaking();"],
+    ["plugin.toml", 'description = "speak"'],
+    ["README.md", 'Call `host["speak"]` to talk.'],
+  ];
+  for (const [name, code] of clean) {
+    const found = scanHostRpcs([{ name, bytes: Buffer.from(code + "\n") }], declared);
+    assert(!found.some((i) => i.code === "E_HOST_RPC_UNDECLARED" && i.message.includes("`Speak`")),
+      `${name}: ${code} → ${JSON.stringify(found)}`);
+  }
+});
+
 await test("every RPC_RULES row decides its own finding: error when blocking, warning when not, silent when declared", () => {
   // The per-rpc cases above pin four rows by hand (FireTrigger, PushToUi,
   // GetAiSettings, and the vendored-directory ones). The other eight rows, and
