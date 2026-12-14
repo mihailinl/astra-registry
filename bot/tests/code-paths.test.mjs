@@ -96,6 +96,16 @@ const WORKFLOWS = [
 // before last as the next one.
 export const ENTRIES = [
   ...WORKFLOWS,
+  // Contract 6.43.0. The one workflow whose job holds the index signing key.
+  // It holds no bot token, which is why it sat outside the set for being one
+  // of the "non-bot workflows"; but it decides what is signed with that key,
+  // so an edit to it changed what every installation is served with no
+  // acknowledgement and no shadow at all. It is an entry and NOT one of
+  // WORKFLOWS: (b) and (c) walk the BOT workflows' reach, and the signer's
+  // job runs `tools/signer/*` and `site/build.mjs`, which the set does not
+  // name and a bot run never loads. (Measured: with it in WORKFLOWS, (b) fails
+  // on `tools/signer/export-assert.mjs` and (c) on the data files beside it.)
+  ".github/workflows/sign.yml",
   ".github/actions/",
   "bot/alert.mjs",
   "bot/asset-check.mjs",
@@ -735,7 +745,7 @@ test("`schema/contract-tokens-v1.json` is the one file under `schema/` outside t
   assert.deepEqual(outside, ["schema/contract-tokens-v1.json"]);
 });
 
-test("the operator workflow is outside the set and the two bot workflows are named exactly", () => {
+test("the operator workflow is outside the set, and the two bot workflows and the signing workflow are named exactly", () => {
   assert.equal(inSet(".github/workflows/operator.yml"), false,
     "operator.yml holds no bot token and mints none; MOD-52 binds it through environment `operator`, " +
     "not through TRUST-31 (contract 0.20.0; registry plan M-T3.5)");
@@ -744,8 +754,12 @@ test("the operator workflow is outside the set and the two bot workflows are nam
   // service pins that no contract version published.
   assert.equal(inSet(".github/workflows/plugins-anything.yml"), false);
   for (const w of WORKFLOWS) assert.equal(inSet(w), true);
+  // 6.43.0: the signing workflow is inside, as an entry of its own.
+  const SIGN_WORKFLOW = ".github/workflows/sign.yml";
+  assert.equal(inSet(SIGN_WORKFLOW), true, "sign.yml holds the index signing key and is a TRUST-31 entry since 6.43.0");
   // Every other workflow file on the tree is outside.
-  const others = tracked().filter((p) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p) && !WORKFLOWS.includes(p));
+  const others = tracked().filter((p) =>
+    /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p) && !WORKFLOWS.includes(p) && p !== SIGN_WORKFLOW);
   assert.ok(others.length >= 10, `only ${others.length} other workflows found; this is a broken read`);
   assert.deepEqual(others.filter(inSet), []);
 });
