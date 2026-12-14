@@ -48,12 +48,12 @@ test("an in_progress run counts from when it started, a later attempt from the a
   assert.equal(Math.round(runAgeMinutes(run({ status: "queued", created_at: ago(300), run_started_at: ago(10), run_attempt: 1 }), NOW)), 300);
 });
 
-test("the six known ghosts are reported once as ghosts and are never stale", () => {
-  assert.equal(data.ghosts.length, 6);
+test("the eleven known ghosts are reported once as ghosts and are never stale", () => {
+  assert.equal(data.ghosts.length, 11);
   const ghosts = data.ghosts.map((g) => run({ id: g.id, name: g.workflow, created_at: g.created_at, run_started_at: g.created_at, status: "in_progress" }));
   const stranger = run({ id: 99, created_at: ago(60) });
   const r = classify([...ghosts, stranger], opts);
-  assert.equal(r.ghosts.length, 6);
+  assert.equal(r.ghosts.length, 11);
   assert.deepEqual(r.stale.map((s) => s.id), [99]);
   const text = render({ ...r, silentWorkflows: [], staleMinutes: 30, now: NOW });
   assert.match(text, /Known ghosts[^\n]*nothing to do/);
