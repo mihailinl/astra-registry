@@ -250,7 +250,7 @@ test("untouched is exit 0 with the one line; changed is exit 1 with the branch, 
   assert.equal(red.verdict, "TRUST-31: this PR changes the bot's acknowledged tree. Merging it before the owner " +
     "acknowledges the tree puts every bot call in shadow (no release publishes).");
   assert.match(red.text, /The owner acknowledges branch `policy\/spdx` at head `a{40}` on the site's operator page \(Workshop → operator → "pre-acknowledge"\)/);
-  assert.match(red.text, /merge within 72 hours and without pushing again: a new head needs a new acknowledgement/);
+  assert.match(red.text, /merge before the acknowledgement expires \(72 hours after the service first read this head; the page shows the time\) and without pushing again: a new head needs a new acknowledgement/);
   assert.ok(red.text.includes(`job_workflow_sha (candidate: the head)  ${HEAD}`));
   assert.ok(red.text.includes(`tracked_set_sha256                      ${t.head.set}`));
   assert.ok(red.text.includes(`tree_sha256                             ${t.head.tree}`));
