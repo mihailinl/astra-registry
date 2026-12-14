@@ -192,7 +192,16 @@ filter the plugin sends — `speech_recognized`, which carries the user's
 transcripts, is one of the types a grant can withhold
 (`granted_event_allowlist`, `astra-daemon/src/plugins/host_service.rs`). The
 permissions a plugin asks for are shown before it is installed
-(`astra-ui/src/pages/Plugins/InstallConsentSheet.tsx`).
+(`astra-ui/src/pages/Plugins/InstallConsentSheet.tsx`). One more read of the
+user's data is a declared permission of its own:
+
+| Permission | What the daemon hands over | Review signal |
+|---|---|---|
+| `read_ai_settings` (`GetAiSettings`) | The provider, model and endpoint the user's chat uses, and whether that endpoint is on this machine. **Never a key**: a plugin that needs the user's provider asks for this rather than reading Astra's files for it. | No hold and no delay of its own. It is not high-risk: it is a read and acts on nothing. So a first request for it on an existing listing is a widening, like `subscribe_events`: the release publishes at once, marked not reviewed, and `P_REVIEW_PRIORITY` names the added permission for the moderators who read it first (`docs/POLICY.md` §2.1). |
+
+A plugin that sends what it read there off the machine says so on its card,
+like any other data; the endpoint can carry a token in its path when the user's
+relay puts one there.
 
 **Sending it on is gated by nothing, and cannot be.** A plugin is a native
 process with the user's network access; a permission decides what the daemon

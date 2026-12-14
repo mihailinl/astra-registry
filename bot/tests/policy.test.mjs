@@ -837,6 +837,42 @@ await test("no identity verdict changes nothing — the legacy path still decide
 
 section("the decision function on its own");
 
+await test("`read_ai_settings` is a name the registry knows, and a first request for it is a widening, not a hold", () => {
+  // GetAiSettings (Astra 4b8c4ae8e). KNOWN_AUTHORITY has it today and nothing
+  // pinned that: without it an honest plugin is told its permission "grants
+  // nothing until it is one". It is not high-risk (a read, nothing acted on), so
+  // it gets no review and no holding delay. Where a widening still waits (the
+  // legacy issue path, until R6) a first request on an existing listing is a
+  // widening like `subscribe_events`; on the service path, which is the live
+  // one, it waits for nothing and only says so in P_REVIEW_PRIORITY (DEC-19).
+  const ask = (path) => decide({
+    findings: [],
+    derived: {
+      plugin: { id: "x" },
+      version: { version: "1.0.0", capabilities: ["tools"], permissions: { read_ai_settings: { reason: "use the user's model" } } },
+    },
+    existing: { versions: [{ doc: { version: "0.9.0", capabilities: ["tools"] } }] },
+    repo: REPO,
+    now: NOW,
+    ...(path ? { path } : {}),
+  });
+  for (const path of [undefined, "service"]) {
+    const d = ask(path);
+    const where = path ?? "legacy";
+    assert(!d.reasons.some((r) => r.code === "P_UNKNOWN_PERMISSION"), `${where}: ${JSON.stringify(d.reasons)}`);
+    assert(!d.reasons.some((r) => r.code === "R_NEW_HIGH_RISK" || r.code === "P_DELAY_HIGH_RISK"), `${where}: ${JSON.stringify(d.reasons)}`);
+    assert(!d.reasons.some((r) => r.level === "review"), `${where}: a hold: ${JSON.stringify(d.reasons)}`);
+  }
+  const legacy = ask(undefined);
+  assert(legacy.reasons.some((r) => r.code === "P_DELAY_WIDENED"), JSON.stringify(legacy.reasons));
+  assertEqual(legacy.outcome, "delay", "a widening waits, and nothing more");
+  const service = ask("service");
+  assertEqual(service.outcome, "publish", JSON.stringify(service.reasons));
+  assert(!service.reasons.some((r) => /^P_DELAY_/.test(r.code)), `the service path delays nothing: ${JSON.stringify(service.reasons)}`);
+  assert(/a widened permission set \(read_ai_settings,/.test(service.reasons.find((r) => r.code === "P_REVIEW_PRIORITY")?.message ?? ""),
+    `a moderator is told which permission was added: ${JSON.stringify(service.reasons)}`);
+});
+
 await test("an unknown permission is reported and not blocked", () => {
   const d = decide({
     findings: [],
