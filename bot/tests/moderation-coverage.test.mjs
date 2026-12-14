@@ -504,6 +504,16 @@ test("PRIV-2: a `uuidOk` member holding exactly one service decision id is green
   assert.deepEqual(uuidFindings("submission_id", ACCOUNT, "decision"), [], "DEC-7's submission_id is a UUID by definition");
 });
 
+test("PRIV-2: DEC-7's `appeal_of` holds a service decision id as the log's does, and `service_decision_id` is no member of a decision", () => {
+  // The record an appeal of a refusal will be written as (MOD-33; `appealRecordOwed`) carries `appeal_of`, and
+  // the moderation log's own appeal names a service decision id there. `service_decision_id` was in this kind's
+  // `uuidOk` and in no member list: refused as undeclared before the exemption was ever read.
+  assert.deepEqual(uuidFindings("appeal_of", DECISION, "decision"), []);
+  assert.ok(uuidFindings("appeal_of", `${DECISION} by ${ACCOUNT}`, "decision").length > 0, "prose in a decision's appeal_of was exempted");
+  assert.deepEqual(scanDocument({ appeal_of: "a".repeat(32) }, "decision", new Set()), [], "a bot decision id (32 hex) is no UUID");
+  assert.deepEqual(scanDocument({ service_decision_id: DECISION }, "decision", new Set()).map((f) => f.code), ["E_PRIV_UNDECLARED_MEMBER"]);
+});
+
 test("PRIV-2: a UUID with anything else in the same `uuidOk` member is red, whatever else the string says", () => {
   for (const member of UUID_OK_MEMBERS) {
     const found = uuidFindings(member, `${DECISION} requested by account ${ACCOUNT}`);

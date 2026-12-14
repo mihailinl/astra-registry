@@ -108,7 +108,11 @@ export const DOCUMENT_MEMBERS = {
       "plugin_id", "version", "repo", "repository_id", "repository_owner_id", "tag", "commit",
       "artifact_digests", "fingerprint", "state", "reasons", "category", "appeal_of", "outcome",
       "declared_interest", "publish_after", "run", "advisory"],
-    uuidOk: ["submission_id", "service_decision_id"],
+    // `service_decision_id` is no member of this kind (an undeclared member is refused before
+    // `uuidOk` is read), so naming it here was dead; `appeal_of` is one, and an appeal's record
+    // (`appealRecordOwed` in bot/lib/compile-decision.mjs) carries the service decision id it is
+    // of. It is exempt as the moderation log's is: when it IS one id (`uuidOnly`).
+    uuidOk: ["submission_id", "appeal_of"],
     // DEC-7 carries a moderator HANDLE, which PRIV-2 permits in that member
     // and in no other. A handle anywhere else is a moderator's name in a place
     // nobody will think to look for one.
