@@ -947,3 +947,36 @@ test("the verifier is its own module: two leaves beneath it, and operator-act.mj
   assert.deepEqual([...verifier.HOLD_KINDS], [...HOLDS_KINDS]);
   assert.ok(Object.isFrozen(verifier.HOLD_KINDS));
 });
+
+// ── the fingerprint channel's own sender (contract 6.48.0) ─────────────────
+
+test("passkey-pins-send: a red pin verdict reaches the alarm chat and its copy as plain text; green, bad or uncredentialled sends nothing", async () => {
+  const { sendPins, chatsOf } = await import("../../tools/lib/passkey-pins-send.mjs");
+  // What tools/passkey-pins.mjs writes for a pull request that adds a key.
+  const { verdict } = pinVerdict({ base: loadPin(), headText: JSON.stringify({ ...loadPin(), keys: [] }) });
+  assert.equal(verdict.status, "red", JSON.stringify(verdict));
+  const sent = [];
+  const fetchImpl = async (url, init) => { sent.push([url, JSON.parse(init.body)]); return { ok: true, json: async () => ({ ok: true, result: {} }) }; };
+  const quiet = { log() {}, error() {} };
+  const env = { ASTRA_ALERT_TELEGRAM_TOKEN: "t0ken", ASTRA_ALERT_CHAT_ID: "-1", ASTRA_ALERT_COPY_CHAT_ID: "-2" };
+  assert.equal(await sendPins({ verdict, env, fetchImpl, apiBase: "https://api.example", log: quiet }), 0);
+  assert.deepEqual(sent.map(([u, b]) => [u, b.chat_id, b.parse_mode]), [
+    ["https://api.example/bott0ken/sendMessage", "-1", undefined],
+    ["https://api.example/bott0ken/sendMessage", "-2", undefined],
+  ]);
+  assert.match(sent[0][1].text, /^ASTRA REGISTRY ALARM\ncheck: passkey-pins\nstatus: red\n/);
+  assert.deepEqual(chatsOf({ ASTRA_ALERT_CHAT_ID: "-1", ASTRA_ALERT_COPY_CHAT_ID: " -1 " }), ["-1"]);
+
+  sent.length = 0;
+  assert.equal(await sendPins({ verdict: { ...verdict, status: "green", codes: [], ids: [] }, env, fetchImpl, log: quiet }), 0);
+  assert.equal(await sendPins({ verdict: { ...verdict, extra: 1 }, env, fetchImpl, log: quiet }), 1);
+  assert.equal(await sendPins({ verdict: { ...verdict, check: "signer" }, env, fetchImpl, log: quiet }), 1);
+  assert.equal(await sendPins({ verdict, env: { ASTRA_ALERT_CHAT_ID: "-1" }, fetchImpl, log: quiet }), 1);
+  assert.equal(sent.length, 0);
+  // A failed send is red, and what it says never carries the token.
+  const errors = [];
+  const down = async () => ({ ok: false, status: 502 });
+  assert.equal(await sendPins({ verdict, env, fetchImpl: down, log: { log() {}, error: (m) => errors.push(m) } }), 1);
+  assert.match(errors.join("\n"), /HTTP 502/);
+  assert.doesNotMatch(errors.join("\n"), /t0ken/);
+});
