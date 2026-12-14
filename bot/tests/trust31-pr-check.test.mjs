@@ -357,7 +357,11 @@ test("a change outside the root from the registry's own repository reads as the 
   assert.equal(r.verdict, AUTO_ON_MERGE);
   assert.equal(r.verdict, "TRUST-31: this PR changes the bot's acknowledged tree outside the trust root; the service " +
     "acknowledges it on merge when checks pass.");
-  assert.equal(r.exit, 1, "the exit is what it was: this check cannot see whether the service acknowledges yet");
+  assert.equal(r.exit, 0, "a change outside the root is the service's to acknowledge: a green notice, never a red that sends anyone to the owner");
+  assert.match(r.text, /Nothing from the owner/);
+  // The same change from a fork is never the service's: red, as before.
+  const forked = report({ base, merged, head: merged, diff, root, refs: refs({ headRepo: "someone/astra-registry" }) });
+  assert.deepEqual([forked.verdict === AUTO_ON_MERGE, forked.exit], [false, 1]);
   assert.match(r.text, /Nothing from the owner\. When `suites` and `registry-selftest` pass/);
   assert.match(r.text, /No root entry and no part of the root list changes/);
 
@@ -815,7 +819,7 @@ test("in a repository: with a trust root, a change outside it is the service's, 
   const same = ["--repo", "mihailinl/astra-registry", "--head-repo", "mihailinl/astra-registry"];
 
   const outside = await run(repository((write) => write("policy/limits.json", "{\"a\":1}\n"), { rootList: ROOT }), same);
-  assert.equal(outside.exit, 1, outside.out);
+  assert.equal(outside.exit, 0, outside.out);
   assert.ok(outside.out.includes(AUTO_ON_MERGE), outside.out);
   assert.match(outside.out, /No root entry and no part of the root list changes/);
 

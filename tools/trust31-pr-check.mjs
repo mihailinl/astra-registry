@@ -460,17 +460,23 @@ export function report({ base, merged, head, diff, refs, read = null, root = nul
   } else if (!fork && headCovers && read?.ok) {
     verdict = `${PRE_ACKNOWLEDGED} Merge it without pushing again, before ${read.expiresAt}.`;
     exit = 0;
+  } else if (auto) {
+    // Green, as a notice (the narrowing plan's step 0): the service
+    // acknowledges such a merge itself once `suites` and `registry-selftest`
+    // pass, and the owner gets one notice with «Вернуть». Red here sent
+    // agents to ask him for a pre-acknowledgement he did not need to give.
+    verdict = AUTO_ON_MERGE;
+    exit = 0;
   } else {
-    // The exit stays 1 for every change, as before 6.43.0: the service's
-    // automatic acknowledgement is its to make, and this check cannot see
-    // whether the service makes it yet.
-    verdict = auto ? AUTO_ON_MERGE : rootDiff.known && rootDiff.touched ? ROOT_NEEDS_OWNER : CHANGED;
+    // A root change, or a change whose root cannot be said, stays red: it
+    // waits for the owner's pre-acknowledgement.
+    verdict = rootDiff.known && rootDiff.touched ? ROOT_NEEDS_OWNER : CHANGED;
     exit = 1;
   }
 
   out.push("## TRUST-31 set", "", `**${verdict}**`, "");
 
-  if (changed && exit === 1 && !tokenProblem) {
+  if (changed && (exit === 1 || auto) && !tokenProblem) {
     out.push("### What to do", "");
     if (auto) {
       out.push(

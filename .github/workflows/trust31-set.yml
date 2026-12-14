@@ -25,8 +25,8 @@
 # a branch of this repository reads "the service acknowledges it on merge when
 # checks pass": the service acknowledges such a merge itself once `suites` and
 # `registry-selftest` pass, and the owner gets a notice with «Вернуть». That
-# one stays red as well, with the exit it always had, because this check
-# cannot see whether the service makes that acknowledgement yet.
+# one is green, as a notice: it needs nobody's word, and a red there sent
+# agents to ask the owner for a pre-acknowledgement he did not need to give.
 #
 # **A red check blocks no merge.** ROLL-5 allows no required checks on `main`,
 # so this is a check a person reads, like the door in bot-checks.yml.
