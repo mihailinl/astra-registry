@@ -101,10 +101,14 @@ export const ENTRIES = [
   // of the "non-bot workflows"; but it decides what is signed with that key,
   // so an edit to it changed what every installation is served with no
   // acknowledgement and no shadow at all. It is an entry and NOT one of
-  // WORKFLOWS: (b) and (c) walk the BOT workflows' reach, and the signer's
-  // job runs `tools/signer/*` and `site/build.mjs`, which the set does not
-  // name and a bot run never loads. (Measured: with it in WORKFLOWS, (b) fails
-  // on `tools/signer/export-assert.mjs` and (c) on the data files beside it.)
+  // WORKFLOWS: (b) and (c) walk the BOT workflows' reach. The key-holding
+  // job's scripts (`tools/signer/{git,key-window,pages,plan,run}.mjs`,
+  // `site/build.mjs`) ARE entries, below; it is the workflow's other jobs —
+  // export-assert, alert, export-alert — that run
+  // `tools/signer/{export-assert,verdict,export-memory}.mjs`, which hold
+  // neither the key nor a bot token and which the set leaves outside.
+  // (Measured: with it in WORKFLOWS, (b) fails on
+  // `tools/signer/export-assert.mjs` and (c) on the data files beside it.)
   ".github/workflows/sign.yml",
   ".github/actions/",
   "bot/alert.mjs",
