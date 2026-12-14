@@ -512,6 +512,59 @@ test("an appeal of a decision compiled earlier in the same run names a decision 
     "a decision this run only HELD is not a decision anybody can appeal yet");
 });
 
+// An M_BINDING_REVOKE writes no artefact (§7.2), so no log entry names it; what it leaves is the
+// `Service-Decision:` trailer of the run's one commit. An author whose binding or account was revoked
+// appeals it by that id (MOD-31), and the trailer is the one place on the tree the id is.
+const BINDING_REVOKE = "0192f3a4-5b6c-7d8e-9f01-234567890b01";
+const ACCOUNT = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+const landed = (root, message) => sh(["commit", "--allow-empty", "-q", "-m", message], root);
+const runCommit = (...trailers) => `registry: moderation (${trailers.length} decision(s))\n\n- bot/moderation/2026-09-20-widgets-yank.json\n\nRun: 35502265394\n${trailers.join("\n")}`;
+
+test("an appeal of a decision that only a Service-Decision: trailer names, such as a binding revoke, compiles; an id nothing names does not", () => {
+  const root = estate();
+  const appeal = (appeal_of, outcome = "stands") => compileDecision(
+    entry({ code: "M_APPEAL", service_decision_id: SDI2, appeal_of, outcome, moderator: "knice" }), { root });
+  assert.equal(appeal(BINDING_REVOKE).refusal, "target_changed", "the revoke has landed nowhere yet, so there is nothing to appeal");
+  landed(root, runCommit(`Service-Decision: ${SDI}`, `Service-Decision: ${BINDING_REVOKE}`, "Decided-At: 2026-09-20T12:00:00Z"));
+  for (const outcome of ["stands", "reversed"]) {
+    const r = appeal(BINDING_REVOKE, outcome);
+    assert.equal(r.outcome, "compiled", `an appeal of a decision the run's commit carries under its trailer was ${r.refusal}: ${r.why}`);
+    assert.equal(r.log[0].doc.appeal_of, BINDING_REVOKE);
+  }
+  // The privacy property: an id the registry never decided stays refused, however the history looks.
+  assert.equal(appeal(ACCOUNT).refusal, "target_changed", "a person's account id was accepted as a decision");
+  assert.equal(appeal("0192f3a4-5b6c-7d8e-9f01-234567890b02").refusal, "target_changed", "an id one digit off a landed one was accepted");
+});
+
+test("only a trailer anchors an appeal: an id a commit merely quotes, or carries under another key or with more text, does not", () => {
+  const root = estate();
+  const appeal = (appeal_of) => compileDecision(
+    entry({ code: "M_APPEAL", service_decision_id: SDI2, appeal_of, outcome: "stands", moderator: "knice" }), { root });
+  // In a body paragraph (git reads trailers from the last paragraph only), under another key, and with a suffix.
+  landed(root, `registry: note\n\nService-Decision: ${ACCOUNT}\n\nthe moderator asked about it`);
+  landed(root, `registry: note\n\nRun: 1\nAccount: ${BINDING_REVOKE}`);
+  landed(root, `registry: note\n\nRun: 1\nService-Decision: ${SDI} and a person`);
+  for (const [what, id] of [["quoted in a body paragraph", ACCOUNT], ["under another trailer key", BINDING_REVOKE], ["with more text after it", SDI]]) {
+    assert.equal(appeal(id).refusal, "target_changed", `an id ${what} anchored an appeal`);
+  }
+});
+
+test("an appeal on a shallow checkout throws when the id is not in what was read, and compiles when its entry is", () => {
+  // `git clone --depth 1` keeps the tip commit only: an older trailer is not there to find, and a final
+  // refusal on that would settle a real appeal for good.
+  const origin = estate({ extra: APPEALED });
+  landed(origin, runCommit(`Service-Decision: ${BINDING_REVOKE}`));
+  landed(origin, "registry: later work");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "compile-decision-shallow-"));
+  tmpRoots.push(root);
+  sh(["clone", "-q", "--depth", "1", `file://${origin}`, root], os.tmpdir());
+  assert.equal(sh(["rev-parse", "--is-shallow-repository"], root).trim(), "true", "the fixture is not shallow, so this proves nothing");
+  assert.throws(
+    () => compileDecision(entry({ code: "M_APPEAL", appeal_of: BINDING_REVOKE, outcome: "stands", moderator: "knice" }), { root }),
+    /shallow/);
+  assert.equal(compileDecision(entry({ code: "M_APPEAL", appeal_of: SDI2, outcome: "stands", moderator: "knice" }), { root }).outcome, "compiled");
+});
+
 test("an appeal on a tree whose log cannot be read in full throws when the id is not in what was read, and compiles when it is", () => {
   // `target_changed` is final (BOT-81); a tree this run could not read is a fact about the run, as in
   // `resetTarget`. A broken file elsewhere in the log must not take down an appeal whose target IS readable.
@@ -521,7 +574,7 @@ test("an appeal on a tree whose log cannot be read in full throws when the id is
     "compiled");
   assert.throws(
     () => compileDecision(entry({ code: "M_APPEAL", appeal_of: SDI, outcome: "stands", moderator: "knice" }), { root }),
-    /moderation log cannot be read in full/);
+    /moderation log or its history cannot be read in full/);
   const records = estate({ extra: { ...REJECTION, "log/decisions/2026/09/ffffffffffffffffffffffffffffffff.json": "{ not json" } });
   assert.equal(compileDecision(entry({ code: "M_APPEAL", plugin_id: "never-listed", appeal_of: REJECTED, outcome: "stands", moderator: "knice" }),
     { root: records }).outcome, "compiled");

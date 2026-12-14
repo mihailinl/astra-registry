@@ -1714,19 +1714,35 @@ function compileAdvisory(root, d, listing, { decidedAt, date, reason, batch = nu
  *
  * Which tree to ask follows the id's shape, and the two shapes do not overlap:
  * a service decision id (§0.7's UUID, the withdrawal an appeal goes to the
- * moderators about) is a `service_decision_id` in the moderation log, and a
- * bot decision id (32 hex, an `M_REJECT`'s refusal, which FLOW-18 turns into a
+ * moderators about) is a `service_decision_id` in the moderation log, or the
+ * `Service-Decision:` trailer of a commit in this tree's history; and a bot
+ * decision id (32 hex, an `M_REJECT`'s refusal, which FLOW-18 turns into a
  * Recheck) is the `decision_id` of a record in `log/decisions/`. A decision
  * compiled earlier in this run is not on the tree yet and counts
  * (`batch.decided`): a run commits a whole list at once (BOT-73).
  *
+ * **Why the trailer, and not only the log.** An `M_BINDING_REVOKE` writes no
+ * artefact (§7.2: "none"), so no log entry names it, and an author whose
+ * binding a moderator revoked, or whose account was suspended through one
+ * (MOD-17), may appeal it: MOD-31 lets an account appeal "a moderation action"
+ * by its `service_decision_id`. What such a decision DOES leave is the
+ * `Service-Decision:` trailer that `composeCommit` writes for every decision
+ * the run's one commit carries, BOT-81's "the commit that applies it" — when
+ * the run has anything else to write. Alone it writes no commit at all
+ * (`paths.txt` empty, `main_commit` empty), and there is nothing on any tree
+ * for an appeal to find; that is the commit job's gap and not this check's.
+ * The trailer is an anchor that never admits an id nobody decided: only the
+ * registry's own commits carry one, naming only ids PRIV-2 lets a trailer
+ * name, and a person's account id is neither. A trailer is read as a trailer
+ * (git's, from the commit's last paragraph), not as text a body quotes.
+ *
  * Not an id at all is `kind_refused`, as an M_CORRECT_CATEGORY with no
  * `corrects` is. An id this tree does not show is `target_changed`, as
  * everywhere else a decision names something that is not there — final, so
- * what is not readable is not an answer: when the log or the decision records
- * cannot be read in full and the id is not in what was read, this THROWS, as
- * `resetTarget` does, instead of settling an appeal on a tree this run could
- * not see.
+ * what is not readable is not an answer: when the log, the decision records
+ * or the history (a shallow checkout) cannot be read in full and the id is not
+ * in what was read, this THROWS, as `resetTarget` does, instead of settling an
+ * appeal on a tree this run could not see.
  *
  * @returns {object|null} the refusal, or null when `appeal_of` names a decision
  */
@@ -1744,7 +1760,9 @@ function refuseUnknownAppealTarget(root, d, batch) {
   if (service) {
     const { entries, errors } = loadEntries({ root });
     if (entries.some((e) => e.service_decision_id === target)) return null;
-    unread = errors;
+    if (landedUnderTrailer(root, target)) return null;
+    unread = [...errors];
+    if (isShallowCheckout(root)) unread.push("the checkout is shallow, so the trailers of older commits are not here to read");
   } else {
     const { decisions, errors } = loadRecords(root);
     if (decisions.some((r) => r.doc?.decision_id === target)) return null;
@@ -1752,14 +1770,35 @@ function refuseUnknownAppealTarget(root, d, batch) {
   }
   if (unread.length) {
     throw new Error(
-      `${service ? "the moderation log" : "the decision log"} cannot be read in full (${unread.join("; ")}), so ` +
+      `${service ? "the moderation log or its history" : "the decision log"} cannot be read in full (${unread.join("; ")}), so ` +
       `whether ${target} names a decision this registry made has no answer, and \`target_changed\` would settle ` +
       "the appeal for good on a tree this run could not read",
     );
   }
   return refuse(d, "target_changed",
-    `${service ? "no entry in the moderation log" : "no record in the decision log"} on this tree carries ` +
-    `${service ? "service_decision_id" : "decision_id"} ${target}, so there is no decision here this appeal is of (MOD-33)`);
+    `${service ? "no entry in the moderation log and no commit under a Service-Decision: trailer" : "no record in the decision log"} ` +
+    `on this tree carries ${service ? "service_decision_id" : "decision_id"} ${target}, so there is no decision here this ` +
+    "appeal is of (MOD-33)");
+}
+
+/**
+ * Does a commit in `root`'s history carry exactly `id` as a `Service-Decision:`
+ * trailer? The grep only narrows (a fixed string, so an id is never a pattern);
+ * each candidate's trailers are then read the way git reads them — the last
+ * paragraph — and compared whole, so a commit that merely quotes the line in
+ * its body does not count.
+ */
+function landedUnderTrailer(root, id) {
+  const shas = git(["log", "--format=%H", "-F", `--grep=Service-Decision: ${id}`], { cwd: root, allowFailure: true })
+    .split("\n").filter(Boolean);
+  return shas.some((sha) =>
+    git(["log", "-1", "--format=%(trailers:key=Service-Decision,valueonly,separator=%x00)", sha], { cwd: root, allowFailure: true })
+      .split("\0").some((v) => v.trim() === id));
+}
+
+/** A shallow clone cannot answer "was this ever committed"; a root that is no repository is not shallow, it has no history. */
+function isShallowCheckout(root) {
+  return git(["rev-parse", "--is-shallow-repository"], { cwd: root, allowFailure: true }).trim() === "true";
 }
 
 /**
