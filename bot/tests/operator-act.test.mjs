@@ -36,7 +36,10 @@ import {
   verifyBatch,
 } from "../lib/operator-act.mjs";
 import { submissionDigest } from "../lib/policy/release.mjs";
-import { holdEntry } from "../lib/holds.mjs";
+import { HOLD_KINDS as HOLDS_KINDS, holdEntry } from "../lib/holds.mjs";
+import * as verifier from "../lib/operator-act-verify.mjs";
+import * as treeSide from "../lib/operator-act.mjs";
+import { importClosure } from "../../tools/lib/import-closure.mjs";
 import { fixtureEnv } from "../../tools/lib/git-env.mjs";
 import * as A from "./fixtures/authenticator.mjs";
 
@@ -928,4 +931,19 @@ test("the pin reader logs the head's values JSON-quoted, and a head that is not 
   const { notes } = pinVerdict({ base, headText: hostile });
   assert.ok(notes.length > 0);
   for (const n of notes) assert.ok(!/\n/.test(n), `a note carries a raw line break: ${JSON.stringify(n)}`);
+});
+
+// ── the verifier, split out (contract 6.48.0; the narrowing plan's step 3 (b)) ─
+
+test("the verifier is its own module: two leaves beneath it, and operator-act.mjs re-exports all of it", () => {
+  const repo = path.resolve(import.meta.dirname, "..", "..");
+  const read = (rel) => { try { return fs.readFileSync(path.join(repo, rel), "utf8"); } catch { return null; } };
+  // What decides which acts are the owner's is a trust-root file; the tree
+  // reader beside it (holds, moderation, service-decide) is not.
+  assert.deepEqual(importClosure(["bot/lib/operator-act-verify.mjs"], read).modules,
+    ["bot/lib/operator-act-verify.mjs", "tools/lib/ids.mjs", "tools/lib/time.mjs"]);
+  for (const name of Object.keys(verifier)) assert.equal(treeSide[name], verifier[name], `operator-act.mjs does not re-export ${name}`);
+  // The hold kinds an approve may name are copied into the verifier, and held equal.
+  assert.deepEqual([...verifier.HOLD_KINDS], [...HOLDS_KINDS]);
+  assert.ok(Object.isFrozen(verifier.HOLD_KINDS));
 });
