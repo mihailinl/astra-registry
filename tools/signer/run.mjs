@@ -62,7 +62,7 @@ import { recordStringProblems } from "../validate.mjs";
 // half that goes wrong silently is this one — a receipt uploaded under a name
 // the check does not look for makes SERVE-90 red on every commit for ever,
 // which reads as noise and gets switched off.
-import { receiptName, trailersOf } from "../served-set/provenance.mjs";
+import { receiptName, trailersOf } from "./trailers.mjs";
 import { PAGES_BASE, fetchServed } from "../served-set/served-vs-signed.mjs";
 import { blobAt, blobRawAt, gitMaybe, gitText } from "./git.mjs";
 import {

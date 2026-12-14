@@ -77,32 +77,10 @@ export function parseRunUrl(url) {
   return m ? { repo: m[1], run_id: m[2] } : null;
 }
 
-/**
- * D2's receipt, by name.
- *
- * One function so the signer, this check and anybody reading a run's artifact
- * list spell it one way. A check looking for `signed-commit-<sha>` while the
- * signer uploaded `signed_commit_<sha>` is a check that fails every run, is
- * read as noise, and is switched off.
- */
-export const receiptName = (sha) => `signed-commit-${sha}`;
-
-/**
- * The trailers of one commit message.
- *
- * The LAST occurrence of each key wins, because trailers live at the end and a
- * commit subject is free text that can contain a colon. This is not a security
- * boundary — nothing below trusts a trailer, it only follows it — so a message
- * that confuses the parse costs its author a red run and nothing else.
- */
-export function trailersOf(body) {
-  const out = {};
-  for (const line of String(body).split("\n")) {
-    const m = /^([A-Za-z][A-Za-z0-9-]*):[ \t]*(\S.*)$/.exec(line.trim());
-    if (m) out[m[1]] = m[2].trim();
-  }
-  return out;
-}
+// D2's receipt name and trailer grammar, shared with the signer that writes
+// them (tools/signer/trailers.mjs, a trust-root file since contract 6.48.0).
+export { receiptName, trailersOf } from "../signer/trailers.mjs";
+import { receiptName, trailersOf } from "../signer/trailers.mjs";
 
 // ASCII unit and record separators, written as escapes: neither can appear
 // in a sha or an RFC 3339 time, and a commit message carrying one would only
