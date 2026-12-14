@@ -330,7 +330,7 @@ const DIGESTS = { set: "1".repeat(64), tree: "2".repeat(64) };
 const answer = (body, status = 200) => async () => ({ status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
 const acknowledged = (more = {}) => ({
   schema: "astra.plugins.trust31-proposed/1", state: "acknowledged",
-  acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set, expires_at: NOW / 1000 + 3600, ...more,
+  acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set, expires_at: "2026-11-10T13:00:00Z", ...more,
 });
 const notLive = (state) => ({ schema: "astra.plugins.trust31-proposed/1", state, acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null });
 const ask = (fetch, more = {}) => proposedRead({ url: "https://plugins.example", head: HEAD, ...DIGESTS, fetch, now: NOW, ...more });
@@ -363,7 +363,11 @@ test("the read: green only for acknowledged, the same two digests and a time sti
   assert.deepEqual([seconds.ok, seconds.kind, seconds.expiresAt], [true, "acknowledged", "2026-11-10T13:00:00.000Z"]);
   const rfc = await ask(answer(acknowledged({ expires_at: "2026-11-13T11:59:00Z" })));
   assert.deepEqual([rfc.ok, rfc.expiresAt], [true, "2026-11-13T11:59:00.000Z"]);
-  assert.equal((await ask(answer(acknowledged({ expires_at: "2026-11-10T15:00:00.5+02:00" })))).ok, true);
+  // the body the service sent for registry #542 on 2026-12-14, word for word, read at a time before its expiry
+  const real = '{"schema":"astra.plugins.trust31-proposed/1","state":"acknowledged","acknowledged":true,"tree_sha256":"' + DIGESTS.tree +
+    '","tracked_set_sha256":"' + DIGESTS.set + '","expires_at":"2026-12-17T21:55:21Z"}';
+  const live = await proposedRead({ url: "https://plugins.example", head: HEAD, ...DIGESTS, fetch: answer(real), now: Date.parse("2026-12-14T22:00:00Z") });
+  assert.deepEqual([live.ok, live.kind, live.expiresAt], [true, "acknowledged", "2026-12-17T21:55:21.000Z"]);
 
   const red = {
     "mismatch": [
@@ -371,8 +375,7 @@ test("the read: green only for acknowledged, the same two digests and a time sti
       acknowledged({ tracked_set_sha256: "3".repeat(64) }),
     ],
     "expired": [
-      acknowledged({ expires_at: NOW / 1000 }),
-      acknowledged({ expires_at: NOW / 1000 - 1 }),
+      acknowledged({ expires_at: "2026-11-10T12:00:00Z" }),
       acknowledged({ expires_at: "2026-11-10T11:59:59Z" }),
     ],
     "not-acknowledged": [
@@ -381,7 +384,13 @@ test("the read: green only for acknowledged, the same two digests and a time sti
     ],
     "unreadable": [
       acknowledged({ expires_at: NOW + 3600_000 }), // milliseconds, read as seconds: the year 58000
-      acknowledged({ expires_at: NOW / 1000 + 73 * 3600 }),
+      acknowledged({ expires_at: "2026-11-13T13:00:00Z" }),     // 73 hours away
+      acknowledged({ expires_at: NOW / 1000 + 3600 }),            // Unix seconds, the first draft's spelling
+      acknowledged({ expires_at: "2026-11-10T13:00:00.5Z" }),     // a fraction
+      acknowledged({ expires_at: "2026-11-10T15:00:00+02:00" }),  // an offset
+      acknowledged({ expires_at: "2026-11-31T13:00:00Z" }),       // a day that does not exist
+      acknowledged({ expires_at: "2026-11-10T24:00:00Z" }),
+      acknowledged({ state: "pending", acknowledged: false, expires_at: 5 }),
       acknowledged({ expires_at: "2026-11-10 13:00:00" }),
       acknowledged({ expires_at: "tomorrow" }),
       acknowledged({ expires_at: null }),
@@ -635,7 +644,7 @@ test("in a repository: the read turns a changed pull request green for the one a
   const tree = /tree_sha256 {29}([0-9a-f]{64})/.exec(values.out)[1];
   const env = { TRUST31_PROPOSED_READ_URL: "https://plugins.example" };
   const now = Math.floor(Date.now() / 1000);
-  const yes = { schema: "astra.plugins.trust31-proposed/1", state: "acknowledged", acknowledged: true, tree_sha256: tree, tracked_set_sha256: set, expires_at: now + 3600 };
+  const yes = { schema: "astra.plugins.trust31-proposed/1", state: "acknowledged", acknowledged: true, tree_sha256: tree, tracked_set_sha256: set, expires_at: new Date((now + 3600) * 1000).toISOString().replace(".000Z", "Z") };
 
   const asked = [];
   const green = await run(repo, [], { env, fetch: async (url) => { asked.push(url); return answer(yes)(); } });

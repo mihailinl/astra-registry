@@ -302,7 +302,14 @@ export const PROPOSED_STATES = ["none", "pending", "acknowledged", "expired", "a
 const CLOCK_SLACK_MS = 5 * 60 * 1000;
 const READ_PATH = "/plugins/v1/trust31/proposed";
 const MAX_ANSWER_CHARS = 64 * 1024;
-const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+// The one spelling the service writes (minice plugins-api bot/proposed.rs): whole seconds, UTC, `Z`.
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+/** `expires_at` as milliseconds, or null when it is not a real time in the service's spelling (2026-11-31, T24:00:00). */
+function expiryOf(value) {
+  if (typeof value !== "string" || !RFC3339.test(value)) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value.replace("Z", ".000Z") ? ms : null;
+}
 
 /** The address asked, from the service's base address (or from the whole endpoint, which is accepted too). */
 export function readEndpoint(base, head) {
@@ -329,11 +336,10 @@ export function readEndpoint(base, head) {
  * 2026-12-14 this read wanted the four-member shape the service no longer
  * sends, so every acknowledged pull request read as red "unreadable".
  *
- * **`expires_at`'s spelling is not fixed yet**, so both are accepted: Unix
- * seconds as a number, or an RFC 3339 string. A number is held to the
- * contract's 72 hours, because milliseconds read as seconds would be a date
- * fifty thousand years off that never expires. When the service settles on
- * one, drop the other here.
+ * `expires_at` is RFC 3339 in whole seconds with `Z`, the one spelling the
+ * service writes; a number (the first draft's Unix seconds), an offset, a
+ * fraction or a date that does not exist is unreadable. It is also held to the
+ * lifetime of a pre-acknowledgement, so a far-off time is never read as one.
  *
  * `ok` is true for one answer only. Everything else is red with its reason,
  * and `kind` keeps "the service did not answer" (429, 5xx, no connection, 10
@@ -391,7 +397,7 @@ export async function proposedRead({ url, head, set, tree, fetch = globalThis.fe
     const carries = body.state === "pending";
     const digestsRead = carries
       ? typeof body.tree_sha256 === "string" && HEX64.test(body.tree_sha256) &&
-        typeof body.tracked_set_sha256 === "string" && HEX64.test(body.tracked_set_sha256) && body.expires_at !== null
+        typeof body.tracked_set_sha256 === "string" && HEX64.test(body.tracked_set_sha256) && expiryOf(body.expires_at) !== null
       : body.tree_sha256 === null && body.tracked_set_sha256 === null && body.expires_at === null;
     if (!digestsRead) {
       return red("unreadable", `the service says \`state: ${body.state}\` beside values that state does not carry`);
@@ -404,14 +410,8 @@ export async function proposedRead({ url, head, set, tree, fetch = globalThis.fe
       typeof body.tracked_set_sha256 !== "string" || !HEX64.test(body.tracked_set_sha256)) {
     return red("unreadable", "an acknowledged answer's digests are not 64 lowercase hex each");
   }
-  let expires;
-  if (typeof body.expires_at === "number" && Number.isFinite(body.expires_at) && body.expires_at > 0) {
-    expires = body.expires_at * 1000;
-  } else if (typeof body.expires_at === "string" && RFC3339.test(body.expires_at) && Number.isFinite(Date.parse(body.expires_at))) {
-    expires = Date.parse(body.expires_at);
-  } else {
-    return red("unreadable", "`expires_at` is neither Unix seconds nor an RFC 3339 time");
-  }
+  const expires = expiryOf(body.expires_at);
+  if (expires === null) return red("unreadable", "`expires_at` is not an RFC 3339 time in whole seconds with `Z`");
   if (body.tracked_set_sha256 !== set) {
     return red("mismatch", `the acknowledgement was read under another set: the service says tracked_set_sha256 ${body.tracked_set_sha256}, this check computed ${set}`);
   }
