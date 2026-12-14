@@ -30,6 +30,7 @@ import { validate as validateJsonSchema } from "../../tools/lib/jsonschema.mjs";
 import { LEGACY_TRIGGERS, alreadyPublished, decideRelease, legacyTrigger, noListingNoBinding, readIdentityRecord, terminalOnMain, writeOutputs } from "../decide.mjs";
 import { recordCommitRefusal, run as publishApply } from "../publish-apply.mjs";
 import { DEFAULT_SIGNER_WORKFLOW } from "../ingest.mjs";
+import { HOST_RPCS, RPC_RULES } from "../lib/rpcscan.mjs";
 import {
   CLEAN_RELEASES_FOR_TRUSTED,
   DELAY_HOURS,
@@ -1754,6 +1755,34 @@ await test("docs/POLICY.md quotes the numbers the code enforces", () => {
   }
   for (const code of Object.keys(POLICY_CODES)) {
     assert(doc.includes(code), `docs/POLICY.md does not explain ${code}, which an author can be shown`);
+  }
+});
+
+await test("POLICY.md and docs/POLICY.md count the host rpcs the scanner knows: all of them, the gated ones, and the four that need nothing", () => {
+  // Both documents say it, in one sentence each: "it names all sixteen RPCs —
+  // twelve gated (`…`) and four deliberately not (`…`)". Nothing read either one
+  // against the code: the Rust canary in bot/manifest-probe counts the prose in
+  // `rpcscan.mjs` itself, and `HOST_RPCS` / `RPC_RULES` could gain a row while
+  // the policy an author reads kept saying twelve. The numbers are checked, and
+  // so are the names in the two lists, because a count that is right with the
+  // wrong names in it is the same drift one edit later.
+  const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+  assert(HOST_RPCS.length < WORDS.length, "extend WORDS rather than dropping the check");
+  const gated = Object.keys(RPC_RULES);
+  const free = HOST_RPCS.filter((rpc) => !Object.hasOwn(RPC_RULES, rpc));
+  assert(gated.length > 0 && free.length > 0, "a count of nothing would make this pass for nothing");
+  for (const file of ["POLICY.md", "docs/POLICY.md"]) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, ...file.split("/")), "utf8").replace(/\s+/g, " ");
+    const m = /names all (\w+) RPCs — (\w+) gated \(([^)]*)\) and (\w+) deliberately not \(([^)]*)\)/.exec(text);
+    assert(m, `${file} no longer has the sentence "names all N RPCs — N gated (…) and N deliberately not (…)", so the count it makes is not checked`);
+    const [, all, gatedWord, gatedList, freeWord, freeList] = m;
+    assertEqual(all, WORDS[HOST_RPCS.length], `${file}: the number of host rpcs (HOST_RPCS has ${HOST_RPCS.length})`);
+    assertEqual(gatedWord, WORDS[gated.length], `${file}: the number of gated rpcs (RPC_RULES has ${gated.length} rows)`);
+    assertEqual(freeWord, WORDS[free.length], `${file}: the number of rpcs that need no permission (${free.length})`);
+    const names = (list) => [...list.matchAll(/`(\w+)`/g)].map((x) => x[1]).sort().join(", ");
+    assertEqual(names(gatedList), [...gated].sort().join(", "), `${file}: the gated rpcs it lists`);
+    assertEqual(names(freeList), [...free].sort().join(", "), `${file}: the ungated rpcs it lists`);
   }
 });
 
