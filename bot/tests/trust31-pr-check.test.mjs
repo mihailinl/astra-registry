@@ -329,8 +329,10 @@ const NOW = Date.parse("2026-11-10T12:00:00Z");
 const DIGESTS = { set: "1".repeat(64), tree: "2".repeat(64) };
 const answer = (body, status = 200) => async () => ({ status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
 const acknowledged = (more = {}) => ({
+  schema: "astra.plugins.trust31-proposed/1", state: "acknowledged",
   acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set, expires_at: NOW / 1000 + 3600, ...more,
 });
+const notLive = (state) => ({ schema: "astra.plugins.trust31-proposed/1", state, acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null });
 const ask = (fetch, more = {}) => proposedRead({ url: "https://plugins.example", head: HEAD, ...DIGESTS, fetch, now: NOW, ...more });
 
 test("the read: unset is red and says the service has no read yet, without asking anything", async () => {
@@ -374,7 +376,8 @@ test("the read: green only for acknowledged, the same two digests and a time sti
       acknowledged({ expires_at: "2026-11-10T11:59:59Z" }),
     ],
     "not-acknowledged": [
-      { acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null },
+      ...["none", "expired", "annulled", "used"].map(notLive),
+      acknowledged({ state: "pending", acknowledged: false, expires_at: "2026-11-13T11:59:00Z" }),
     ],
     "unreadable": [
       acknowledged({ expires_at: NOW + 3600_000 }), // milliseconds, read as seconds: the year 58000
@@ -392,6 +395,15 @@ test("the read: green only for acknowledged, the same two digests and a time sti
       { acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set },
       { acknowledged: false, tree_sha256: DIGESTS.tree, tracked_set_sha256: null, expires_at: null },
       { acknowledged: false },
+      // the four-member shape of the read's first draft, which the service no longer sends
+      { acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set, expires_at: NOW / 1000 + 3600 },
+      { acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null },
+      acknowledged({ schema: "astra.plugins.trust31-proposed/2" }),
+      acknowledged({ state: "pending" }),                       // acknowledged: true beside a state that is not
+      acknowledged({ state: "approved" }),                      // a seventh word
+      { ...notLive("none"), tree_sha256: DIGESTS.tree },         // none carrying a digest
+      { ...notLive("used"), expires_at: NOW / 1000 + 60 },
+      acknowledged({ state: "pending", acknowledged: false, tree_sha256: null }),
       [acknowledged()],
       null,
       "true",
@@ -623,7 +635,7 @@ test("in a repository: the read turns a changed pull request green for the one a
   const tree = /tree_sha256 {29}([0-9a-f]{64})/.exec(values.out)[1];
   const env = { TRUST31_PROPOSED_READ_URL: "https://plugins.example" };
   const now = Math.floor(Date.now() / 1000);
-  const yes = { acknowledged: true, tree_sha256: tree, tracked_set_sha256: set, expires_at: now + 3600 };
+  const yes = { schema: "astra.plugins.trust31-proposed/1", state: "acknowledged", acknowledged: true, tree_sha256: tree, tracked_set_sha256: set, expires_at: now + 3600 };
 
   const asked = [];
   const green = await run(repo, [], { env, fetch: async (url) => { asked.push(url); return answer(yes)(); } });
@@ -637,9 +649,9 @@ test("in a repository: the read turns a changed pull request green for the one a
   const down = await run(repo, [], { env, fetch: answer("", 503) });
   assert.equal(down.exit, 1);
   assert.match(down.out, /Red: the service did not answer \(HTTP 503\); run this check again later/);
-  const no = await run(repo, [], { env, fetch: answer({ acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null }) });
+  const no = await run(repo, [], { env, fetch: answer({ schema: "astra.plugins.trust31-proposed/1", state: "none", acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null }) });
   assert.equal(no.exit, 1);
-  assert.match(no.out, /Red: the service holds no pre-acknowledgement for this head/);
+  assert.match(no.out, /Red: the service holds no live pre-acknowledgement for this head \(state: none\)/);
 
   let forkAsked = 0;
   const fork = await run(repo, ["--repo", "mihailinl/astra-registry", "--head-repo", "stranger/astra-registry"],
