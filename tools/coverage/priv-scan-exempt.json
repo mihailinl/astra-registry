@@ -63,16 +63,16 @@
       "reason": "The bot's own commit message, cleared by ENTRY: on 2026-10-29 the moderation commit composer listed every path it touched in the body, and a hold entry's path is named by its service_decision_id, a UUID; the operator's confirm subject named the id too. PRIV-2 exempts a UUID only in the `Service-Decision:` trailer, so the coverage canary was red from 02:59Z on these four commits (89c3a66, 7f1e682, 8bd29d5, abec3f9). The id is a decision id, not a person's, and it is already in the commit's own trailer. Fixed at the composer the same day: the body writes `<Service-Decision>` in its place and the operator's subject drops it (bot/moderation-run.mjs composeCommit; tools/operator.mjs answerHold), and bot/tests/moderation-run.test.mjs scans every message the bot and the operator compose with the canary's own rules."
     },
     {
-      "commit": "4426a20",
+      "commit": "4426a203083ca3683786c106fb029f4e4bf541ea",
       "where": "commit-message",
       "code": "E_PRIV_HANDLE",
       "reason": "A GitHub Actions tag, not a person. The commit that moved the bot's own workflows off movable tags (authored 2026-11-10, on main with registry #506 on 2026-12-14) describes the mutation it tried in its last paragraph — a step put 'back on @v4' — and the scan reads that bare `@v4` as a handle. It names no account. Cleared by ENTRY, for the reason the fourth entry gives: a rule that let `@<word>` through would make that spelling writable unscanned. The convention that follows is the one already written down: a tag or an action ref in a commit message goes in backticks after its action name (`actions/checkout@v4`), where the shape is not a handle. History is not rewritten to clear a canary."
     },
     {
-      "commit": "dfc1b24",
+      "commit": "dfc1b24120126ab6833c49506d24dead33add21d",
       "where": "commit-message",
       "code": "E_PRIV_UUID",
-      "reason": "A plugin submission id, quoted as evidence. The commit that made `macos-arm64` a supported platform key (registry #528, on main 2026-11-23T01:10Z) names the run and the submission whose release the bot refused in its body. PRIV-2 exempts a UUID only in the `Submission:` and `Service-Decision:` trailers, so the coverage canary was red from the merge of that commit (its last green run is 2026-11-23T01:06Z) until this entry. The id is a registry object's, not a person's: it names one submission and carries no account or address. Cleared by ENTRY and not by rule, for the reason the four 2026-10-29 entries give: a rule that exempted a UUID anywhere in a message would let every message carry an id nobody was shown. The convention that follows is the one those entries already state: write `<Submission>` in a commit body and keep the id in the trailer."
+      "reason": "A plugin submission id, quoted as evidence. The commit that made `macos-arm64` a supported platform key (registry #528, on main 2026-11-23T01:10Z) names the run and the submission whose release the bot refused in its body. PRIV-2 exempts a UUID only in the `Submission:` and `Service-Decision:` trailers, so the coverage canary was red from the merge of that commit (its last green run is 2026-11-23T01:06Z). This entry clears that finding only: the canary stays red on a third, unrelated finding (the `reverses` decision id in bot/moderation/2026-12-12-dwertyfa-prime-ai-relist.json, commit 384a313), which tools/lib/priv-rules.mjs fixes inside TRUST-31's set in its own pull request. The id is a registry object's, not a person's: it names one submission and carries no account or address. Cleared by ENTRY and not by rule, for the reason the four 2026-10-29 entries give: a rule that exempted a UUID anywhere in a message would let every message carry an id nobody was shown. The convention that follows is the one those entries already state: write `<Submission>` in a commit body and keep the id in the trailer."
     }
   ]
 }
