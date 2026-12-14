@@ -34,9 +34,9 @@
 # **The heartbeat (fix No. 2).** The alert job posts receiver check
 # `run-watchdog` (bot/lib/alert-checks.mjs) after the alarm, like every other
 # check, so a watchdog that stops running pages on its own silence within a
-# day. Until the owner creates that check and stores
-# `ASTRA_DEADMAN_URL_RUN_WATCHDOG` in environment `alerts`, the step says so
-# in the job summary and stays green (the row's `receiver_pending`).
+# day. The check exists on the receiver and `ASTRA_DEADMAN_URL_RUN_WATCHDOG`
+# is in environment `alerts` (the owner's act, 2026-12-14), so a missing secret
+# turns this step red like every other row's.
 #
 # Its stale-run and silent-workflow alarms are owner-class (the row's
 # `owner_codes`): with `ASTRA_ALERT_OWNER_CHAT_ID` set they go to the owner's
