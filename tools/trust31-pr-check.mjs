@@ -295,6 +295,10 @@ export function compare(base, merged, files = []) {
 
 /** The contract's lifetime of a pre-acknowledgement, and the clock difference allowed on top of it. */
 const PROPOSED_LIFETIME_MS = 72 * 3600 * 1000;
+/** The read's answer, as contract 6.22.0 states it: its schema, its six members and its six state words. */
+export const PROPOSED_SCHEMA = "astra.plugins.trust31-proposed/1";
+export const PROPOSED_MEMBERS = ["acknowledged", "expires_at", "schema", "state", "tracked_set_sha256", "tree_sha256"];
+export const PROPOSED_STATES = ["none", "pending", "acknowledged", "expired", "annulled", "used"];
 const CLOCK_SLACK_MS = 5 * 60 * 1000;
 const READ_PATH = "/plugins/v1/trust31/proposed";
 const MAX_ANSWER_CHARS = 64 * 1024;
@@ -314,12 +318,16 @@ export function readEndpoint(base, head) {
 /**
  * Has the owner acknowledged exactly this tree, at this head, before the merge?
  *
- * The read the service owner agreed (2026-11-10; not deployed when this was
- * written): `GET {service}/plugins/v1/trust31/proposed?head=<40 lowercase
- * hex>`, public, no credential, limited by address. Always 200 for a
- * well-formed head, with `{acknowledged, tree_sha256, tracked_set_sha256,
- * expires_at}`; a head it does not know is `acknowledged: false` and the other
- * three `null`; a malformed head is 422.
+ * The read the service owner agreed (2026-11-10), deployed as contract 6.21.0
+ * and, since 6.22.0, with `schema` and `state`: `GET {service}/plugins/v1/
+ * trust31/proposed?head=<40 lowercase hex>`, public, no credential. Always 200
+ * for a well-formed head, with exactly `{schema, state, acknowledged,
+ * tree_sha256, tracked_set_sha256, expires_at}`: `state` is one of none,
+ * pending, acknowledged, expired, annulled, used; `acknowledged` is true only
+ * for `acknowledged`; `pending` and `acknowledged` carry the two digests and the
+ * expiry, the other four carry `null`. A malformed head is 422. Until
+ * 2026-12-14 this read wanted the four-member shape the service no longer
+ * sends, so every acknowledged pull request read as red "unreadable".
  *
  * **`expires_at`'s spelling is not fixed yet**, so both are accepted: Unix
  * seconds as a number, or an RFC 3339 string. A number is held to the
@@ -368,18 +376,30 @@ export async function proposedRead({ url, head, set, tree, fetch = globalThis.fe
 
   let body;
   try { body = JSON.parse(text); } catch { return red("unreadable", "the service's answer is not JSON"); }
-  const MEMBERS = ["acknowledged", "expires_at", "tracked_set_sha256", "tree_sha256"];
+  // Contract 6.21.0, with `schema` and `state` since 6.22.0: the answer is exactly these six members. A seventh member,
+  // a seventh state or another schema is a body this check does not have, never one it acts on.
   if (body === null || typeof body !== "object" || Array.isArray(body) ||
-      JSON.stringify(Object.keys(body).sort()) !== JSON.stringify(MEMBERS)) {
-    return red("unreadable", `the service's answer is not exactly {${MEMBERS.join(", ")}}`);
+      JSON.stringify(Object.keys(body).sort()) !== JSON.stringify(PROPOSED_MEMBERS)) {
+    return red("unreadable", `the service's answer is not exactly {${PROPOSED_MEMBERS.join(", ")}}`);
   }
-  if (body.acknowledged === false) {
-    if (body.tree_sha256 !== null || body.tracked_set_sha256 !== null || body.expires_at !== null) {
-      return red("unreadable", "the service says `acknowledged: false` beside a value that is not null, which this read does not have");
+  if (body.schema !== PROPOSED_SCHEMA) return red("unreadable", `the service's answer is not \`${PROPOSED_SCHEMA}\``);
+  if (!PROPOSED_STATES.includes(body.state)) return red("unreadable", "`state` is not one of the contract's six words");
+  // `acknowledged` follows `state`, never the other way round (the service computes it from the state).
+  if (body.acknowledged !== (body.state === "acknowledged")) return red("unreadable", "`acknowledged` does not follow `state`");
+  if (body.state !== "acknowledged") {
+    // `pending` carries the proposed digests and its expiry; the other four carry nulls.
+    const carries = body.state === "pending";
+    const digestsRead = carries
+      ? typeof body.tree_sha256 === "string" && HEX64.test(body.tree_sha256) &&
+        typeof body.tracked_set_sha256 === "string" && HEX64.test(body.tracked_set_sha256) && body.expires_at !== null
+      : body.tree_sha256 === null && body.tracked_set_sha256 === null && body.expires_at === null;
+    if (!digestsRead) {
+      return red("unreadable", `the service says \`state: ${body.state}\` beside values that state does not carry`);
     }
-    return red("not-acknowledged", "the service holds no pre-acknowledgement for this head");
+    return red("not-acknowledged", carries
+      ? "the tree at this head is proposed and waits for the owner's acknowledgement (state: pending)"
+      : `the service holds no live pre-acknowledgement for this head (state: ${body.state})`);
   }
-  if (body.acknowledged !== true) return red("unreadable", "`acknowledged` is not true or false");
   if (typeof body.tree_sha256 !== "string" || !HEX64.test(body.tree_sha256) ||
       typeof body.tracked_set_sha256 !== "string" || !HEX64.test(body.tracked_set_sha256)) {
     return red("unreadable", "an acknowledged answer's digests are not 64 lowercase hex each");
