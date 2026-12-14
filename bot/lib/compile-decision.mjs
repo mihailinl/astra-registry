@@ -140,7 +140,7 @@ import {
 } from "./moderation.mjs";
 import { git } from "../../tools/coverage/git.mjs";
 import { isTimeWithFraction } from "../../tools/lib/time.mjs";
-import { ID_PATTERN } from "../../tools/lib/ids.mjs";
+import { ID_PATTERN, UUID_V47_PATTERN } from "../../tools/lib/ids.mjs";
 import {
   ACTIONS as ADVISORY_ACTIONS,
   ADVISORY_FILE,
@@ -154,6 +154,9 @@ import { REPO_ROOT, loadRecords } from "../../tools/lib/sources.mjs";
 import { compareSemver, parseSemver } from "../../tools/lib/semver.mjs";
 
 const ID_RE = new RegExp(ID_PATTERN);
+// §0.7: a service decision id (the one pattern, `tools/lib/ids.mjs`) and a bot decision record's id.
+const SERVICE_DECISION_ID_RE = new RegExp(UUID_V47_PATTERN);
+const DECISION_RECORD_ID_RE = /^[0-9a-f]{32}$/;
 
 /** SCOPE-7's token file, the one artifact carrying the fixed `A_*` reasons. */
 export const TOKEN_FILE = "schema/contract-tokens-v1.json";
@@ -775,12 +778,16 @@ export function newBatch() {
     // A released relist's listing and a released unrevoke's advisory (M-T3.3):
     // a second release of either in the same run would undo nothing twice.
     relisted: new Set(), unrevoked: new Set(),
+    // The `service_decision_id` of every decision this run compiled: an appeal of one of them in the
+    // same run names a decision the tree does not show yet (`refuseUnknownAppealTarget`).
+    decided: new Set(),
   };
 }
 
 /** Record one compiled result into the run's batch. */
 export function recordInBatch(batch, result) {
   if (!batch || result?.outcome !== "compiled") return;
+  if (typeof result.service_decision_id === "string") batch.decided.add(result.service_decision_id);
   for (const a of result.advisories ?? []) if (a?.id) batch.advisoryIds.add(a.id);
   for (const l of result.log ?? []) if (l?.file) batch.logFiles.add(l.file);
   for (const e of result.edits ?? []) {
@@ -1697,6 +1704,65 @@ function compileAdvisory(root, d, listing, { decidedAt, date, reason, batch = nu
 }
 
 /**
+ * What an `M_APPEAL` may be OF: a decision this registry has made. The service
+ * sends `appeal_of` and the compile used to copy it into the public, append-only
+ * log unchecked, so an appeal could be logged against an id nothing here ever
+ * decided — and a `reversed` one opens FLOW-18's Recheck for it. `reverses`
+ * (`refusePutBackTarget`, `compileUnrevoke`) and `corrects` have always been
+ * looked up on the tree; this is the same question for the third member that
+ * names a decision.
+ *
+ * Which tree to ask follows the id's shape, and the two shapes do not overlap:
+ * a service decision id (§0.7's UUID, the withdrawal an appeal goes to the
+ * moderators about) is a `service_decision_id` in the moderation log, and a
+ * bot decision id (32 hex, an `M_REJECT`'s refusal, which FLOW-18 turns into a
+ * Recheck) is the `decision_id` of a record in `log/decisions/`. A decision
+ * compiled earlier in this run is not on the tree yet and counts
+ * (`batch.decided`): a run commits a whole list at once (BOT-73).
+ *
+ * Not an id at all is `kind_refused`, as an M_CORRECT_CATEGORY with no
+ * `corrects` is. An id this tree does not show is `target_changed`, as
+ * everywhere else a decision names something that is not there — final, so
+ * what is not readable is not an answer: when the log or the decision records
+ * cannot be read in full and the id is not in what was read, this THROWS, as
+ * `resetTarget` does, instead of settling an appeal on a tree this run could
+ * not see.
+ *
+ * @returns {object|null} the refusal, or null when `appeal_of` names a decision
+ */
+function refuseUnknownAppealTarget(root, d, batch) {
+  const target = d.appeal_of;
+  const service = typeof target === "string" && SERVICE_DECISION_ID_RE.test(target);
+  const record = typeof target === "string" && DECISION_RECORD_ID_RE.test(target);
+  if (!service && !record) {
+    return refuse(d, "kind_refused",
+      `an M_APPEAL names the decision it is of, as \`appeal_of\`: a service_decision_id or a decision_id (§0.7). ` +
+      `${JSON.stringify(target ?? null)} is neither, so there is no decision here it can be said to appeal`);
+  }
+  if (batch?.decided?.has(target)) return null;
+  let unread;
+  if (service) {
+    const { entries, errors } = loadEntries({ root });
+    if (entries.some((e) => e.service_decision_id === target)) return null;
+    unread = errors;
+  } else {
+    const { decisions, errors } = loadRecords(root);
+    if (decisions.some((r) => r.doc?.decision_id === target)) return null;
+    unread = errors.map((e) => `${e.file}: ${e.message}`);
+  }
+  if (unread.length) {
+    throw new Error(
+      `${service ? "the moderation log" : "the decision log"} cannot be read in full (${unread.join("; ")}), so ` +
+      `whether ${target} names a decision this registry made has no answer, and \`target_changed\` would settle ` +
+      "the appeal for good on a tree this run could not read",
+    );
+  }
+  return refuse(d, "target_changed",
+    `${service ? "no entry in the moderation log" : "no record in the decision log"} on this tree carries ` +
+    `${service ? "service_decision_id" : "decision_id"} ${target}, so there is no decision here this appeal is of (MOD-33)`);
+}
+
+/**
  * `M_APPEAL` → log `appeal` (MOD-33), and what else follows from the outcome.
  *
  * `appeal` is the one action §7.2 gives no category, and `checkEntry` refuses
@@ -1704,6 +1770,8 @@ function compileAdvisory(root, d, listing, { decidedAt, date, reason, batch = nu
  * it was written for.
  */
 function compileAppeal(root, d, { decidedAt, date, reason, batch = null }) {
+  const unknown = refuseUnknownAppealTarget(root, d, batch);
+  if (unknown) return unknown;
   const entry = {
     date,
     action: "appeal",
@@ -1745,9 +1813,8 @@ function compileAppeal(root, d, { decidedAt, date, reason, batch = null }) {
  * category text follows from the log: the transparency log's entry and the
  * advisory page read the effective category.
  */
-const CORRECTS_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 function compileCorrection(root, d, { decidedAt, date, reason, batch = null }) {
-  if (typeof d.corrects !== "string" || !CORRECTS_RE.test(d.corrects)) {
+  if (typeof d.corrects !== "string" || !SERVICE_DECISION_ID_RE.test(d.corrects)) {
     return refuse(d, "kind_refused", "an M_CORRECT_CATEGORY names the applied decision it corrects, as `corrects`, and this one names none");
   }
   const { entries } = loadEntries({ root });
