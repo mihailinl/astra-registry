@@ -420,7 +420,7 @@ test("a root list the token file does not name is no answer", () => {
     /names no `trust31_root_set_sha256`/);
   const orphan = stateOf({ source: SET, tokenText: rootToken(ROOTED), lsTree: ls(BASE_ROWS) });
   assert.match(report({ base: orphan, merged: orphan, head: orphan, diff: compare(orphan, orphan, []), refs: refs() }).verdict,
-    /declares no `ROOT`/);
+    /declares no trust root/);
 });
 
 // ── the read of a pre-acknowledgement, against a fake fetch ─────────────────
@@ -777,6 +777,37 @@ test("in a repository: the read turns a changed pull request green for the one a
   let cleanAsked = 0;
   const clean = await run(repository((write) => write("README.md", "x\n")), [], { env, fetch: async () => { cleanAsked += 1; return answer(yes)(); } });
   assert.deepEqual([clean.exit, cleanAsked], [0, 0]);
+});
+
+test("in a repository: the lists move to tools/lib/trust31-lists.json (contract 6.48.0), and both trees are read", async () => {
+  const ROOT = ["bot/ingest.mjs", "bot/lib/deep/x.mjs"];
+  const SET = [".github/workflows/plugins-ingest.yml", ...LIST];
+  const same = ["--repo", "mihailinl/astra-registry", "--head-repo", "mihailinl/astra-registry"];
+  const json = (set, root) => `${JSON.stringify({ set, root }, null, 2)}\n`;
+  // This pull request's own shape: the base carries the old file, the head the JSON, the same lists in it.
+  // The JSON file is under `tools/lib/`, outside this miniature's set, so the move alone changes nothing.
+  const moved = await run(repository((write, root) => {
+    write("tools/lib/trust31-lists.json", json(SET, ROOT));
+    git(root, "rm", "-q", "bot/tests/code-paths.test.mjs");
+  }, { rootList: ROOT }), same);
+  assert.equal(moved.exit, 0, moved.out);
+  assert.ok(moved.out.includes(NOT_TOUCHED), moved.out);
+  // A root file changed beside the move is the owner's, read under the JSON's root.
+  const bent = await run(repository((write, root) => {
+    write("tools/lib/trust31-lists.json", json(SET, ROOT));
+    git(root, "rm", "-q", "bot/tests/code-paths.test.mjs");
+    write("bot/lib/deep/x.mjs", "export const x = 2;\n");
+  }, { rootList: ROOT }), same);
+  assert.equal(bent.exit, 1, bent.out);
+  assert.ok(bent.out.includes(ROOT_NEEDS_OWNER), bent.out);
+  // A JSON root the token file does not name is no answer, and says which file it read.
+  const off = await run(repository((write) => write("tools/lib/trust31-lists.json", json(SET, [...ROOT, "policy/limits.json"])),
+    { rootList: ROOT }), same);
+  assert.equal(off.exit, 1, off.out);
+  assert.match(off.out, /3 files in tools\/lib\/trust31-lists\.json/);
+  // A JSON file that does not read is exit 2, never a verdict.
+  const broken = await run(repository((write) => write("tools/lib/trust31-lists.json", "{\"set\": [\"bot/**\"]}\n"), { rootList: ROOT }), same);
+  assert.equal(broken.exit, 2, broken.out);
 });
 
 test("in a repository: with a trust root, a change outside it is the service's, one inside it the owner's", async () => {

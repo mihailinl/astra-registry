@@ -16,7 +16,9 @@ import path from "node:path";
 import test from "node:test";
 
 import { fixtureEnv } from "../../tools/lib/git-env.mjs";
-import { SET_FILE, TOKEN_FILE, entriesBesideMe, setPathsAmong } from "../../tools/lib/trust31-set.mjs";
+import {
+  CannotRead, LEGACY_SET_FILE, SET_FILE, TOKEN_FILE, entriesBesideMe, listsAt, parseLists, setPathsAmong,
+} from "../../tools/lib/trust31-set.mjs";
 import { main, setPathsInCommit } from "../../tools/lib/trust31-refuse.mjs";
 import { checkWriterLeavesSet } from "../../tools/validate.mjs";
 
@@ -24,7 +26,10 @@ const TOOL = path.resolve(import.meta.dirname, "..", "..", "tools", "lib", "trus
 const roots = [];
 test.after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true }); });
 
-const SET = [
+const listsText = (set, root = ["tools/signer/run.mjs"]) => `${JSON.stringify({ set, root }, null, 2)}\n`;
+const SET = listsText([".github/workflows/plugins-ingest.yml", "bot/lib/", "tools/signer/run.mjs"]);
+/** The same set as LEGACY_SET_FILE carried it before contract 6.48.0. */
+const LEGACY = [
   "const WORKFLOWS = [\".github/workflows/plugins-ingest.yml\"];",
   "export const ENTRIES = [...WORKFLOWS, \"bot/lib/\", \"tools/signer/run.mjs\"];",
   "",
@@ -57,12 +62,40 @@ function reportOf() {
   return { errors, ctx: (root) => ({ root, report: { error: (file, msg) => errors.push(`${file}: ${msg}`), warn() {}, note() {} } }) };
 }
 
-test("the paths a bot commit may not write: under an entry, and the set's two definition files", () => {
+test("the paths a bot commit may not write: under an entry, and the lists' definition files", () => {
   const entries = [".github/workflows/plugins-ingest.yml", "bot/lib/", "tools/signer/run.mjs"];
   assert.deepEqual(setPathsAmong([
     "tools/signer/run.mjs", "bot/lib/x/y.mjs", "bot/library/z.mjs", "tools/signer/run.mjs.bak",
-    "state/seen.json", SET_FILE, TOKEN_FILE,
-  ], entries), ["bot/lib/x/y.mjs", SET_FILE, TOKEN_FILE, "tools/signer/run.mjs"].sort());
+    "state/seen.json", SET_FILE, LEGACY_SET_FILE, TOKEN_FILE,
+  ], entries), ["bot/lib/x/y.mjs", SET_FILE, LEGACY_SET_FILE, TOKEN_FILE, "tools/signer/run.mjs"].sort());
+});
+
+test("the lists are read whole: exactly {set, root}, each by the grammar, the root files inside the set", () => {
+  assert.deepEqual(parseLists(listsText(["b/", "a.mjs"], ["b/c.mjs"])), { set: ["a.mjs", "b/"], root: ["b/c.mjs"] });
+  assert.deepEqual(parseLists(JSON.stringify({ $comment: "why", set: ["a.mjs"], root: ["a.mjs"] })).root, ["a.mjs"]);
+  const refused = {
+    "not JSON": "export const ENTRIES = [];",
+    "an array": "[]",
+    "no root": JSON.stringify({ set: ["a.mjs"] }),
+    "a member more": JSON.stringify({ set: ["a.mjs"], root: ["a.mjs"], extra: [] }),
+    "a pattern": listsText(["bot/**"], ["bot/x.mjs"]),
+    "an entry twice": listsText(["a.mjs", "a.mjs"], ["a.mjs"]),
+    "a number": JSON.stringify({ set: ["a.mjs", 5], root: ["a.mjs"] }),
+    "a root directory": listsText(["bot/"], ["bot/"]),
+    "a root file outside the set": listsText(["bot/"], ["tools/x.mjs"]),
+    "an empty root": listsText(["bot/"], []),
+  };
+  for (const [what, text] of Object.entries(refused)) assert.throws(() => parseLists(text), CannotRead, what);
+});
+
+test("a tree is read at SET_FILE, and a tree from before contract 6.48.0 at LEGACY_SET_FILE", () => {
+  const at = (files) => listsAt((rel) => files[rel] ?? null);
+  assert.deepEqual(at({ [SET_FILE]: SET, [LEGACY_SET_FILE]: "not read" }).file, SET_FILE);
+  const legacy = at({ [LEGACY_SET_FILE]: LEGACY });
+  assert.deepEqual([legacy.file, legacy.set, legacy.root],
+    [LEGACY_SET_FILE, [".github/workflows/plugins-ingest.yml", "bot/lib/", "tools/signer/run.mjs"], null]);
+  assert.deepEqual(at({ [LEGACY_SET_FILE]: `${LEGACY}export const ROOT = ["tools/signer/run.mjs"];\n` }).root, ["tools/signer/run.mjs"]);
+  assert.equal(at({}), null);
 });
 
 test("validate --writer: a staged tools/signer/run.mjs is refused, a record is not", () => {
@@ -106,7 +139,7 @@ test("--refuse-commit: a commit of tools/signer/run.mjs is refused, a commit of 
 
 test("--refuse-commit judges by the parent's set, so a commit cannot shrink the set it is judged by", () => {
   const r = registry();
-  r.write(SET_FILE, SET.replace(', \\"tools/signer/run.mjs\\"', "").replace(', "tools/signer/run.mjs"', ""));
+  r.write(SET_FILE, listsText([".github/workflows/plugins-ingest.yml", "bot/lib/"], ["bot/lib/a.mjs"]));
   r.write("tools/signer/run.mjs", "// the signer, bent\n");
   r.git("commit", "-q", "-am", "narrow the set and edit the signer");
   const { paths } = setPathsInCommit(r.root, "HEAD");
@@ -115,7 +148,7 @@ test("--refuse-commit judges by the parent's set, so a commit cannot shrink the 
 
 test("--refuse-commit: a set that does not read, or no commit, is exit 2; a tree with no set file has none to keep", () => {
   const r = registry();
-  r.write(SET_FILE, "export const ENTRIES = [...compute()];\n");
+  r.write(SET_FILE, "{\"set\": [\"bot/**\"], \"root\": []}\n");
   r.git("commit", "-q", "-am", "an unreadable set");
   r.write("state/seen.json", "{\"x\":2}\n");
   r.git("commit", "-q", "-am", "a record over a tree whose set does not read");
@@ -133,7 +166,7 @@ test("--refuse-commit: a set that does not read, or no commit, is exit 2; a tree
   bare.git("commit", "-q", "-am", "a commit over a tree with no set");
   let note = "";
   assert.equal(main(["--refuse-commit", "HEAD"], { root: bare.root, write: (s) => { note += s; } }), 0);
-  assert.match(note, /carries no bot\/tests\/code-paths\.test\.mjs, so there is no set to keep/);
+  assert.match(note, /carries no tools\/lib\/trust31-lists\.json, so there is no set to keep/);
   // But the commit that REMOVES it is judged by the parent that had it.
   const removing = registry();
   removing.git("rm", "-q", SET_FILE);
@@ -143,6 +176,17 @@ test("--refuse-commit: a set that does not read, or no commit, is exit 2; a tree
 
 test("the set beside this file is this repository's, and names the signer", () => {
   const entries = entriesBesideMe();
-  assert.ok(entries.includes("tools/signer/run.mjs"));
+  assert.ok(entries.includes("tools/signer/"));
   assert.ok(entries.includes(".github/workflows/sign.yml"));
+});
+
+test("--refuse-commit reads a parent from before contract 6.48.0 at LEGACY_SET_FILE", () => {
+  const r = registry();
+  r.git("rm", "-q", SET_FILE);
+  r.write(LEGACY_SET_FILE, LEGACY);
+  r.git("add", "-A");
+  r.git("commit", "-q", "-m", "a tree from before the lists moved");
+  r.write("tools/signer/run.mjs", "// the signer, bent\n");
+  r.git("commit", "-q", "-am", "a bot commit into the signer");
+  assert.deepEqual(setPathsInCommit(r.root, "HEAD").paths, ["tools/signer/run.mjs"]);
 });

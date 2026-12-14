@@ -12,23 +12,23 @@ import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 import { cleanEnv } from "./git-env.mjs";
-import { SET_FILE, parseEntries, refusal, setPathsAmong } from "./trust31-set.mjs";
+import { LEGACY_SET_FILE, SET_FILE, listsAt, refusal, setPathsAmong } from "./trust31-set.mjs";
 
 const run = (root, args) =>
   execFileSync("git", ["-C", root, ...args], { encoding: "utf8", env: cleanEnv(), maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 const git = (root, args) => run(root, args).trimEnd();
 
 /**
- * The set as `treeish` carries it, read out of git objects. Null when the tree
- * has no SET_FILE at all: such a tree is not this registry (a fixture), and
+ * The set as `treeish` carries it, read out of git objects (SET_FILE, or
+ * LEGACY_SET_FILE on a tree from before contract 6.48.0; `listsAt`). Null when
+ * the tree has neither: such a tree is not this registry (a fixture), and
  * there is no set to keep. This registry's `main` always carries it, and a bot
  * commit that removes it is refused, because the refusal reads the parent.
- * A SET_FILE that is there and does not read is a CannotRead, never a pass.
+ * A lists file that is there and does not read is a CannotRead, never a pass.
  */
 export function entriesAt(root, treeish) {
-  const listed = run(root, ["ls-tree", "--name-only", treeish, "--", SET_FILE]).trim();
-  if (listed !== SET_FILE) return null;
-  return parseEntries(run(root, ["show", `${treeish}:${SET_FILE}`]));
+  const listed = new Set(run(root, ["ls-tree", "--name-only", treeish, "--", SET_FILE, LEGACY_SET_FILE]).split("\n").filter(Boolean));
+  return listsAt((rel) => (listed.has(rel) ? run(root, ["show", `${treeish}:${rel}`]) : null))?.set ?? null;
 }
 
 /**

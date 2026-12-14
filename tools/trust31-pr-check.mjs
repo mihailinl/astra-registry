@@ -72,12 +72,12 @@ import fs from "node:fs";
 
 import { cleanEnv } from "./lib/git-env.mjs";
 
-/** The registry's copy of TRUST-31's list, and the contract's token file (tools/lib/trust31-set.mjs). */
-export { SET_FILE, TOKEN_FILE } from "./lib/trust31-set.mjs";
-import { SET_FILE, TOKEN_FILE } from "./lib/trust31-set.mjs";
+/** The registry's copy of TRUST-31's lists, and the contract's token file (tools/lib/trust31-set.mjs). */
+export { LEGACY_SET_FILE, SET_FILE, TOKEN_FILE } from "./lib/trust31-set.mjs";
+import { LEGACY_SET_FILE, SET_FILE, TOKEN_FILE } from "./lib/trust31-set.mjs";
 /** The member that carries the set's digest. */
 export const TOKEN_MEMBER = "trust31_tracked_set_sha256";
-/** Since contract 6.43.0: the trust root's list in SET_FILE, and the member carrying its digest. */
+/** Since contract 6.43.0: the trust root's list (`root` in SET_FILE, `ROOT` in LEGACY_SET_FILE), and its digest's member. */
 export const ROOT_LIST = "ROOT";
 export const ROOT_TOKEN_MEMBER = "trust31_root_set_sha256";
 /** This check and its workflow. A pull request that edits either is told so. */
@@ -111,9 +111,9 @@ const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 // since contract 6.43.0, because the bot's writers refuse a commit into the
 // set with the same reading (F1). Re-exported here, where they were.
 export {
-  CannotRead, covers, entryPath, entryProblems, parseEntries, setDigest, sortEntries,
+  CannotRead, covers, entryPath, entryProblems, legacyLists, listsAt, parseEntries, parseLists, setDigest, sortEntries,
 } from "./lib/trust31-set.mjs";
-import { CannotRead, covers, entryPath, parseEntries, setDigest, sortEntries } from "./lib/trust31-set.mjs";
+import { CannotRead, covers, entryPath, legacyLists, listsAt, setDigest, sortEntries } from "./lib/trust31-set.mjs";
 
 // ── the tree ────────────────────────────────────────────────────────────────
 
@@ -140,9 +140,6 @@ export function treeLines(entries, rows) {
 export const lineText = (l) => `${l.entry} ${l.mode} ${l.oid}`;
 export const treeDigest = (lines) => sha256(lines.map((l) => `${lineText(l)}\n`).join(""));
 
-/** Does the text declare this list at all? A tree before contract 6.43.0 has no ROOT. */
-const declares = (source, name) => new RegExp(`^(?:export )?const ${name} = \\[`, "m").test(source);
-
 /** A token file's 64-hex member, or null. */
 function tokenMember(tokenText, member) {
   if (tokenText === null) return null;
@@ -152,34 +149,40 @@ function tokenMember(tokenText, member) {
   } catch { return null; } // an unreadable token file names no digest, which is said below
 }
 
+/** `lists` as given, or LEGACY_SET_FILE's text read as lists (a tree from before contract 6.48.0, and the tests' sources). */
+const listsOf = ({ source, lists }) => lists ?? legacyLists(source);
+
 /**
- * The trust root as one tree carries it (contract 6.43.0): `ROOT` in SET_FILE,
- * its digest by the set's recipe, and the token file's `trust31_root_set_sha256`.
- * `entries` is null where SET_FILE declares no ROOT. Root entries are files:
- * a directory would make "is this root" a question of where a file sits.
+ * The trust root as one tree carries it (contract 6.43.0): its list, its
+ * digest by the set's recipe, and the token file's `trust31_root_set_sha256`.
+ * `entries` is null where the tree declares no root. `source` is
+ * LEGACY_SET_FILE's text, or `lists` what `listsAt` read; root entries are
+ * files, which both readers hold.
  */
-export function rootOf(source, tokenText = null) {
+export function rootOf(source, tokenText = null, lists = null) {
   const token = tokenMember(tokenText, ROOT_TOKEN_MEMBER);
-  if (!declares(source, ROOT_LIST)) return { entries: null, set: null, token };
-  const entries = sortEntries(parseEntries(source, ROOT_LIST));
-  const dirs = entries.filter((e) => e.endsWith("/"));
-  if (dirs.length) throw new CannotRead(`${SET_FILE}: \`${ROOT_LIST}\` names directories (${dirs.join(", ")}); the trust root is files`);
-  return { entries, set: setDigest(entries), token };
+  const read = listsOf({ source, lists });
+  if (read.root === null) return { entries: null, set: null, token };
+  const dirs = read.root.filter((e) => e.endsWith("/"));
+  if (dirs.length) throw new CannotRead(`${read.file}: \`${ROOT_LIST}\` names directories (${dirs.join(", ")}); the trust root is files`);
+  return { entries: read.root, set: setDigest(read.root), token };
 }
 
 /** Everything this check knows about one tree: the set it carries, the tree under that set, and its root list. */
-export function stateOf({ source, tokenText = null, lsTree }) {
-  const entries = sortEntries(parseEntries(source));
+export function stateOf({ source, lists = null, tokenText = null, lsTree }) {
+  const read = listsOf({ source, lists });
+  const entries = read.set;
   const token = tokenMember(tokenText, TOKEN_MEMBER);
   const lines = treeLines(entries, typeof lsTree === "string" ? parseLsTree(lsTree) : lsTree);
   return {
     entries,
+    file: read.file,
     set: setDigest(entries),
     token,
     lines,
     tree: treeDigest(lines),
     unresolved: lines.filter((l) => l.mode === "-").map((l) => l.entry),
-    root: rootOf(source, tokenText),
+    root: rootOf(source, tokenText, read),
   };
 }
 
@@ -406,11 +409,11 @@ function rootTokenProblem(merged) {
   if (!r) return null;
   if (r.entries === null) {
     return r.token === null ? null
-      : `${TOKEN_FILE} names a trust root (\`${ROOT_TOKEN_MEMBER}\` ${r.token}) and ${SET_FILE} declares no \`${ROOT_LIST}\``;
+      : `${TOKEN_FILE} names a trust root (\`${ROOT_TOKEN_MEMBER}\` ${r.token}) and ${merged.file ?? SET_FILE} declares no trust root`;
   }
-  if (r.token === null) return `${TOKEN_FILE} names no \`${ROOT_TOKEN_MEMBER}\` at the merge result, and ${SET_FILE} declares a \`${ROOT_LIST}\``;
+  if (r.token === null) return `${TOKEN_FILE} names no \`${ROOT_TOKEN_MEMBER}\` at the merge result, and ${merged.file ?? SET_FILE} declares a trust root`;
   if (r.token !== r.set) {
-    return `the registry's copy of the trust root (${r.entries.length} files in ${SET_FILE}'s \`${ROOT_LIST}\`, digest ${r.set}) is not ` +
+    return `the registry's copy of the trust root (${r.entries.length} files in ${merged.file ?? SET_FILE}, digest ${r.set}) is not ` +
       `the root the contract's token file names (${r.token})`;
   }
   return null;
@@ -432,7 +435,7 @@ export function report({ base, merged, head, diff, refs, read = null, root = nul
   const tokenProblem = merged.token === null
     ? `${TOKEN_FILE} names no \`${TOKEN_MEMBER}\` at the merge result`
     : merged.token !== merged.set
-      ? `the registry's copy of the set (${merged.entries.length} entries in ${SET_FILE}, digest ${merged.set}) is not the set the ` +
+      ? `the registry's copy of the set (${merged.entries.length} entries in ${merged.file ?? SET_FILE}, digest ${merged.set}) is not the set the ` +
         `contract's token file names (${merged.token})`
       : rootTokenProblem(merged);
   const headCovers = head.set === merged.set && head.tree === merged.tree;
@@ -451,7 +454,7 @@ export function report({ base, merged, head, diff, refs, read = null, root = nul
     exit = 1;
   } else if (!changed && !(rootDiff.known && rootDiff.touched)) {
     // A root list that moves with nothing in the set is still the owner's:
-    // the list lives outside the set, in SET_FILE and the token file.
+    // the token file is outside the set.
     verdict = NOT_TOUCHED;
     exit = 0;
   } else if (!fork && headCovers && read?.ok) {
@@ -524,7 +527,7 @@ export function report({ base, merged, head, diff, refs, read = null, root = nul
   if (changed || (rootDiff.known && rootDiff.touched)) {
     out.push("### The trust root", "");
     if (!rootDiff.known) {
-      out.push(`The merge result declares no \`${ROOT_LIST}\` in ${SET_FILE}, so what is root cannot be said, and the change is read as the owner's.`, "");
+      out.push(`The merge result declares no trust root in ${merged.file ?? SET_FILE}, so what is root cannot be said, and the change is read as the owner's.`, "");
     } else if (!rootDiff.touched) {
       out.push("No root entry and no part of the root list changes.", "");
     } else {
@@ -601,11 +604,10 @@ const commit = (dir, name) => {
 
 /** The state of one tree-ish, read out of git objects and never out of the working tree. */
 export function readState(dir, treeish) {
-  const source = git(dir, ["show", `${treeish}:${SET_FILE}`], { fail: false });
-  if (source === null) throw new CannotRead(`${SET_FILE} is not in ${treeish}, so the set cannot be read there`);
-  const entries = parseEntries(source);
-  const lsTree = git(dir, ["ls-tree", "--full-tree", treeish, "--", ...entries.map(entryPath)]);
-  return stateOf({ source, tokenText: git(dir, ["show", `${treeish}:${TOKEN_FILE}`], { fail: false }), lsTree });
+  const lists = listsAt((rel) => git(dir, ["show", `${treeish}:${rel}`], { fail: false }));
+  if (lists === null) throw new CannotRead(`neither ${SET_FILE} nor ${LEGACY_SET_FILE} is in ${treeish}, so the set cannot be read there`);
+  const lsTree = git(dir, ["ls-tree", "--full-tree", treeish, "--", ...lists.set.map(entryPath)]);
+  return stateOf({ lists, tokenText: git(dir, ["show", `${treeish}:${TOKEN_FILE}`], { fail: false }), lsTree });
 }
 
 /** Every path that differs between two trees, whether the set names it or not. */
