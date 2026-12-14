@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:a004239a78c27fabd96169224718c17ce4d7249f8326b3db132ca869a06d0c1e"
+  ],
+  "commit": "7dfdf9265970cc7bb39e5c82e4b1a50431037eef",
+  "decided_at": "2026-12-11T21:43:32Z",
+  "decision_id": "3f3d243fca49c71215467329a2a42b19",
+  "fingerprint": "0df9df52a7500696",
+  "plugin_id": "nya-control",
+  "reasons": [
+    "P_PUBLISHED"
+  ],
+  "repo": "superdedkot/nya-control",
+  "repository_id": "1491870965",
+  "repository_owner_id": "343763115",
+  "run": "48881668980/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "9fbb435d-dd34-40c7-a6b9-94ba75896d90",
+  "tag": "v0.1.2",
+  "trigger": "ci",
+  "version": "0.1.2"
+}

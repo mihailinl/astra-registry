@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:22198de60f47cd70eb67b7551b48acb1963a476ee23cb7d0eda25ac78baed7aa"
+  ],
+  "commit": "e1ac0e8c784ad773bee3b83503f1827deff48387",
+  "decided_at": "2026-12-05T10:04:36Z",
+  "decision_id": "bff3f79548c03813e849eba3612bf545",
+  "fingerprint": "d2d903554c6d7e66",
+  "plugin_id": "nya-art-studio",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "superdedkot/nya-art-studio",
+  "repository_id": "1484055984",
+  "repository_owner_id": "343763115",
+  "run": "47507291002/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "9c1e9b11-eb81-4e4c-a575-dfe11e5ab081",
+  "tag": "v0.1.0",
+  "trigger": "ci",
+  "version": "0.1.0"
+}

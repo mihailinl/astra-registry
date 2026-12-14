@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:5b4587e51a4f8804727998d20c0628c1fb51843ad3b438400883d1d7ed92d20e"
+  ],
+  "commit": "87d811e20874d01a6381c94a7c1411c1420e5714",
+  "decided_at": "2026-12-11T10:48:07Z",
+  "decision_id": "35d567de29be20ad60af2fefe8761468",
+  "fingerprint": "734c1b49af5ff22e",
+  "plugin_id": "music-control",
+  "reasons": [
+    "P_PUBLISHED"
+  ],
+  "repo": "HaruhakuGIT/astra-spotify-plugin",
+  "repository_id": "1492009797",
+  "repository_owner_id": "66869683",
+  "run": "48766720439/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "bcb47108-7e36-4944-af93-129173903b52",
+  "tag": "v0.3.1",
+  "trigger": "ci",
+  "version": "0.3.1"
+}

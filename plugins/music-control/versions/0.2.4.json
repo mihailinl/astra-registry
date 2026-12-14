@@ -1,0 +1,28 @@
+{
+  "$comment": "Derived from HaruhakuGIT/astra-spotify-plugin@v0.2.4. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "music-control",
+  "version": "0.2.4",
+  "published_at": "2026-12-11T01:39:22Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "HaruhakuGIT/astra-spotify-plugin",
+    "tag": "v0.2.4",
+    "commit": "121b7e72fe5bd91b6455d39db144cd30d51c00f6"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/HaruhakuGIT/astra-spotify-plugin/releases/download/v0.2.4/music-control-0.2.4-noarch.astraplugin",
+      "filename": "music-control-0.2.4-noarch.astraplugin",
+      "sha256": "1de8da739ffb579c045d1ac81cbe0bcddf960f36604d12653f191359a473052e",
+      "size": 35378
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}

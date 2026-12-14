@@ -30,6 +30,7 @@ import { validate as validateJsonSchema } from "../../tools/lib/jsonschema.mjs";
 import { LEGACY_TRIGGERS, alreadyPublished, decideRelease, legacyTrigger, noListingNoBinding, readIdentityRecord, terminalOnMain, writeOutputs } from "../decide.mjs";
 import { recordCommitRefusal, run as publishApply } from "../publish-apply.mjs";
 import { DEFAULT_SIGNER_WORKFLOW } from "../ingest.mjs";
+import { HOST_RPCS, RPC_RULES } from "../lib/rpcscan.mjs";
 import {
   CLEAN_RELEASES_FOR_TRUSTED,
   DELAY_HOURS,
@@ -836,6 +837,42 @@ await test("no identity verdict changes nothing — the legacy path still decide
 });
 
 section("the decision function on its own");
+
+await test("`read_ai_settings` is a name the registry knows, and a first request for it is a widening, not a hold", () => {
+  // GetAiSettings (Astra 4b8c4ae8e). KNOWN_AUTHORITY has it today and nothing
+  // pinned that: without it an honest plugin is told its permission "grants
+  // nothing until it is one". It is not high-risk (a read, nothing acted on), so
+  // it gets no review and no holding delay. Where a widening still waits (the
+  // legacy issue path, until R6) a first request on an existing listing is a
+  // widening like `subscribe_events`; on the service path, which is the live
+  // one, it waits for nothing and only says so in P_REVIEW_PRIORITY (DEC-19).
+  const ask = (path) => decide({
+    findings: [],
+    derived: {
+      plugin: { id: "x" },
+      version: { version: "1.0.0", capabilities: ["tools"], permissions: { read_ai_settings: { reason: "use the user's model" } } },
+    },
+    existing: { versions: [{ doc: { version: "0.9.0", capabilities: ["tools"] } }] },
+    repo: REPO,
+    now: NOW,
+    ...(path ? { path } : {}),
+  });
+  for (const path of [undefined, "service"]) {
+    const d = ask(path);
+    const where = path ?? "legacy";
+    assert(!d.reasons.some((r) => r.code === "P_UNKNOWN_PERMISSION"), `${where}: ${JSON.stringify(d.reasons)}`);
+    assert(!d.reasons.some((r) => r.code === "R_NEW_HIGH_RISK" || r.code === "P_DELAY_HIGH_RISK"), `${where}: ${JSON.stringify(d.reasons)}`);
+    assert(!d.reasons.some((r) => r.level === "review"), `${where}: a hold: ${JSON.stringify(d.reasons)}`);
+  }
+  const legacy = ask(undefined);
+  assert(legacy.reasons.some((r) => r.code === "P_DELAY_WIDENED"), JSON.stringify(legacy.reasons));
+  assertEqual(legacy.outcome, "delay", "a widening waits, and nothing more");
+  const service = ask("service");
+  assertEqual(service.outcome, "publish", JSON.stringify(service.reasons));
+  assert(!service.reasons.some((r) => /^P_DELAY_/.test(r.code)), `the service path delays nothing: ${JSON.stringify(service.reasons)}`);
+  assert(/a widened permission set \(read_ai_settings,/.test(service.reasons.find((r) => r.code === "P_REVIEW_PRIORITY")?.message ?? ""),
+    `a moderator is told which permission was added: ${JSON.stringify(service.reasons)}`);
+});
 
 await test("an unknown permission is reported and not blocked", () => {
   const d = decide({
@@ -1718,6 +1755,34 @@ await test("docs/POLICY.md quotes the numbers the code enforces", () => {
   }
   for (const code of Object.keys(POLICY_CODES)) {
     assert(doc.includes(code), `docs/POLICY.md does not explain ${code}, which an author can be shown`);
+  }
+});
+
+await test("POLICY.md and docs/POLICY.md count the host rpcs the scanner knows: all of them, the gated ones, and the four that need nothing", () => {
+  // Both documents say it, in one sentence each: "it names all sixteen RPCs —
+  // twelve gated (`…`) and four deliberately not (`…`)". Nothing read either one
+  // against the code: the Rust canary in bot/manifest-probe counts the prose in
+  // `rpcscan.mjs` itself, and `HOST_RPCS` / `RPC_RULES` could gain a row while
+  // the policy an author reads kept saying twelve. The numbers are checked, and
+  // so are the names in the two lists, because a count that is right with the
+  // wrong names in it is the same drift one edit later.
+  const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+  assert(HOST_RPCS.length < WORDS.length, "extend WORDS rather than dropping the check");
+  const gated = Object.keys(RPC_RULES);
+  const free = HOST_RPCS.filter((rpc) => !Object.hasOwn(RPC_RULES, rpc));
+  assert(gated.length > 0 && free.length > 0, "a count of nothing would make this pass for nothing");
+  for (const file of ["POLICY.md", "docs/POLICY.md"]) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, ...file.split("/")), "utf8").replace(/\s+/g, " ");
+    const m = /names all (\w+) RPCs — (\w+) gated \(([^)]*)\) and (\w+) deliberately not \(([^)]*)\)/.exec(text);
+    assert(m, `${file} no longer has the sentence "names all N RPCs — N gated (…) and N deliberately not (…)", so the count it makes is not checked`);
+    const [, all, gatedWord, gatedList, freeWord, freeList] = m;
+    assertEqual(all, WORDS[HOST_RPCS.length], `${file}: the number of host rpcs (HOST_RPCS has ${HOST_RPCS.length})`);
+    assertEqual(gatedWord, WORDS[gated.length], `${file}: the number of gated rpcs (RPC_RULES has ${gated.length} rows)`);
+    assertEqual(freeWord, WORDS[free.length], `${file}: the number of rpcs that need no permission (${free.length})`);
+    const names = (list) => [...list.matchAll(/`(\w+)`/g)].map((x) => x[1]).sort().join(", ");
+    assertEqual(names(gatedList), [...gated].sort().join(", "), `${file}: the gated rpcs it lists`);
+    assertEqual(names(freeList), [...free].sort().join(", "), `${file}: the ungated rpcs it lists`);
   }
 });
 

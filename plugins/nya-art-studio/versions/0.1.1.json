@@ -1,0 +1,29 @@
+{
+  "$comment": "Derived from superdedkot/nya-art-studio@v0.1.1. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "nya-art-studio",
+  "version": "0.1.1",
+  "published_at": "2026-12-06T11:23:46Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "superdedkot/nya-art-studio",
+    "tag": "v0.1.1",
+    "commit": "7591e6a79416c1735c632a5086c255e22e088bb1"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/superdedkot/nya-art-studio/releases/download/v0.1.1/nya-art-studio-0.1.1-noarch.astraplugin",
+      "filename": "nya-art-studio-0.1.1-noarch.astraplugin",
+      "sha256": "e87bc44592eb4c38117e5b514656bb3b6ca0b017427df8470636481374c741a4",
+      "size": 488811
+    }
+  },
+  "protocol": 1,
+  "min_astra_version": "0.2.6",
+  "capabilities": [
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}

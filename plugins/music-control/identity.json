@@ -1,0 +1,8 @@
+{
+  "schema": "astra.registry.identity/1",
+  "plugin_id": "music-control",
+  "repository_id": "1492009797",
+  "repository_owner_id": "66869683",
+  "repo": "HaruhakuGIT/astra-spotify-plugin",
+  "token_hash": "8c1e6eafb93b61b3"
+}

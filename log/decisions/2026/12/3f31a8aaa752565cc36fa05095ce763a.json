@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:3e15351f75d560507fd273c1327017c24457cef3055682b9cf2410e655fd039c"
+  ],
+  "commit": "8551050669f3d1c084f802451185730cb6b2cfdd",
+  "decided_at": "2026-12-11T01:33:23Z",
+  "decision_id": "3f31a8aaa752565cc36fa05095ce763a",
+  "fingerprint": "6ac95c01aca7db73",
+  "plugin_id": "spotify-control",
+  "reasons": [
+    "E_TRADEMARK"
+  ],
+  "repo": "HaruhakuGIT/astra-spotify-plugin",
+  "repository_id": "1492009797",
+  "repository_owner_id": "66869683",
+  "run": "48690798909/1",
+  "schema": "astra.registry.decision/1",
+  "state": "refused",
+  "submission_id": "cfb43464-add9-4c90-91b4-b1c44bdd68f3",
+  "tag": "v0.2.3",
+  "trigger": "ci",
+  "version": "0.2.3"
+}

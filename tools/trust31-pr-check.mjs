@@ -258,21 +258,24 @@ export function compare(base, merged, files = []) {
 
 /** The contract's lifetime of a pre-acknowledgement, and the clock difference allowed on top of it. */
 const PROPOSED_LIFETIME_MS = 72 * 3600 * 1000;
+/** The lifetime in words, so the printed instructions and the cap are one number. */
+const LIFETIME_WORDS = PROPOSED_LIFETIME_MS % (24 * 3600 * 1000) === 0 && PROPOSED_LIFETIME_MS > 3 * 24 * 3600 * 1000
+  ? `${PROPOSED_LIFETIME_MS / (24 * 3600 * 1000)} days` : `${PROPOSED_LIFETIME_MS / (3600 * 1000)} hours`;
+/** The read's answer, as contract 6.22.0 states it: its schema, its six members and its six state words. */
+export const PROPOSED_SCHEMA = "astra.plugins.trust31-proposed/1";
+export const PROPOSED_MEMBERS = ["acknowledged", "expires_at", "schema", "state", "tracked_set_sha256", "tree_sha256"];
+export const PROPOSED_STATES = ["none", "pending", "acknowledged", "expired", "annulled", "used"];
 const CLOCK_SLACK_MS = 5 * 60 * 1000;
 const READ_PATH = "/plugins/v1/trust31/proposed";
 const MAX_ANSWER_CHARS = 64 * 1024;
-/** SCOPE-3's form for a public read's `schema`, under the area `plugins`; the name is the service's. */
-const PUBLIC_SCHEMA = /^astra\.plugins\.[a-z0-9][a-z0-9.-]*\/[1-9][0-9]*$/;
-/** The six states of 6.22.0, each but `acknowledged` as the red it is, and what the author does about it. */
-const PROPOSED_STATES = Object.freeze({
-  none: ["not-acknowledged", "the service holds no pre-acknowledgement for this head: it was never proposed"],
-  pending: ["not-acknowledged", "this head's tree is proposed and waits for the owner's acknowledgement"],
-  acknowledged: ["acknowledged", "acknowledged"],
-  expired: ["expired", "the pre-acknowledgement of this head expired before the merge; propose it again"],
-  annulled: ["not-acknowledged", "the pre-acknowledgement of this head is void; propose it again"],
-  used: ["not-acknowledged", "the pre-acknowledgement of this head was used up by a merge"],
-});
-const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+// The one spelling the service writes (minice plugins-api bot/proposed.rs): whole seconds, UTC, `Z`.
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+/** `expires_at` as milliseconds, or null when it is not a real time in the service's spelling (2026-11-31, T24:00:00). */
+function expiryOf(value) {
+  if (typeof value !== "string" || !RFC3339.test(value)) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value.replace("Z", ".000Z") ? ms : null;
+}
 
 /** The address asked, from the service's base address (or from the whole endpoint, which is accepted too). */
 export function readEndpoint(base, head) {
@@ -288,22 +291,21 @@ export function readEndpoint(base, head) {
 /**
  * Has the owner acknowledged exactly this tree, at this head, before the merge?
  *
- * The read the service owner agreed (2026-11-10; not deployed when this was
- * written): `GET {service}/plugins/v1/trust31/proposed?head=<40 lowercase
- * hex>`, public, no credential, limited by address. Always 200 for a
- * well-formed head, with `{schema, state, acknowledged, tree_sha256,
- * tracked_set_sha256, expires_at}` (contract 6.22.0 added `schema` and
- * `state`; this reader required the 6.21.0 four until 6.43.0's registry side,
- * so every answer the service gives would have read as unreadable). `state`
- * is one of six words; `acknowledged` is true exactly when it is
- * `acknowledged`; the digests and `expires_at` are given for `pending` and
- * `acknowledged` and are null for the other four. A malformed head is 422.
+ * The read the service owner agreed (2026-11-10), deployed as contract 6.21.0
+ * and, since 6.22.0, with `schema` and `state`: `GET {service}/plugins/v1/
+ * trust31/proposed?head=<40 lowercase hex>`, public, no credential. Always 200
+ * for a well-formed head, with exactly `{schema, state, acknowledged,
+ * tree_sha256, tracked_set_sha256, expires_at}`: `state` is one of none,
+ * pending, acknowledged, expired, annulled, used; `acknowledged` is true only
+ * for `acknowledged`; `pending` and `acknowledged` carry the two digests and the
+ * expiry, the other four carry `null`. A malformed head is 422. Until
+ * 2026-12-14 this read wanted the four-member shape the service no longer
+ * sends, so every acknowledged pull request read as red "unreadable".
  *
- * **`expires_at`'s spelling is not fixed yet**, so both are accepted: Unix
- * seconds as a number, or an RFC 3339 string. A number is held to the
- * contract's 72 hours, because milliseconds read as seconds would be a date
- * fifty thousand years off that never expires. When the service settles on
- * one, drop the other here.
+ * `expires_at` is RFC 3339 in whole seconds with `Z`, the one spelling the
+ * service writes; a number (the first draft's Unix seconds), an offset, a
+ * fraction or a date that does not exist is unreadable. It is also held to the
+ * lifetime of a pre-acknowledgement, so a far-off time is never read as one.
  *
  * `ok` is true for one answer only. Everything else is red with its reason,
  * and `kind` keeps "the service did not answer" (429, 5xx, no connection, 10
@@ -346,45 +348,36 @@ export async function proposedRead({ url, head, set, tree, fetch = globalThis.fe
 
   let body;
   try { body = JSON.parse(text); } catch { return red("unreadable", "the service's answer is not JSON"); }
-  const MEMBERS = ["acknowledged", "expires_at", "schema", "state", "tracked_set_sha256", "tree_sha256"];
+  // Contract 6.21.0, with `schema` and `state` since 6.22.0: the answer is exactly these six members. A seventh member,
+  // a seventh state or another schema is a body this check does not have, never one it acts on.
   if (body === null || typeof body !== "object" || Array.isArray(body) ||
-      JSON.stringify(Object.keys(body).sort()) !== JSON.stringify(MEMBERS)) {
-    return red("unreadable", `the service's answer is not exactly {${MEMBERS.join(", ")}}`);
+      JSON.stringify(Object.keys(body).sort()) !== JSON.stringify(PROPOSED_MEMBERS)) {
+    return red("unreadable", `the service's answer is not exactly {${PROPOSED_MEMBERS.join(", ")}}`);
   }
-  if (typeof body.schema !== "string" || !PUBLIC_SCHEMA.test(body.schema)) {
-    return red("unreadable", "`schema` does not have the form of the service's public reads, `astra.plugins.<name>/<n>`");
-  }
-  if (!Object.hasOwn(PROPOSED_STATES, body.state)) {
-    return red("unreadable", `\`state\` is not one of ${Object.keys(PROPOSED_STATES).join(", ")}`);
-  }
-  if (typeof body.acknowledged !== "boolean") return red("unreadable", "`acknowledged` is not true or false");
-  if (body.acknowledged !== (body.state === "acknowledged")) {
-    return red("unreadable", `\`acknowledged\` is ${body.acknowledged} beside state \`${body.state}\`; it is true exactly when the state is \`acknowledged\``);
-  }
-  const given = body.state === "pending" || body.state === "acknowledged";
-  if (!given) {
-    if (body.tree_sha256 !== null || body.tracked_set_sha256 !== null || body.expires_at !== null) {
-      return red("unreadable", `the service says state \`${body.state}\` beside a value that is not null, which this read does not have`);
+  if (body.schema !== PROPOSED_SCHEMA) return red("unreadable", `the service's answer is not \`${PROPOSED_SCHEMA}\``);
+  if (!PROPOSED_STATES.includes(body.state)) return red("unreadable", "`state` is not one of the contract's six words");
+  // `acknowledged` follows `state`, never the other way round (the service computes it from the state).
+  if (body.acknowledged !== (body.state === "acknowledged")) return red("unreadable", "`acknowledged` does not follow `state`");
+  if (body.state !== "acknowledged") {
+    // `pending` carries the proposed digests and its expiry; the other four carry nulls.
+    const carries = body.state === "pending";
+    const digestsRead = carries
+      ? typeof body.tree_sha256 === "string" && HEX64.test(body.tree_sha256) &&
+        typeof body.tracked_set_sha256 === "string" && HEX64.test(body.tracked_set_sha256) && expiryOf(body.expires_at) !== null
+      : body.tree_sha256 === null && body.tracked_set_sha256 === null && body.expires_at === null;
+    if (!digestsRead) {
+      return red("unreadable", `the service says \`state: ${body.state}\` beside values that state does not carry`);
     }
-    const [kind, reason] = PROPOSED_STATES[body.state];
-    return red(kind, reason);
-  }
-  if (body.state === "pending") {
-    const [kind, reason] = PROPOSED_STATES.pending;
-    return red(kind, reason);
+    return red("not-acknowledged", carries
+      ? "the tree at this head is proposed and waits for the owner's acknowledgement (state: pending)"
+      : `the service holds no live pre-acknowledgement for this head (state: ${body.state})`);
   }
   if (typeof body.tree_sha256 !== "string" || !HEX64.test(body.tree_sha256) ||
       typeof body.tracked_set_sha256 !== "string" || !HEX64.test(body.tracked_set_sha256)) {
     return red("unreadable", "an acknowledged answer's digests are not 64 lowercase hex each");
   }
-  let expires;
-  if (typeof body.expires_at === "number" && Number.isFinite(body.expires_at) && body.expires_at > 0) {
-    expires = body.expires_at * 1000;
-  } else if (typeof body.expires_at === "string" && RFC3339.test(body.expires_at) && Number.isFinite(Date.parse(body.expires_at))) {
-    expires = Date.parse(body.expires_at);
-  } else {
-    return red("unreadable", "`expires_at` is neither Unix seconds nor an RFC 3339 time");
-  }
+  const expires = expiryOf(body.expires_at);
+  if (expires === null) return red("unreadable", "`expires_at` is not an RFC 3339 time in whole seconds with `Z`");
   if (body.tracked_set_sha256 !== set) {
     return red("mismatch", `the acknowledgement was read under another set: the service says tracked_set_sha256 ${body.tracked_set_sha256}, this check computed ${set}`);
   }
@@ -393,7 +386,7 @@ export async function proposedRead({ url, head, set, tree, fetch = globalThis.fe
   }
   if (expires <= now) return red("expired", `the acknowledgement expired at ${new Date(expires).toISOString()}`);
   if (expires > now + PROPOSED_LIFETIME_MS + CLOCK_SLACK_MS) {
-    return red("unreadable", "`expires_at` is further away than the 72 hours a pre-acknowledgement lasts, so it is not a time this check understands");
+    return red("unreadable", `\`expires_at\` is further away than the ${LIFETIME_WORDS} a pre-acknowledgement lasts, so it is not a time this check understands`);
   }
   return { ok: true, kind: "acknowledged", reason: `acknowledged, until ${new Date(expires).toISOString()}`, expiresAt: new Date(expires).toISOString() };
 }
@@ -499,7 +492,8 @@ export function report({ base, merged, head, diff, refs, read = null, root = nul
       out.push(
         `The owner acknowledges branch ${shown(refs.branch ?? "(branch not given)")} at head \`${refs.head}\` on the site's operator page ` +
         "(Workshop → operator → \"pre-acknowledge\"), comparing the two digests below with what the page shows. Then merge " +
-        "within 72 hours and without pushing again: a new head needs a new acknowledgement.",
+        `before the acknowledgement expires (${LIFETIME_WORDS} after the service first read this head; the page shows the time) ` +
+        "and without pushing again: a new head needs a new acknowledgement.",
         "");
     }
   }

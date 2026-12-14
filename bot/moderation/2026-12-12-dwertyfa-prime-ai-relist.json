@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-12",
+  "action": "relist",
+  "plugin": "dwertyfa-prime-ai",
+  "reason": "Исправлено.",
+  "category": "error",
+  "reverses": "86c8d766-3054-4263-9d59-7d2288f535aa",
+  "service_decision_id": "2e912717-16c8-4266-bb3a-02d5b6066a7a",
+  "declared_interest": false
+}

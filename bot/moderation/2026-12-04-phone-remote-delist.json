@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-04",
+  "action": "delist",
+  "plugin": "phone-remote",
+  "reason": "Delisted at its author's own request, made from the Astra plugins panel. Installed copies are not removed.",
+  "category": "author_request",
+  "service_decision_id": "060f6f7a-4cbb-4906-9ffd-2120423b2e71"
+}

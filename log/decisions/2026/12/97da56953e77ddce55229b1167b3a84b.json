@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:c6a1f60e4b530af0e5c701ab3a8df338f2ef2475811cd7c162fce89e3c6db63f"
+  ],
+  "commit": "f6d5e8d5e48ded06eab8f8b47567f48abc6dc91b",
+  "decided_at": "2026-12-01T22:26:45Z",
+  "decision_id": "97da56953e77ddce55229b1167b3a84b",
+  "fingerprint": "22450fd8f89fcb1d",
+  "plugin_id": "mousetrap",
+  "reasons": [
+    "P_PUBLISHED"
+  ],
+  "repo": "superdedkot/mousetrap",
+  "repository_id": "1479334704",
+  "repository_owner_id": "343763115",
+  "run": "46759453304/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "12ab7d70-e5e4-40e2-82bc-fdcb9a091dbd",
+  "tag": "v0.1.27",
+  "trigger": "ci",
+  "version": "0.1.27"
+}

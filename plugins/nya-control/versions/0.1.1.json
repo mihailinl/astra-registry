@@ -1,0 +1,29 @@
+{
+  "$comment": "Derived from superdedkot/nya-control@v0.1.1. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "nya-control",
+  "version": "0.1.1",
+  "published_at": "2026-12-11T17:52:56Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "superdedkot/nya-control",
+    "tag": "v0.1.1",
+    "commit": "7e26c4e3da931aab7e2a966ac15ccc606f96cfce"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/superdedkot/nya-control/releases/download/v0.1.1/nya-control-0.1.1-noarch.astraplugin",
+      "filename": "nya-control-0.1.1-noarch.astraplugin",
+      "sha256": "293fa3ac842d206123e33d82e36f15af7dc671c6b5fd3621835f9b1bcf8ccb90",
+      "size": 52156
+    }
+  },
+  "protocol": 1,
+  "min_astra_version": "0.2.7",
+  "capabilities": [
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}

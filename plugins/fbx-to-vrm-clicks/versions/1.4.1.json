@@ -1,0 +1,29 @@
+{
+  "$comment": "Derived from VolodymyrXK/fbx-to-vrm-clicks@v1.4.1. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "fbx-to-vrm-clicks",
+  "version": "1.4.1",
+  "published_at": "2026-12-03T18:42:09Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "VolodymyrXK/fbx-to-vrm-clicks",
+    "tag": "v1.4.1",
+    "commit": "c2e430024285ec3050941e89016716efc1080ee9"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/VolodymyrXK/fbx-to-vrm-clicks/releases/download/v1.4.1/fbx-to-vrm-clicks-1.4.1-noarch.astraplugin",
+      "filename": "fbx-to-vrm-clicks-1.4.1-noarch.astraplugin",
+      "sha256": "58017f7277a858c535a3150fbea80d242cf892fdf493d904bf518a97ae42d70c",
+      "size": 509919
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}

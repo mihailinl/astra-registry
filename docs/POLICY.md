@@ -304,6 +304,13 @@ the issue path, costs an author days. `push_to_ui` draws inside a panel the
 plugin already owns, so a first request for it is a widening — see below — not
 a review.
 
+`read_ai_settings` (`GetAiSettings`, 2026-11-10) is not in the set either, and
+is not high-risk anywhere: it reads the provider, model and endpoint the user's
+chat already uses, never a key, and acts on nothing. A first request for it is a
+widening like any other: the release publishes at once with `P_REVIEW_PRIORITY`
+naming it, and a release the issue path queued before the cutover waited for it
+as `P_DELAY_WIDENED`.
+
 **What a declaration is worth now that Phase 4 has landed.** A declaration is
 enforced at run time. `require_permission` runs at the top of every host RPC
 that needs one: `HOST_RPC_PERMISSIONS` in
@@ -989,6 +996,11 @@ published as *Harms users' accounts, data or resources* — exists for a plugin
 that harms the people who run it without being malicious: one that spends
 their AI quota, their storage or their accounts' allowances against their
 interest.
+
+The category `put_back` — published as *Restored after a counter-notice* — is
+what a relist or an unrevoke carries when the plugin comes back because its
+author answered a notice about it. It is not a mistake of the registry's, and
+is not published as one.
 
 **A reset binds nothing and publishes nothing.** After it the listing is
 *frozen* — a listing that ever had an identity record is never grandfathered

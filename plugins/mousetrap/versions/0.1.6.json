@@ -1,0 +1,29 @@
+{
+  "$comment": "Derived from superdedkot/mousetrap@v0.1.6. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "mousetrap",
+  "version": "0.1.6",
+  "published_at": "2026-12-01T13:38:20Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "superdedkot/mousetrap",
+    "tag": "v0.1.6",
+    "commit": "3a7367c8b19760a3196eac9272d1b7419f6935da"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/superdedkot/mousetrap/releases/download/v0.1.6/mousetrap-0.1.6-noarch.astraplugin",
+      "filename": "mousetrap-0.1.6-noarch.astraplugin",
+      "sha256": "1797d828ce695121d50788f86c62dab426f250d753f6cc67ca88992cc72bd129",
+      "size": 28530
+    }
+  },
+  "protocol": 1,
+  "min_astra_version": "0.2.6",
+  "capabilities": [
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}
