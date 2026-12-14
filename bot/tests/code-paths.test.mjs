@@ -180,6 +180,63 @@ export const ROOT_EXTRAS = Object.freeze({
  * change to one still waits for him. Sorted by bytes.
  */
 export const RETIRING = Object.freeze([
+  "bot/baseline.mjs",
+  "bot/decide.mjs",
+  "bot/export-issues.mjs",
+  "bot/ingest.mjs",
+  "bot/lib/attestation.mjs",
+  "bot/lib/binding.mjs",
+  "bot/lib/bundle.mjs",
+  "bot/lib/certificate.mjs",
+  "bot/lib/codes.mjs",
+  "bot/lib/compile-decision.mjs",
+  "bot/lib/decisions.mjs",
+  "bot/lib/derive.mjs",
+  "bot/lib/github.mjs",
+  "bot/lib/holds.mjs",
+  "bot/lib/identity.mjs",
+  "bot/lib/listing-state.mjs",
+  "bot/lib/locales.mjs",
+  "bot/lib/names.mjs",
+  "bot/lib/oidc.mjs",
+  "bot/lib/operator-act.mjs",
+  "bot/lib/ownership.mjs",
+  "bot/lib/policy.mjs",
+  "bot/lib/policy/comment.mjs",
+  "bot/lib/policy/constants.mjs",
+  "bot/lib/policy/decision.mjs",
+  "bot/lib/policy/queue.mjs",
+  "bot/lib/policy/release.mjs",
+  "bot/lib/policy/sla.mjs",
+  "bot/lib/policy/time.mjs",
+  "bot/lib/policy/track-record.mjs",
+  "bot/lib/poll.mjs",
+  "bot/lib/probe.mjs",
+  "bot/lib/rpcscan.mjs",
+  "bot/lib/safe.mjs",
+  "bot/lib/service-decide.mjs",
+  "bot/lib/service-jobs.mjs",
+  "bot/lib/service-results.mjs",
+  "bot/lib/service.mjs",
+  "tools/build-index.mjs",
+  "tools/coverage/git.mjs",
+  "tools/lib/first-party.mjs",
+  "tools/lib/json-literal.mjs",
+  "tools/lib/platform.mjs",
+  "tools/lib/priv-rules.mjs",
+  "tools/lib/reserved.mjs",
+  "tools/lib/review-mark.mjs",
+  "tools/lib/schema-patterns.mjs",
+  "tools/lib/tags.mjs",
+  "tools/lib/tree-modes.mjs",
+  "tools/lib/zip.mjs",
+  "tools/served-set/main-vs-signed.mjs",
+  "tools/served-set/provenance.mjs",
+  "tools/served-set/report.mjs",
+  "tools/served-set/served-vs-signed.mjs",
+  "tools/signer/pages.mjs",
+  "tools/signer/plan.mjs",
+  "tools/validate.mjs",
 ]);
 
 /** Root files that may be absent from the tree, with the module that names the path and why it is absent. */
@@ -617,9 +674,10 @@ const ROUTINE = [
   // never reaches — true of the bot's closure and false of its fifth gate,
   // which loaded both (ops pending item 19). Both went into the set; the
   // manifest signer has since left the tree with the rest of the release desk
-  // (RC-R3-4(b)), and the row that stays is the one file under `tools/signer/`
-  // neither reaches.
-  { p: "tools/signer/verdict.mjs", why: "the signer workflow's verdict step, which neither a bot run nor the fifth gate loads", exists: true },
+  // (RC-R3-4(b)). A row held `tools/signer/verdict.mjs` outside, the one file
+  // under `tools/signer/` neither reaches, until contract 6.48.0 made
+  // `tools/signer/` a directory entry: it is code `sign.yml` runs beside the
+  // key's job, never a file a run writes, so it is inside now.
 ];
 
 test("(a) the files a run writes as it works are outside the hashed set", () => {
@@ -669,8 +727,10 @@ test("the operator workflow is outside the set, and the two bot workflows and th
   // 6.43.0: the signing workflow is inside, as an entry of its own.
   assert.equal(inSet(SIGN_WORKFLOW), true, "sign.yml holds the index signing key and is a TRUST-31 entry since 6.43.0");
   // Every other workflow file on the tree is outside.
+  // 6.48.0: the fingerprint channel's workflow is an entry of its own too.
+  assert.equal(inSet(PINS_WORKFLOW), true, "passkey-pins.yml is a TRUST-31 entry since 6.48.0");
   const others = tracked().filter((p) =>
-    /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p) && !WORKFLOWS.includes(p) && p !== SIGN_WORKFLOW);
+    /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p) && !WORKFLOWS.includes(p) && p !== SIGN_WORKFLOW && p !== PINS_WORKFLOW);
   assert.ok(others.length >= 10, `only ${others.length} other workflows found; this is a broken read`);
   assert.deepEqual(others.filter(inSet), []);
 });
