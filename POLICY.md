@@ -250,7 +250,7 @@ when, is `docs/migration-notice.md`. Enforced by
 the bot, which reads the deadline from `policy/binding-deadline.json` and from
 nowhere else (MIG-3).
 
-**Binding deadline:** 2026-12-15 (`2026-12-15T06:00:00Z`), the value committed in `policy/binding-deadline.json`, which is the one place the bot and the plugins service read it (contract MIG-2, MIG-3). It is never moved earlier (MIG-29).
+**Binding deadline:** 2026-12-30 (`2026-12-30T06:00:00Z`), the value committed in `policy/binding-deadline.json`, which is the one place the bot and the plugins service read it (contract MIG-2, MIG-3). It is never moved earlier (MIG-29).
 
 ## 7. Removal
 
