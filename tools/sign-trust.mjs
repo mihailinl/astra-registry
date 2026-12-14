@@ -264,7 +264,9 @@ function notAfterFlags(indexKeys, now) {
 // ── kind keys (minice docs/architecture/2026-11-01-content-catalogue.md §5) ──
 //
 // `kind_keys` authorises the keys that sign the content catalogues — commands,
-// characters, models, animsets, packs, games — each kind its own pair, signed
+// characters, models, animsets, packs, games — and the AI provider rules
+// (`providers`, signed by minice's signing job, read by the Astra client) —
+// each kind its own pair, signed
 // by the same roots as `index_keys` and NEVER in `index_keys`: a client that
 // predates `kind_keys` reads only `index_keys`, so the separation is what stops
 // it accepting a kind key for the plugin index. The shape, one per entry:
@@ -288,7 +290,7 @@ function notAfterFlags(indexKeys, now) {
 // valid (a document it signed would stop verifying on a strict reader).
 
 /** The kinds a kind key can sign for. Closed: a new kind is an edit here. */
-export const KINDS = Object.freeze(["animsets", "characters", "commands", "games", "models", "packs"]);
+export const KINDS = Object.freeze(["animsets", "characters", "commands", "games", "models", "packs", "providers"]);
 const ROLES = Object.freeze(["current", "next"]);
 const KIND_KEY_MEMBERS = "alg,key_id,kind,not_before,public_key,role";
 /** A new `next` key's not_before is a new `current`'s plus this. */
