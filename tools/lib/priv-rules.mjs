@@ -87,7 +87,12 @@ export const DOCUMENT_MEMBERS = {
     members: ["$comment", "date", "action", "plugin", "versions", "reason", "advisory", "appeal",
       "category", "reverses", "appeal_of", "outcome", "service_decision_id", "declared_interest",
       "corrects", "previous_category", "low_tools", "basis"],
-    uuidOk: ["service_decision_id", "corrects"],
+    // `reverses` and `appeal_of` name the service decision they undo or appeal, and the
+    // validator (bot/lib/moderation.mjs) takes a service_decision_id UUID in both. They were
+    // not told: the first relist the service produced (2026-12-12) carried `reverses: <uuid>`
+    // and turned the coverage canary red, which a recurring shape answers with a rule and not
+    // an entry in priv-scan-exempt.json.
+    uuidOk: ["service_decision_id", "corrects", "reverses", "appeal_of"],
     handleOk: [],
     source: "contract MOD-33; bot/moderation/README.md; M-T1.6; `$comment` per bot/moderation/*.json on main",
   },

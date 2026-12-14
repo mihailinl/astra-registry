@@ -466,6 +466,25 @@ test("PRIV-2: a UUID is red outside `submission_id` and `service_decision_id`, a
   assert.equal(priv(g.dir).status, "green");
 });
 
+test("PRIV-2: a moderation entry's `reverses` and `appeal_of` may hold a service_decision_id, and its `reason` may not hold a UUID", () => {
+  // bot/moderation/README.md defines both members as the service_decision_id
+  // being undone or appealed, and bot/lib/moderation.mjs takes a UUID in both.
+  // The first relist the service produced (2026-12-12) carried one, and the
+  // table that says where a UUID may sit did not list the member: the coverage
+  // canary was red on a valid record.
+  const u = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
+  const f = fixture("priv-uuid-reverses").commit("seed").landTools();
+  f.write("bot/moderation/2026-12-12-a-relist.json", entry("2026-12-12", "a", "relist", { category: "error", reverses: u })).commit("a relist naming what it undoes");
+  f.write("bot/moderation/2026-12-13-a-appeal.json", entry("2026-12-13", "a", "appeal", { appeal_of: u, outcome: "stands" })).commit("an appeal naming what it appeals");
+  assert.equal(priv(f.dir).status, "green", "a member the README defines as a service_decision_id may hold one");
+
+  const g = fixture("priv-uuid-reason").commit("seed").landTools();
+  g.write("bot/moderation/2026-12-12-a-relist.json", entry("2026-12-12", "a", "relist", { category: "error", reason: `Relisted: the account ${u} appealed and was right.` })).commit("a UUID in prose");
+  const r = priv(g.dir);
+  assert.equal(r.status, "red");
+  assert.match(codesOf(r), /E_PRIV_UUID/);
+});
+
 test("PRIV-2: the subject-id shape is caught by POSITION, and the same string in a declared member is green", () => {
   // The pair that is the entire argument for an allowlist. `usr_a1b2c3`
   // matches `^[A-Za-z0-9_-]{1,64}$`, and so does `astra-chess`, and so does
