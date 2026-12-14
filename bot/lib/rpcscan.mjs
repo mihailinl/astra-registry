@@ -310,6 +310,39 @@ function isBundledClient(fileName, text) {
   return DESCRIPTOR_MARKS.every((m) => text.includes(m));
 }
 
+// An rpc counts only where it is NAMED, never as a piece of a longer word:
+// `speak` used to match `SoundCard.default_speaker()`, the word «speaker» and
+// «speaks» in a plugin.toml, so «Astra Music» (2026-12-05) was refused
+// E_HOST_RPC_UNDECLARED for Speak it never called. Two tests, in order:
+//
+//   1. a whole identifier: no letter, digit, `_` or `$` on either side;
+//   2. in author SOURCE, also a use of it: a member or path access before it
+//      (`host.speak`, `host::speak`, `/astra.plugin.Host/Speak`), a call after
+//      it (`speak (…)`, but not `def speak(`, `fn speak(` or `function speak(`,
+//      which define the author's own), or a line that imports it.
+//
+// A compiled file or a bundled client is judged on (1) alone: its strings are
+// method paths and symbols with no call to see, and a hit there only warns.
+const IDENT_CHARS = "A-Za-z0-9_$";
+const DEFINES = /(?:^|[^A-Za-z0-9_$])(?:def|fn|function)\s+$/;
+const IMPORT_LINE = /^\s*(?:import|from|use|export)\b/;
+
+function namedIn(text, name, needUse) {
+  const re = new RegExp(`(^|[^${IDENT_CHARS}])${name}(?![${IDENT_CHARS}])`, "g");
+  for (const m of text.matchAll(re)) {
+    if (!needUse) return true;
+    const start = m.index + m[1].length;
+    const end = start + name.length;
+    const before = text.slice(Math.max(0, start - 2), start);
+    if (before.endsWith(".") || before.endsWith("/") || before === "::") return true;
+    const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+    const lead = text.slice(lineStart, start);
+    if (/^\s*\(/.test(text.slice(end, end + 64)) && !DEFINES.test(lead)) return true;
+    if (IMPORT_LINE.test(lead)) return true;
+  }
+  return false;
+}
+
 export function scanHostRpcs(files, declared) {
   const capabilities = new Set(declared.capabilities ?? []);
   const permissions = new Set(Object.keys(declared.permissions ?? {}));
@@ -342,6 +375,8 @@ export function scanHostRpcs(files, declared) {
     // latin1 so a byte sequence inside a binary is still searchable, and so an
     // invalid UTF-8 sequence cannot make a whole file unsearchable.
     const text = f.bytes.toString("latin1");
+    const bundled = isBundledClient(f.name, text);
+    const needUse = !(kind === "opaque" || bundled);
     for (const rpc of HOST_RPCS) {
       if (ALWAYS_ALLOWED.has(rpc)) continue;
       if (isDeclared(rpc)) continue;
@@ -355,10 +390,10 @@ export function scanHostRpcs(files, declared) {
       // was firing, on the wrong evidence.
       const snake = rpc.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
       const camel = rpc.charAt(0).toLowerCase() + rpc.slice(1);
-      if (!text.includes(rpc) && !text.includes(snake) && !text.includes(camel)) continue;
+      if (![rpc, snake, camel].some((name) => namedIn(text, name, needUse))) continue;
       if (!hits.has(rpc)) hits.set(rpc, { source: [], opaque: [], weak: [] });
       const bucket =
-        kind === "opaque" || isBundledClient(f.name, text)
+        !needUse
           ? "opaque"
           : kind === "weak-vendor"
             ? "weak"
