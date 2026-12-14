@@ -1,6 +1,6 @@
 // TRUST-31's question before a signing (contract 6.43.0), one answer at a time.
 //
-// `tools/signer/plan.mjs`'s `askVerdicts` reads the public verdict read for
+// `tools/signer/verdict-read.mjs`'s `askVerdicts` reads the public verdict read for
 // the Source-Commit and GITHUB_WORKFLOW_SHA and returns `live`, `refuse` or
 // `unreadable`. What each outcome does to a run — sign, sign nothing, sign
 // the withdrawal list alone — is `tools/selftest/signer-run.mjs`'s, over a
@@ -12,9 +12,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  VERDICT_BUDGET_MS, VERDICT_STEP_MS, askVerdicts, readVerdictAnswer, verdictHold, verdictUrl,
-} from "../../tools/signer/plan.mjs";
-import { fetchVerdict } from "../../tools/signer/run.mjs";
+  VERDICT_API_BASE, VERDICT_BUDGET_MS, VERDICT_STEP_MS, askVerdicts, fetchVerdict, readVerdictAnswer, verdictHold, verdictUrl,
+} from "../../tools/signer/verdict-read.mjs";
+import { API_BASE } from "../../bot/lib/service.mjs";
 
 const A = "a".repeat(40);
 const B = "b".repeat(40);
@@ -194,4 +194,11 @@ test("the request is one GET with no credential, following no redirect", async (
   assert.deepEqual(Object.keys(init.headers), ["accept"]);
   assert.equal(init.body, undefined);
   assert.ok(init.signal instanceof AbortSignal);
+});
+
+test("the verdict read is asked under the bot's own API base, spelt twice and held equal", () => {
+  // verdict-read.mjs is root and does not import bot/lib/service.mjs (the bot's
+  // client, with its OIDC module); this is what keeps the two spellings one.
+  assert.equal(VERDICT_API_BASE, API_BASE);
+  assert.equal(verdictUrl(A), `${API_BASE}trust31/verdict?sha=${A}`);
 });

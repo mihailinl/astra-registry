@@ -69,9 +69,10 @@ import {
   DOCUMENT_DOMAINS, keyPlan, readDelegationTimes, refusesDroppedKey, retirementRecordAt, trustAtCommit,
 } from "./key-window.mjs";
 import {
-  SIGNED_BRANCH, SIGNED_FILES, VERDICT_TIMEOUT_MS, askVerdicts, carryAlert, copiesAt, fetchSignedHead,
-  indexSizeVerdict, maxIndexBytes, planRun, resignAfterHoursFor, verdictHold,
+  SIGNED_BRANCH, SIGNED_FILES, carryAlert, copiesAt, fetchSignedHead,
+  indexSizeVerdict, maxIndexBytes, planRun, resignAfterHoursFor,
 } from "./plan.mjs";
+import { askVerdicts, fetchVerdict, verdictHold } from "./verdict-read.mjs";
 import { armingState, pagesRegistryFiles, pagesTree } from "./pages.mjs";
 import { budgetLine, budgetWarning, indexBudget } from "../lib/index-budget.mjs";
 import { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, assetFilesFor } from "../lib/catalogue-assets.mjs";
@@ -136,7 +137,7 @@ function signDocument({ name, candidate, signers, now }) {
  * @param {"lines"|"indented"} [o.indexLayout]  the catalogue's bytes: `lines`
  *   (catalogueStringify), or `indented` for the rehearsal cuts that live
  *   canaries serve byte for byte (tools/testkeys/make-rehearsal-r2.mjs)
- * @param {object|null} [o.verdict]  `askVerdicts`' answer (plan.mjs). Null or
+ * @param {object|null} [o.verdict]  `askVerdicts`' answer (verdict-read.mjs). Null or
  *   `live` signs as before; `hold` signs the withdrawal list alone and keeps
  *   everything else at `signed`'s head; `refuse` is never planned
  */
@@ -737,24 +738,6 @@ function output(pairs) {
   const file = process.env.GITHUB_OUTPUT;
   if (!file) return;
   fs.appendFileSync(file, `${Object.entries(pairs).map(([k, v]) => `${k}=${v}`).join("\n")}\n`);
-}
-
-/**
- * One GET of TRUST-31's verdict read, as `askVerdicts` (plan.mjs) reads it.
- *
- * No token, no body, no cookie: the read is public, and this job holds the
- * index key. A connection that does not answer within VERDICT_TIMEOUT_MS is no
- * answer. Redirects are not followed, so the one URL asked is the one URL
- * `verdictUrl` built under API_BASE.
- */
-export async function fetchVerdict(url, { fetchImpl = globalThis.fetch } = {}) {
-  const res = await fetchImpl(url, {
-    method: "GET",
-    redirect: "manual",
-    headers: { accept: "application/json" },
-    signal: AbortSignal.timeout(VERDICT_TIMEOUT_MS),
-  });
-  return { status: res.status, headers: res.headers, body: await res.text() };
 }
 
 /**

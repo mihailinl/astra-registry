@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 import { REPO_ROOT } from "../lib/sources.mjs";
 import { DOCUMENT_MEMBERS } from "../lib/priv-rules.mjs";
 import { cleanEnv } from "../lib/git-env.mjs";
-import { VERDICT_PATH, verdictUrl } from "../signer/plan.mjs";
+import { VERDICT_PATH, verdictUrl } from "../signer/verdict-read.mjs";
 import { test, assert, assertEqual, walkRepo, grepRepo, isSuiteFile, tmp } from "./harness.mjs";
 
 export async function run() {
@@ -597,7 +597,7 @@ export async function run() {
     // discarded, and the one URL the YAML may name. And since contract 6.43.0
     // TRUST-31's verdict read: a GET with no credential, asked by
     // `tools/signer/run.mjs` before it signs, whose answer can only withhold a
-    // signing. That URL is built in code from bot/lib/service.mjs's API_BASE,
+    // signing. That URL is built in code from verdict-read.mjs's VERDICT_API_BASE (held equal to bot/lib/service.mjs's API_BASE),
     // never written in the YAML, and is pinned here to the one path. Any other
     // host reached from the job that holds the index key is a job that can be
     // made to hand it somewhere.
