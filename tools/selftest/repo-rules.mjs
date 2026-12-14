@@ -576,10 +576,10 @@ export async function run() {
       [/^\s+id-token:\s*write\s*$/m,
         "an OIDC token. The one job that can publish to every Astra installation is the last place to mint a " +
         "credential for something outside this repository"],
-      [/actions\/download-artifact/m,
-        "an artifact download. The signer generates what it signs, at the Source-Commit, in this job — bytes " +
-        "another job produced are bytes this one did not gate"],
       [/actions\/cache/m, "a cache; a cache is bytes a pull request can poison"],
+      [/needs\.prepare\.outputs/m,
+        "a read of needs.prepare.outputs: a job output interpolated into a step is shell written by code that is not root"],
+      [/self-hosted/m, "a self-hosted runner, which keeps state from one job to the next"],
       [/repository:\s*mihailinl\/AstraPlugins/m,
         "an AstraPlugins checkout. Signing that waits on another repository stops when that repository is " +
         "unavailable, which is the state a withdrawal is most likely to be needed in (seam 4)"],
@@ -590,6 +590,27 @@ export async function run() {
     const problems = [];
     for (const [pattern, what] of FORBIDDEN) {
       if (pattern.test(body)) problems.push(`sign.yml's publish job holds ${what}`);
+    }
+    // Contract 6.48.0: exactly one artifact download, the prepare job's, by a
+    // pinned action into $RUNNER_TEMP, never into the checkout (an archive
+    // unpacked there could overwrite a root file the key step then loads).
+    const downloads = job.body.map((l, i) => [l, i]).filter(([l]) => /actions\/download-artifact/.test(l));
+    if (downloads.length !== 1) {
+      problems.push(`sign.yml's publish job downloads ${downloads.length} artifact(s); it downloads the prepare job's one`);
+    } else {
+      const [line, at] = downloads[0];
+      const step = job.body.slice(at, at + 6).join("\n");
+      if (!/@[0-9a-f]{40}\b/.test(line)) problems.push("sign.yml's publish job downloads its artifact with an unpinned action");
+      if (!/^\s+name:\s*signer-prepared\s*$/m.test(step)) problems.push("sign.yml's publish job downloads an artifact that is not signer-prepared");
+      if (!/^\s+path:\s*\$\{\{\s*runner\.temp\s*\}\}\/prepared\s*$/m.test(step)) {
+        problems.push("sign.yml's publish job downloads its artifact somewhere other than ${{ runner.temp }}/prepared");
+      }
+      // The clean-checkout step sits between the download and the key step.
+      const clean = job.body.findIndex((l) => /git status --porcelain --ignored/.test(l));
+      const key = job.body.findIndex((l) => /ASTRA_INDEX_SIGNING_KEY:/.test(l));
+      if (!(clean > at && clean < key)) {
+        problems.push("sign.yml's publish job does not check `git status --porcelain --ignored` after the download and before the key step");
+      }
     }
 
     // TRUST-5. Two reaches are allowed from this job, and no other. SERVE-94's
@@ -615,6 +636,26 @@ export async function run() {
       problems.push(`the signer asks ${asked} before it signs, and the only read it may ask is ${VERDICT}?sha= (TRUST-31)`);
     }
     assertEqual(problems.join("; "), "", "the job that holds the index signing key can do more than sign");
+  });
+
+  await test("the prepare job builds with no key, no environment, no secret and no cache (contract 6.48.0)", async () => {
+    const job = workflowJobs().find((j) => j.file === "sign.yml" && j.job === "prepare");
+    assert(job !== undefined, "sign.yml has no `prepare` job, so the catalogue is still built beside the key");
+    const body = job.body.join("\n");
+    const problems = [];
+    if (/^\s+environment:/m.test(body)) problems.push("an environment");
+    if (/secrets\./.test(body)) problems.push("a secret");
+    if (/actions\/cache/.test(body)) problems.push("a cache");
+    if (/self-hosted/.test(body)) problems.push("a self-hosted runner");
+    if (/^\s+outputs:/m.test(body)) problems.push("outputs, which the publish job must never read");
+    const perms = body.match(/^\s{4}permissions:\n((?:\s{6}.*\n?)+)/m);
+    if (!perms || perms[1].trim() !== "contents: read") problems.push(`permissions other than contents: read (${perms?.[1]?.trim() ?? "none"})`);
+    if (!/node tools\/signer\/prepare\.mjs --step prepare/.test(body)) problems.push("no run of tools/signer/prepare.mjs --step prepare");
+    if (/tools\/signer\/run\.mjs/.test(body)) problems.push("a run of tools/signer/run.mjs, the key-holding job's script");
+    if (!/^\s+name:\s*signer-prepared\s*$/m.test(body)) problems.push("no upload of the signer-prepared artifact");
+    assertEqual(problems.join("; "), "", "sign.yml's prepare job holds");
+    const publish = workflowJobs().find((j) => j.file === "sign.yml" && j.job === "publish");
+    assert(publish.body.some((l) => /^\s+needs:\s*prepare\s*$/.test(l)), "sign.yml's publish job does not need prepare");
   });
 
   // ── RC-R2-3 commit (ii): the wake hint goes on only against an answer ─────

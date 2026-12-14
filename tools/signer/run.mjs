@@ -1,18 +1,28 @@
 #!/usr/bin/env node
-// The signer's three acts: sign, commit, and assemble what Pages serves.
+// The key-holding job's two acts: sign, and commit (contract 6.48.0: the one
+// script `sign.yml`'s `publish` job runs, a trust-root file with everything it
+// loads).
 //
-//     node tools/signer/run.mjs --step sign   --source-commit <sha> --workflow-sha <GITHUB_WORKFLOW_SHA> --out dist/signed --record record.json [--event <GITHUB_EVENT_NAME>]
+//     node tools/signer/run.mjs --step sign   --source-commit <sha> --workflow-sha <GITHUB_WORKFLOW_SHA> --prepared <dir> --out dist/signed --record record.json [--event <GITHUB_EVENT_NAME>]
 //     node tools/signer/run.mjs --step commit --record record.json --tree dist/signed
-//     node tools/signer/run.mjs --step pages  --out dist/pages --site dist/site --record pages.json
+//
+// `--prepared` is the directory the `prepare` job's artifact was downloaded
+// into, outside the checkout: the unsigned catalogue and its assets, which
+// tools/signer/prepare.mjs built in a job that holds no secret. It is read as
+// data (`readPrepared`, tools/signer/signed.mjs); the withdrawal list, the
+// serials, trust.json and root.json come from git at the Source-Commit. Pages
+// is assembled by tools/signer/prepare.mjs's `--step pages`, in the `pages`
+// job, which holds no key either.
 //
 // `--step sign` also takes `--test-key <[published_id=]test_key_id>`, repeatable,
 // which signs with the throwaway keys in tools/testkeys/ instead of the
 // environment's. It is how RC-R2-5's ROLL-60 rehearsal fixtures are produced —
 // see `testKeySigners` below for the three guards on it.
 //
-// `tools/signer/{plan,key-window,pages,git}.mjs` decide; this file is the only
-// thing under `tools/signer/` that DOES anything — it holds the key for the
-// length of one function, writes files, makes a commit and pushes it. The split
+// `tools/signer/{signed,verdict-read,key-window,git}.mjs` decide; this file is
+// the only root file under `tools/signer/` that DOES anything — it holds the
+// key for the length of one function, writes files, makes a commit and
+// pushes it. The split
 // is RC-R1-1's and it is kept here for the reason that module header gives: a
 // rule inside a workflow step is a rule with no test, and every rule below
 // decides what a stranger's daemon is served.
@@ -53,29 +63,25 @@ import { loadTestRoot } from "../testkeys/regenerate.mjs";
 import { signIndex } from "../../bot/sign-index.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
 import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
+import { validate as validateSchema } from "../lib/jsonschema.mjs";
 import { REPO_ROOT } from "../lib/sources.mjs";
-import { recordStringProblems } from "../validate.mjs";
 // One spelling of the trailer grammar and of the receipt's name, shared with
-// the check that reads them. `tools/served-set/provenance.mjs` is where
-// SERVE-90 decides whether a `signed` commit was made by a signer run; a
-// second reader here is a second answer waiting to disagree with it, and the
-// half that goes wrong silently is this one — a receipt uploaded under a name
-// the check does not look for makes SERVE-90 red on every commit for ever,
-// which reads as noise and gets switched off.
+// SERVE-90's check (tools/served-set/provenance.mjs) through trailers.mjs.
 import { receiptName, trailersOf } from "./trailers.mjs";
-import { PAGES_BASE, fetchServed } from "../served-set/served-vs-signed.mjs";
 import { blobAt, blobRawAt, gitMaybe, gitText } from "./git.mjs";
 import {
   DOCUMENT_DOMAINS, keyPlan, readDelegationTimes, refusesDroppedKey, retirementRecordAt, trustAtCommit,
 } from "./key-window.mjs";
 import {
-  SIGNED_BRANCH, SIGNED_FILES, carryAlert, copiesAt, fetchSignedHead,
-  indexSizeVerdict, maxIndexBytes, planRun, resignAfterHoursFor,
-} from "./plan.mjs";
+  SIGNED_BRANCH, SIGNED_FILES, carryAlert, copiesAt, fetchSignedHead, indexSizeVerdict, maxIndexBytes, planSigning,
+  readPrepared, readTree, recordStringProblems, resignAfterHoursFor,
+} from "./signed.mjs";
 import { askVerdicts, fetchVerdict, verdictHold } from "./verdict-read.mjs";
-import { armingState, pagesRegistryFiles, pagesTree } from "./pages.mjs";
 import { budgetLine, budgetWarning, indexBudget } from "../lib/index-budget.mjs";
 import { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, assetFilesFor } from "../lib/catalogue-assets.mjs";
+
+/** The catalogue's schema, which the signed catalogue is checked against (`indexSchemaProblem`). */
+export const INDEX_SCHEMA_PATH = "schema/index-v1.json";
 
 /** D2's four trailers, in the order they are written. */
 export const SIGNER_TRAILER = "sign.yml";
@@ -119,6 +125,29 @@ function signDocument({ name, candidate, signers, now }) {
 }
 
 /**
+ * Why a signed catalogue does not validate against `schema/index-v1.json`
+ * (tools/lib/jsonschema.mjs), or null.
+ *
+ * The schema is read from beside this module, by literal path, never from the
+ * tree under test, as every schema a gate holds a record to is (`loadSchemas`,
+ * tools/lib/sources.mjs): the tree a catalogue comes from does not get to
+ * supply the rule it is judged by. In the `publish` job that file IS the
+ * Source-Commit's: the job checks out `github.sha` and refuses to sign from a
+ * checkout holding anything else (`git status --porcelain --ignored`).
+ */
+export function indexSchemaProblem({ doc, schemaFile = path.join(REPO_ROOT, INDEX_SCHEMA_PATH) }) {
+  let schema;
+  try { schema = JSON.parse(fs.readFileSync(schemaFile, "utf8")); } catch { schema = null; }
+  if (!schema || typeof schema !== "object") {
+    return `${INDEX_SCHEMA_PATH} is not readable JSON, so the catalogue cannot be checked against it`;
+  }
+  const errors = validateSchema(schema, doc);
+  if (!errors.length) return null;
+  return `the signed catalogue does not validate against ${INDEX_SCHEMA_PATH} (${errors.length} problem(s); first: ` +
+    `${errors.slice(0, 3).map((e) => `${e.path} ${e.message}`).join("; ")})`;
+}
+
+/**
  * The whole of `--step sign`, as a value.
  *
  * Takes its signers as an argument rather than reading the environment, so the
@@ -140,6 +169,9 @@ function signDocument({ name, candidate, signers, now }) {
  * @param {object|null} [o.verdict]  `askVerdicts`' answer (verdict-read.mjs). Null or
  *   `live` signs as before; `hold` signs the withdrawal list alone and keeps
  *   everything else at `signed`'s head; `refuse` is never planned
+ * @param {object} o.prepared  the prepare job's catalogue: `readPrepared`'s
+ *   answer (signed.mjs), or plan.mjs's `catalogueGate` in a suite. Read as
+ *   data; never the withdrawal list, a serial root does not recount, or a time
  */
 export async function signRun({
   root,
@@ -152,7 +184,11 @@ export async function signRun({
   limit,
   indexLayout = "lines",
   verdict = null,
+  prepared,
 }) {
+  if (!prepared || typeof prepared.ok !== "boolean") {
+    throw new Error("signRun takes the prepare job's catalogue (readPrepared); root code never builds one");
+  }
   // TRUST-31 (contract 6.43.0): with no verdict to read, a changed trust.json
   // is kept at `signed`'s head like the rest, so the keys are planned, and the
   // documents verified, against the trust.json this commit will actually hold.
@@ -174,12 +210,12 @@ export async function signRun({
   const keys = keyPlan({ candidateTrust, headTrust, delegatedAt, now, available, retirements });
   // One cap for the plan's gate and for the signed bytes below.
   const cap = limit ?? maxIndexBytes();
-  const plan = await planRun({
+  const plan = planSigning({
     root,
     sourceCommit,
     head,
     now,
-    limit: cap,
+    catalogue: prepared,
     resignAfterHours,
     carryCatalogueAllowed: keys.carryCatalogueAllowed,
     hold,
@@ -291,6 +327,14 @@ export async function signRun({
       const size = indexSizeVerdict(Buffer.byteLength(bytes, "utf8"), cap, "signed");
       if (!size.ok) {
         carryOrBlock(size.message);
+        continue;
+      }
+      // Contract 6.48.0: the catalogue was shaped by the prepare job, which
+      // is not root, so root holds the signed document to the schema before
+      // it is committed.
+      const schemaProblem = indexSchemaProblem({ doc: signed });
+      if (schemaProblem) {
+        carryOrBlock(schemaProblem);
         continue;
       }
     }
@@ -643,7 +687,7 @@ export function pushSigned({ root, sha, parent, remote = "origin", branch = SIGN
 
 function parseArgs(argv) {
   const args = {
-    step: "sign", root: REPO_ROOT, out: null, record: null, tree: null, site: null,
+    step: "sign", root: REPO_ROOT, out: null, record: null, tree: null, prepared: null,
     sourceCommit: null, workflowSha: null, now: null, testKeys: [], event: null, indexLayout: "lines",
   };
   for (let i = 0; i < argv.length; i++) {
@@ -653,7 +697,7 @@ function parseArgs(argv) {
     else if (flag === "--out") args.out = argv[++i];
     else if (flag === "--record") args.record = argv[++i];
     else if (flag === "--tree") args.tree = argv[++i];
-    else if (flag === "--site") args.site = argv[++i];
+    else if (flag === "--prepared") args.prepared = argv[++i];
     else if (flag === "--source-commit") args.sourceCommit = argv[++i];
     else if (flag === "--workflow-sha") args.workflowSha = argv[++i] ?? "";
     else if (flag === "--now") args.now = argv[++i];
@@ -823,6 +867,14 @@ async function stepSign(args) {
     return 1;
   }
 
+  if (!args.prepared) {
+    console.error(
+      "FAIL  --prepared names the directory the prepare job's artifact was downloaded into. The catalogue is built " +
+      "there, in a job that holds no key (tools/signer/prepare.mjs), and this job reads it as data; it never builds one.",
+    );
+    return 2;
+  }
+
   // TRUST-31: the signer asks before it signs. `refuse` signs nothing and the
   // step is red, so the commit step never runs and `signed` keeps its head.
   let verdict;
@@ -843,8 +895,15 @@ async function stepSign(args) {
     }
   }
 
+  // The prepare job's catalogue, read as data, after the key is known to be
+  // here and before anything is planned. A broken or missing artifact is a
+  // catalogue carried at `signed`'s head, never a run that stops the list.
+  const prepared = readPrepared(args.prepared, { sourceCommit });
+  if (!prepared.ok) console.log(`::warning::${prepared.failures.join("; ")}`);
+
   const record = await signRun({
     root, sourceCommit, head, now, available, delegatedAt, resignAfterHours, indexLayout: args.indexLayout, verdict,
+    prepared,
   });
   writeTree({ out: args.out ?? "dist/signed", files: record.files });
   // The bytes are on disk; the record is what every step after this one reads,
@@ -947,107 +1006,11 @@ function stepCommit(args) {
   return 0;
 }
 
-/** Every file under a directory, relative path → bytes. `{}` when it is not there. */
-function readTree(dir) {
-  const out = {};
-  if (!dir || !fs.existsSync(dir)) return out;
-  const walk = (rel) => {
-    for (const entry of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
-      const next = path.join(rel, entry.name);
-      if (entry.isDirectory()) walk(next);
-      else out[next.split(path.sep).join("/")] = fs.readFileSync(path.join(dir, next));
-    }
-  };
-  walk("");
-  return out;
-}
-
-async function stepPages(args) {
-  const root = args.root;
-  const sourceCommit = args.sourceCommit ?? gitText(["rev-parse", "HEAD"], { root });
-  const head = fetchSignedHead({ root });
-  if (!head.present) {
-    console.error(`::error::there is no \`${SIGNED_BRANCH}\` to deploy (${head.reason}); the publish job makes it first (D1)`);
-    return 1;
-  }
-  const arming = armingState({ root, sourceCommit });
-  const { files, list_source } = pagesRegistryFiles({ root, head, arming, sourceCommit });
-  const { tree, overwritten } = pagesTree({ site: readTree(args.site), registry: files });
-  const out = args.out ?? "dist/pages";
-  fs.rmSync(out, { recursive: true, force: true });
-  for (const [rel, bytes] of Object.entries(tree)) {
-    const file = path.join(out, rel);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, bytes);
-  }
-
-  // D5: deploy whenever Pages serves different bytes, so one failed deploy
-  // cannot age the list. Unreachable counts as different — the cost of a
-  // needless deploy is a minute, and the cost of the other answer is a
-  // withdrawal list nobody is serving.
-  const served = await fetchServed({ base: PAGES_BASE });
-  const differing = [];
-  for (const [name, rel] of Object.entries(SIGNED_FILES)) {
-    const there = served[name];
-    if (!there?.ok) differing.push(`${rel} (${there?.error ?? "no answer"})`);
-    else if (there.body !== files[rel]) differing.push(rel);
-  }
-
-  // D5: "On a render failure, `pages` redeploys the newest `pages-site` with
-  // the new `registry/v1/*` and alerts." The redeploy is the workflow's two
-  // steps above this one; the ALERT is this, and it is read from the step's
-  // outcome rather than decided in the workflow, so that the one place it can
-  // be got wrong has a test. A non-fatal step that nobody hears about is a
-  // website that quietly stops being rebuilt.
-  const siteFailed = (process.env.ASTRA_SIGNER_SITE_OUTCOME ?? "").trim() === "failure";
-  const codes = siteFailed ? [CODES.siteRender] : [];
-
-  const record = {
-    schema: "astra.registry.signer-run/1",
-    step: "pages",
-    source_commit: sourceCommit,
-    signed_head: head.sha,
-    armed: arming.armed,
-    latch_commit: arming.latch_commit,
-    list_source,
-    site_files: Object.keys(tree).length - Object.keys(files).length,
-    site_rendered: !siteFailed,
-    overwritten,
-    differing,
-    deploy: differing.length > 0,
-    codes,
-    hexes: [sourceCommit],
-    status: codes.length ? "red" : "green",
-  };
-  writeRecord(args.record, record);
-  if (siteFailed) {
-    console.log(
-      `::warning::the site did not render this run; the four documents are deployed over the newest pages-site ` +
-      `artifact (D5, MOD-46). The catalogue and the withdrawal list are this run's.`,
-    );
-  }
-  console.log(
-    `ok    ${out}: ${Object.keys(tree).length} file(s), list from ${list_source}` +
-    `${arming.armed ? ` (armed at ${arming.latch_commit?.slice(0, 12)})` : " (not armed)"}; ` +
-    `${differing.length ? `deploying — Pages differs on ${differing.join(", ")}` : "Pages already serves these bytes"}`,
-  );
-  output({
-    deploy: String(record.deploy),
-    list_source,
-    armed: String(arming.armed),
-    status: record.status,
-    codes: codes.join(" "),
-    hexes: record.hexes.join(" "),
-  });
-  return 0;
-}
-
 async function main(argv) {
   const args = parseArgs(argv);
   if (args.step === "sign") return stepSign(args);
   if (args.step === "commit") return stepCommit(args);
-  if (args.step === "pages") return stepPages(args);
-  throw new Error(`unknown --step ${JSON.stringify(args.step)}; it is one of sign, commit, pages`);
+  throw new Error(`unknown --step ${JSON.stringify(args.step)}; it is one of sign, commit (the pages step is tools/signer/prepare.mjs's)`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

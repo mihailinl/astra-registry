@@ -3063,34 +3063,11 @@ export function recordFiles(root) {
   return [...new Set(out)].sort();
 }
 
-/**
- * What stops a record's bytes from being a document every party can hold:
- * bytes that are not UTF-8 (a literal lone surrogate is `ED A0 80`, which no
- * UTF-8 decoder accepts and `readFileSync(…, "utf8")` silently turns into three
- * U+FFFD), text that is not JSON, and any member name or string value that is
- * not an I-JSON string — which is where a `\ud800` ESCAPE lands, because
- * `JSON.parse` admits it as one lone UTF-16 unit.
- *
- * @param {Buffer} bytes
- * @returns {{path: string, problem: string}[]}
- */
-export function recordStringProblems(bytes) {
-  let text;
-  try {
-    // `ignoreBOM` keeps a byte-order mark, so JSON.parse refuses it below as it
-    // refuses it everywhere else, and as serde_json does.
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return [{ path: "$", problem: "bytes that are not valid UTF-8" }];
-  }
-  let doc;
-  try {
-    doc = JSON.parse(text);
-  } catch (e) {
-    return [{ path: "$", problem: `text that is not JSON (${e.message})` }];
-  }
-  return ijsonProblems(doc);
-}
+// `recordStringProblems` lives in tools/signer/signed.mjs since contract 6.48.0,
+// because the key-holding job asks it of the four documents it commits and
+// does not load this validator; re-exported here.
+export { recordStringProblems } from "./signer/signed.mjs";
+import { recordStringProblems } from "./signer/signed.mjs";
 
 /**
  * Contract §0.7, since 2.16.0: every string member of every record the

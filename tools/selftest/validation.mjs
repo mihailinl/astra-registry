@@ -840,6 +840,10 @@ export async function run() {
     "bot/security-contact.json":
       "the privacy canary's role addresses, read by tools/priv-scan.mjs and kept off every bot run (couplings entry 104)",
     "tools/coverage/priv-scan-exempt.json": "the privacy canary's exemption list, read only by its own history walk",
+    "tools/lib/trust31-lists.json":
+      "TRUST-31's set and root as the contract fences them, read whole by tools/lib/trust31-set.mjs's parseLists, " +
+      "which refuses anything but path strings by the set's grammar, so no string §0.7 refuses can pass it; no bot " +
+      "commits it (a bot commit into it is refused) and nothing serves it",
   };
 
   const cleanListing = (name) => {

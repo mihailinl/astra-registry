@@ -49,7 +49,9 @@ import {
 } from "../signer/plan.mjs";
 import { trailersOf } from "../served-set/provenance.mjs";
 import { headAssetFiles } from "../signer/pages.mjs";
-import { buildSignedCommit, commitMessage, pushSigned, readSignedTree, signRun, writeTree } from "../signer/run.mjs";
+import { buildSignedCommit, commitMessage, pushSigned, readSignedTree, signRun as signPrepared, writeTree } from "../signer/run.mjs";
+// The catalogue is built by the prepare job and signed by root code (contract 6.48.0); the suite runs both in one process.
+import { prepareAndSign as signRun } from "../signer/prepare.mjs";
 import { test, assert, assertEqual, assertCatalogueLayout, tmp } from "./harness.mjs";
 
 const KEY_A = "TEST-ONLY-DO-NOT-TRUST-index-2026a";
@@ -661,6 +663,7 @@ export async function run() {
     t.git("remote", "add", "origin", t.dir);
 
     const RUN = path.join(import.meta.dirname, "..", "signer", "run.mjs");
+    const PREPARE = path.join(import.meta.dirname, "..", "signer", "prepare.mjs");
     const cli = (event, hours) => {
       const out = path.join(tmp, `event-cadence-${event ?? "none"}-${event === "" ? "empty-" : ""}${hours}`);
       const record = `${out}.json`;
@@ -670,8 +673,13 @@ export async function run() {
       const env = Object.fromEntries(Object.entries(fixtureEnv(t.dir)).filter(([k]) =>
         !k.startsWith("GITHUB_") && !k.startsWith("ASTRA_INDEX_SIGNING_KEY")));
       env.GITHUB_EVENT_NAME = "pull_request";
+      // The prepare job's step, then the publish job's, as sign.yml runs them (contract 6.48.0).
+      const prepared = `${out}.prepared`;
+      const prep = spawnSync(process.execPath, [PREPARE, "--step", "prepare", "--root", t.dir, "--source-commit", sourceCommit,
+        "--out", prepared], { env, encoding: "utf8" });
+      if (prep.status !== 0) return { status: prep.status, said: `${prep.stdout}${prep.stderr}`, record: null };
       const r = spawnSync(process.execPath, [
-        RUN, "--step", "sign", "--root", t.dir, "--source-commit", sourceCommit, "--now", at(hours),
+        RUN, "--step", "sign", "--root", t.dir, "--source-commit", sourceCommit, "--prepared", prepared, "--now", at(hours),
         ...(event === null ? [] : ["--event", event]),
         "--test-key", `${BOOTSTRAP}=${KEY_A}`, "--out", out, "--record", record,
       ], { env, encoding: "utf8" });
@@ -742,18 +750,22 @@ export async function run() {
     // GITHUB_OUTPUT, not its event, and never a signing key.
     const env = Object.fromEntries(Object.entries(fixtureEnv(t.dir)).filter(([k]) =>
       !k.startsWith("GITHUB_") && !k.startsWith("ASTRA_INDEX_SIGNING_KEY")));
-    const node = (args) => {
-      const r = spawnSync(process.execPath, [RUN, ...args], { env, encoding: "utf8" });
+    const PREPARE = path.join(import.meta.dirname, "..", "signer", "prepare.mjs");
+    const node = (args, script = RUN) => {
+      const r = spawnSync(process.execPath, [script, ...args], { env, encoding: "utf8" });
       return { status: r.status, said: `${r.stdout}${r.stderr}` };
     };
     const blob = (ref, rel) => t.git("show", `${ref}:${rel}`);
-    // `sign.yml`'s two steps, as it runs them on a push.
+    // `sign.yml`'s prepare job and its publish job's two steps, as it runs them on a push.
     const publish = (label, sourceCommit, hours) => {
       const out = path.join(tmp, `copy-only-${label}`);
       const recordFile = `${out}.json`;
       const before = t.git("rev-parse", "refs/heads/signed");
+      const prepared = `${out}.prepared`;
+      const prep = node(["--step", "prepare", "--root", t.dir, "--source-commit", sourceCommit, "--out", prepared], PREPARE);
+      assertEqual(prep.status, 0, `${label}: the prepare step exited ${prep.status}: ${prep.said}`);
       const sign = node([
-        "--step", "sign", "--root", t.dir, "--source-commit", sourceCommit, "--now", at(hours), "--event", "push",
+        "--step", "sign", "--root", t.dir, "--source-commit", sourceCommit, "--prepared", prepared, "--now", at(hours), "--event", "push",
         "--test-key", `${BOOTSTRAP}=${KEY_A}`, "--out", out, "--record", recordFile,
       ]);
       assertEqual(sign.status, 0, `${label}: the sign step exited ${sign.status}: ${sign.said}`);
@@ -1556,6 +1568,54 @@ export async function run() {
     assert(gate.notes.includes(readmeLossNote({ ids }, 1)), `no README note: ${gate.notes.join(" | ")}`);
     assert(gate.notes.includes(withheldNote({ ids, members: ["icon", "readme_file"] }, 1)),
       `no gain note: ${gate.notes.join(" | ")}`);
+  });
+
+  await test("6.48.0: root builds the list, keeps the head's entries in a withdrawal-only run, and recounts the catalogue's serial", async () => {
+    // The two checks root code adds over the prepare job's artifact, through
+    // the signer itself: a withdrawal-only run signs no list that drops an
+    // entry the served list holds, and a catalogue whose serial is not D3's
+    // count at the Source-Commit is carried, whoever wrote it.
+    const t = makeTree("split-superset");
+    t.addListing("dice-roller");
+    t.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+    const first = t.commit("a listing and an advisory");
+    const issuedAt = new Date("2026-09-19T00:00:00Z");
+    const built = await planRun({ root: t.dir, sourceCommit: first, head: { present: false }, now: "2026-09-19T00:00:00Z" });
+    const served = built.gates.revocations.candidate;
+    assert(served.signed.revocations.length === 1, "the fixture's list holds no entry to keep");
+    const head = headFrom({
+      index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+      revocations: signRevocations(served, { signer: signerFor(KEY_A), issuedAt }),
+      trust: trustDelegating([KEY_A]), sha: first,
+    });
+    // The advisory is taken back at the next commit: an un-withdrawal.
+    t.git("rm", "-q", "tools/revocations/ASTRA-2026-0001.json");
+    const back = t.commit("the advisory is taken back");
+    const opts = { root: t.dir, sourceCommit: back, head, now: "2026-09-19T02:00:00Z",
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) };
+
+    // Live, the owner's acknowledged tree takes it back, as a moderator's revert does.
+    const live = await signRun({ ...opts, verdict: { outcome: "live", answers: [], message: "live" } });
+    assertEqual(live.documents.revocations.decision, "changed", "live: a list that takes an entry back was not signed");
+    // Held, it is not signed: the list at the head stays served, and the alert says why.
+    const held = await signRun({ ...opts, verdict: { outcome: "hold", answers: [], message: "TRUST-31's verdict read gave no answer for abc (404)" } });
+    assertEqual(held.documents.revocations.decision, "carry", "held: a list that drops a served entry was signed");
+    assertEqual(held.files[SIGNED_FILES.revocations], head.bytes.revocations, "held: the carried list is not the head's bytes");
+    assert(held.alerts.some((a) => a.includes("drops 1 entry of the list at `signed`'s head (ASTRA-2026-0001)")),
+      `the carry does not name the dropped entry: ${held.alerts.join(" | ")}`);
+
+    // A prepared catalogue at another serial than D3's count is carried, the list unaffected.
+    const prepared = await catalogueGate({ root: t.dir, serial: serialsAt({ root: t.dir, sha: back }).index, head, limit: 1048576 });
+    const bent = { ...prepared, serial: prepared.serial + 5,
+      candidate: { ...prepared.candidate, signed: { ...prepared.candidate.signed, serial: prepared.serial + 5 } } };
+    const recount = await signPrepared({ ...opts, prepared: bent });
+    assertEqual(recount.documents.index.decision, "carry", "a catalogue at a serial root did not count was not carried");
+    assert(recount.alerts.some((a) => a.includes("D3's count at the Source-Commit")), `no alert names the recount: ${recount.alerts.join(" | ")}`);
+    assertEqual(recount.serials.index, prepared.serial, "the record's serial is not root's count");
+    // And signRun never builds a catalogue of its own.
+    let refused = null;
+    try { await signPrepared(opts); } catch (e) { refused = e.message; }
+    assert(refused?.includes("root code never builds one"), `signRun ran without a prepared catalogue: ${refused}`);
   });
 
   await test("TRUST-31's verdict (6.43.0): live signs, shadow signs nothing, no answer signs the withdrawal list alone", async () => {
