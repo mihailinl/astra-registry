@@ -37,7 +37,7 @@ import { CARD_LOCALE_CODES, LOCALE_CODES, deriveLocaleText, localeSignature, rea
 import { summarise } from "../lib/derive.mjs";
 import { loadPolicy } from "../../tools/lib/sources.mjs";
 import { stagingListingId } from "../../tools/lib/reserved.mjs";
-import { classifyFile, scanHostRpcs } from "../lib/rpcscan.mjs";
+import { HOST_RPCS, RPC_RULES, classifyFile, scanHostRpcs } from "../lib/rpcscan.mjs";
 import { LATIN_SCRIPT_LOCALES, LOCALE_OWN_SCRIPTS, checkDisplayName, checkNames, foldDisplayName, loadTrademarks } from "../lib/names.mjs";
 import { scriptsUsed } from "../../tools/lib/ids.mjs";
 import { extractSignerFacts, loadRootKeys, loadWorkflowAllowlist } from "../lib/attestation.mjs";
@@ -2611,6 +2611,201 @@ await test("W_HOST_RPC_UNDECLARED — the rest warn instead of blocking", async 
   });
   assert(!r.blocked, JSON.stringify(errorCodes(r)));
   assert(codes(r).includes("W_HOST_RPC_UNDECLARED"), JSON.stringify(codes(r)));
+});
+
+await test("GetAiSettings is governed by `read_ai_settings`, and an undeclared call warns rather than blocks", () => {
+  // Astra 4b8c4ae8e. The name is in HOST_RPCS and has its RPC_RULES row today,
+  // and nothing pinned either: dropping the row made `isDeclared` answer "yes,
+  // by everybody" (no rule, no requirement), so a plugin calling it without the
+  // permission passed the scan in silence and was then refused on the user's
+  // machine. Not blocking: it reads the chat's provider, model and endpoint,
+  // never a key, and acts on nothing.
+  for (const spelling of ["host.GetAiSettings()", "host.get_ai_settings()", "ctx.host.getAiSettings()"]) {
+    const file = [{ name: "src/plugin.py", bytes: Buffer.from(spelling) }];
+    const bare = scanHostRpcs(file, { capabilities: ["tools"], permissions: {} });
+    for (const i of bare) emitted.add(i.code);
+    const hit = bare.find((i) => i.code === "W_HOST_RPC_UNDECLARED");
+    assert(hit, `${spelling}: ${JSON.stringify(bare)}`);
+    assert(hit.message.includes("`GetAiSettings`"), `${spelling}: the finding names the rpc: ${hit.message}`);
+    assert(hit.message.includes("`[permissions] read_ai_settings = { reason = \"…\" }`") && !hit.message.includes("[capabilities]"),
+      `the remedy names the permission and no capability: ${hit.message}`);
+    assert(!bare.some((i) => i.level === "error"), `${spelling}: ${JSON.stringify(bare)}`);
+    const declared = scanHostRpcs(file, { capabilities: ["tools"], permissions: { read_ai_settings: { reason: "use the user's model" } } });
+    assert(!declared.some((i) => /HOST_RPC_UNDECLARED/.test(i.code)), `${spelling}: ${JSON.stringify(declared)}`);
+  }
+});
+
+await test("an rpc name inside a longer word is not a call (Astra Music, 2026-12-05)", () => {
+  // `speak` matched as a substring, so a music player was refused
+  // E_HOST_RPC_UNDECLARED for Speak: `default_speaker()`, «speaker» and
+  // «speaks» in its plugin.toml. None of them names the rpc.
+  const declared = { capabilities: [], permissions: {} };
+  const innocent = [
+    { name: "src/player.py", bytes: Buffer.from("out = SoundCard.default_speaker()\ndef speak(text):\n    pass\n") },
+    { name: "plugin.toml", bytes: Buffer.from('description = "Pick a speaker. Astra speaks the track name."\n') },
+  ];
+  const clean = scanHostRpcs(innocent, declared);
+  assert(!clean.some((i) => i.code === "E_HOST_RPC_UNDECLARED" || i.code === "W_HOST_RPC_UNDECLARED"),
+    JSON.stringify(clean));
+
+  // The rpc itself, named the ways an SDK names it, is still found.
+  for (const call of [
+    "host.speak('hi')",
+    "await ctx.host.speak({ text })",
+    "host.Speak(req)",
+    "from astra_plugin_sdk.host import speak",
+    "use astra_plugin_sdk::host::speak;",
+    'const PATH = "/astra.plugin.Host/Speak";',
+  ]) {
+    const found = scanHostRpcs([{ name: "src/main.py", bytes: Buffer.from(call + "\n") }], declared);
+    assert(found.some((i) => i.code === "E_HOST_RPC_UNDECLARED"), `${call}: ${JSON.stringify(found)}`);
+  }
+
+  // A compiled file still reports the bare name: it carries no call to see.
+  const bin = scanHostRpcs(
+    [{ name: "bin/plugin", bytes: Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from("Speak")]) }], declared);
+  assert(bin.some((i) => i.code === "W_HOST_RPC_IN_OPAQUE_FILE"), JSON.stringify(bin));
+  const binWord = scanHostRpcs(
+    [{ name: "bin/plugin", bytes: Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from("default_speaker")]) }], declared);
+  assert(!binWord.some((i) => i.code === "W_HOST_RPC_IN_OPAQUE_FILE"), JSON.stringify(binWord));
+});
+
+await test("a call the SDKs and generated clients really write is still a call (review of #538)", () => {
+  // The whole-identifier rule above first dropped these, each of which the
+  // old substring scan refused: the Rust SDK's own `fire_trigger_caused_by`,
+  // C# gRPC's `…Async`, and an rpc reached by its name in quotes (getattr, an
+  // index, the wire name passed to a call) or through a destructured key. The daemon would still refuse the call at run time;
+  // the author would only hear it late. Each must stay an error.
+  const declared = { capabilities: [], permissions: {} };
+  const cases = [
+    ["src/lib.rs", 'ctx.fire_trigger_caused_by("on_x", "{}", None).await?;', "FireTrigger"],
+    ["Plugin.cs", "await client.SpeakAsync(req);", "Speak"],
+    ["Plugin.cs", "client.FireTriggerAsync(req);", "FireTrigger"],
+    ["src/plugin.py", 'getattr(self.host, "speak")("hi")', "Speak"],
+    ["src/plugin.py", 'fn = getattr(host, "fire_trigger")', "FireTrigger"],
+    ["src/plugin.py", 'host["speak"]("hi")', "Speak"],
+    ["src/index.js", "host['sendChatMessage']('hi')", "SendChatMessage"],
+    ["src/index.js", "host[`speak`]('hi')", "Speak"],
+    ["src/plugin.py", 'self._rpc("Speak", req)', "Speak"],
+    ["src/plugin.py", 'ctx.host[\'speak\']("hi")', "Speak"],
+    ["src/index.ts", "const { speak: say } = ctx.host;", "Speak"],
+  ];
+  for (const [name, code, rpc] of cases) {
+    const found = scanHostRpcs([{ name, bytes: Buffer.from(code + "\n") }], declared);
+    assert(found.some((i) => i.code === "E_HOST_RPC_UNDECLARED" && i.message.includes(`\`${rpc}\``)),
+      `${name}: ${code} → ${JSON.stringify(found)}`);
+  }
+  // And what must stay clean: a word containing the name, the author's own
+  // definition, a plugin's own tool called "speak", prose in a manifest.
+  const clean = [
+    ["src/player.py", "out = SoundCard.default_speaker()"],
+    ["src/player.py", "async def speak(text):\n    pass"],
+    ["src/tts.py", 'TOOLS = [{"name": "speak", "description": "Read text aloud"}]'],
+    ["src/ui.cs", "host.StopSpeaking();"],
+    ["plugin.toml", 'description = "speak"'],
+    ["README.md", 'Call `host["speak"]` to talk.'],
+    // a voice or chat plugin's own words, which the old substring scan refused:
+    ["src/plugin.py", 'print("speak")'],
+    ["src/plugin.py", 'logger.info("speak", x)'],
+    ["src/plugin.py", 'self.emit("speak", t)'],
+    ["src/index.js", "socket.on('speak', onSpeak)"],
+    ["src/plugin.py", '_("speak")'],
+    ["src/index.js", "i18n.t('speak')"],
+    ["src/plugin.py", 'parser.add_argument("speak")'],
+    ["src/plugin.py", 'config.get("mode", "speak")'],
+    ["src/plugin.py", 'MODES = ["speak", "stop"]'],
+    ["src/plugin.py", 'if mode in ("speak", "stop"): pass'],
+    ["src/index.js", "const handlers = { speak: onSpeak };"],
+    ["src/index.js", "return { ok: true, speak: false };"],
+    ["src/plugin.py", 'HANDLERS = {"speak": handler}'],
+  ];
+  for (const [name, code] of clean) {
+    const found = scanHostRpcs([{ name, bytes: Buffer.from(code + "\n") }], declared);
+    assert(!found.some((i) => i.code === "E_HOST_RPC_UNDECLARED" && i.message.includes("`Speak`")),
+      `${name}: ${code} → ${JSON.stringify(found)}`);
+  }
+});
+
+await test("every RPC_RULES row decides its own finding: error when blocking, warning when not, silent when declared", () => {
+  // The per-rpc cases above pin four rows by hand (FireTrigger, PushToUi,
+  // GetAiSettings, and the vendored-directory ones). The other eight rows, and
+  // the `blocking` flag of every row, were checked by nothing: flipping
+  // `Speak` to `blocking: false` turned a plugin that speaks in Astra's voice
+  // without declaring `speak` from a rejection into a yellow line, and no test
+  // went red. So this walks the table itself.
+  //
+  // The levels below are the SECOND copy of the table, written from the
+  // sentence in `rpcscan.mjs` above `RPC_RULES` ("these six act outside the
+  // plugin ... the reads and `StopSpeaking` warn"). Reading `blocking` back out
+  // of the row and expecting the scan to agree with it would pass for any
+  // flag, flipped or not. A new row, or a flipped flag, has to be argued for
+  // here as well.
+  const LEVEL = {
+    FireTrigger: "error",
+    SendChatMessage: "error",
+    SetVariable: "error",
+    SetThemeContribution: "error",
+    Speak: "error",
+    ProposeCommand: "error",
+    PushToUi: "warn",
+    SubscribeEvents: "warn",
+    GetAiSettings: "warn",
+    StopSpeaking: "warn",
+    GetUserIdentity: "warn",
+    RequestSettingsChange: "warn",
+  };
+  const rows = Object.entries(RPC_RULES);
+  assert(rows.length > 0, "an empty table would make this loop pass for nothing");
+  assertEqual(Object.keys(RPC_RULES).sort().join(", "), Object.keys(LEVEL).sort().join(", "),
+    "the rows of RPC_RULES and the rows this test expects are the same set");
+  for (const [rpc, rule] of rows) {
+    assert(HOST_RPCS.includes(rpc), `RPC_RULES has a row for \`${rpc}\`, which is not a method of PluginHostService (HOST_RPCS)`);
+    const level = LEVEL[rpc];
+    assertEqual(rule.blocking, level === "error", `the row for ${rpc}: \`blocking\` against the level written above (${level})`);
+    const snake = rpc.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    const camel = rpc.charAt(0).toLowerCase() + rpc.slice(1);
+    // One finding per rpc, and a message that names it. Not `findings[0]`: the
+    // scan matches names as substrings, so `StopSpeaking` also contains `Speak`
+    // and an undeclared call to it raises the `Speak` finding as well.
+    const own = (findings) => findings.filter((i) => i.message.includes(`names \`${rpc}\``));
+    for (const spelling of [`host.${rpc}()`, `host.${snake}()`, `ctx.host.${camel}()`]) {
+      const file = [{ name: "src/plugin.py", bytes: Buffer.from(spelling) }];
+      const bare = scanHostRpcs(file, { capabilities: ["tools"], permissions: {} });
+      for (const i of bare) emitted.add(i.code);
+      const mine = own(bare);
+      assertEqual(mine.length, 1, `${spelling}: exactly one finding names ${rpc}: ${JSON.stringify(bare)}`);
+      assertEqual(mine[0].level, level, `${spelling}: the level of ${rpc}`);
+      assertEqual(mine[0].code, level === "error" ? "E_HOST_RPC_UNDECLARED" : "W_HOST_RPC_UNDECLARED", `${spelling}: the code of ${rpc}`);
+      assert(mine[0].message.includes(`\`[permissions] ${rule.permission} = { reason = "…" }\``),
+        `${spelling}: the remedy names the permission ${rule.permission}: ${mine[0].message}`);
+
+      const withPermission = scanHostRpcs(file, { capabilities: ["tools"], permissions: { [rule.permission]: { reason: "x" } } });
+      assertEqual(own(withPermission).length, 0, `${spelling}: declaring ${rule.permission} silences ${rpc}: ${JSON.stringify(withPermission)}`);
+      if (rule.capability) {
+        const withCapability = scanHostRpcs(file, { capabilities: ["tools", rule.capability], permissions: {} });
+        assertEqual(own(withCapability).length, 0, `${spelling}: the older capability ${rule.capability} still silences ${rpc}: ${JSON.stringify(withCapability)}`);
+      }
+    }
+  }
+});
+
+await test("every host rpc is either an RPC_RULES row or one of the four that need no permission", () => {
+  // `isDeclared` answers "yes, by everybody" for an rpc with no row, so a name
+  // added to HOST_RPCS and nowhere else is listed, scanned for, and exempt —
+  // a clean scan for a call the daemon refuses on the user's machine. The Rust
+  // canary in bot/manifest-probe holds the same line against `ALWAYS_ALLOWED`;
+  // this is the half a `node` run can see. The four are spelled out here on
+  // purpose: a fifth has to be argued for in this file, not slipped in by
+  // forgetting a row.
+  const NEEDS_NO_PERMISSION = ["Register", "PluginLog", "GetPluginSelfConfig", "GetDaemonInfo"];
+  const unruled = HOST_RPCS.filter((rpc) => !Object.hasOwn(RPC_RULES, rpc));
+  assertEqual([...unruled].sort().join(", "), [...NEEDS_NO_PERMISSION].sort().join(", "),
+    "the rpcs with no RPC_RULES row are exactly the four that need no permission; anything else is a gated rpc nobody wrote a rule for");
+  for (const rpc of NEEDS_NO_PERMISSION) {
+    const findings = scanHostRpcs([{ name: "src/plugin.py", bytes: Buffer.from(`host.${rpc}()`) }], { capabilities: [], permissions: {} });
+    assert(!findings.some((i) => /HOST_RPC_UNDECLARED/.test(i.code)), `${rpc} needs no declaration: ${JSON.stringify(findings)}`);
+  }
+  assertEqual(new Set(HOST_RPCS).size, HOST_RPCS.length, "HOST_RPCS lists a method twice");
 });
 
 await test("a vendored SDK stub is not evidence of anything", () => {

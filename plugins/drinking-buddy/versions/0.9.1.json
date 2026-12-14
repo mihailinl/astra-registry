@@ -1,0 +1,37 @@
+{
+  "$comment": "Derived from megapunk04/drinking-buddy@v0.9.1. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "drinking-buddy",
+  "version": "0.9.1",
+  "published_at": "2026-12-11T17:27:03Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "megapunk04/drinking-buddy",
+    "tag": "v0.9.1",
+    "commit": "dbdf22ccb873f7ae51170dd7f9bcafe65a7dd45f"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/megapunk04/drinking-buddy/releases/download/v0.9.1/drinking-buddy-0.9.1-noarch.astraplugin",
+      "filename": "drinking-buddy-0.9.1-noarch.astraplugin",
+      "sha256": "edcae4e0061b949303c76fa08b6fb0549868229e9f9d976ba182cc4790347e6f",
+      "size": 16711
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "triggers",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "fire_trigger": {
+      "reason": "Reminds you that Astra is still there when you have been quiet for a while during an evening."
+    },
+    "send_chat_message": {
+      "reason": "Writes that reminder into the chat when you have been quiet during an evening (only if enabled in settings)."
+    }
+  }
+}

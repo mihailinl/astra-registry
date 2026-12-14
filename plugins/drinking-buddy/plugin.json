@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from megapunk04/drinking-buddy@v0.9.1 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "drinking-buddy",
+  "name": "Собутыльник",
+  "summary": "Counts what you drink in an evening by strength, splits large containers into pours, and shifts Astra's character by stage — as many stages as you like, each with its own threshold, name and…",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "megapunk04/drinking-buddy"
+  },
+  "added_at": "2026-12-11",
+  "description": "Counts what you drink in an evening by strength, splits large containers into pours, and shifts Astra's character by stage — as many stages as you like, each with its own threshold, name and optional prompt. Gives toasts and dares, pings you when you go quiet, scolds you in the morning for leaving without a goodbye, and keeps a stats page. Settings are grouped: counting, stages, character, chat, reminders, limit and water, games, history.",
+  "author": {
+    "name": "megapunk04"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ru": {
+      "name": "Собутыльник",
+      "summary": "Считает выпитое за вечер по градусу напитка, делит большую тару на порции, меняет характер Астры по стадиям — стадий может быть сколько угодно, у каждой свой порог, имя и при желании свой промпт.…"
+    }
+  }
+}

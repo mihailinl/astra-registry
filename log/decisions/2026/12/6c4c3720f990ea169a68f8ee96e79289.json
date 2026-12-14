@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:b9d6b106c21353d50c4881e045bb67c321d57681ca40d7552039b57b03018129"
+  ],
+  "commit": "38de396f2a3c35f0631e5049bab770cefbf570b2",
+  "decided_at": "2026-12-12T18:27:13Z",
+  "decision_id": "6c4c3720f990ea169a68f8ee96e79289",
+  "fingerprint": "0e616d4e95bd8516",
+  "plugin_id": "companion-2d-studio",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "HardinSK/companion-2d-studio",
+  "repository_id": "1494125180",
+  "repository_owner_id": "230465301",
+  "run": "49009746974/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "b5d9b079-b428-4ff8-8fef-e0f100a29291",
+  "tag": "v1.0.0",
+  "trigger": "ci",
+  "version": "1.0.0"
+}

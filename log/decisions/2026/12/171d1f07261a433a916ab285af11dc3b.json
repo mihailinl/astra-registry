@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:edcae4e0061b949303c76fa08b6fb0549868229e9f9d976ba182cc4790347e6f"
+  ],
+  "commit": "dbdf22ccb873f7ae51170dd7f9bcafe65a7dd45f",
+  "decided_at": "2026-12-11T17:29:01Z",
+  "decision_id": "171d1f07261a433a916ab285af11dc3b",
+  "fingerprint": "3775e92496492424",
+  "plugin_id": "drinking-buddy",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "megapunk04/drinking-buddy",
+  "repository_id": "1492971680",
+  "repository_owner_id": "256235971",
+  "run": "48836190861/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "13420bbb-851f-45a3-a02d-638a3c4f6a85",
+  "tag": "v0.9.1",
+  "trigger": "ci",
+  "version": "0.9.1"
+}
