@@ -323,10 +323,10 @@ function isBundledClient(fileName, text) {
 //      (`host.speak`, `host::speak`, `/astra.plugin.Host/Speak`), a call after
 //      it (`speak (…)`, but not `def speak(`, `fn speak(` or `function speak(`,
 //      which define the author's own), a line that imports it, and — in a
-//      code file, never in a manifest or prose — the name alone in quotes as
-//      an argument or index (`getattr(host, "speak")`, `host["speak"]`,
-//      `_rpc("Speak", …)`; not `{"name": "speak"}`, a plugin's own tool) or
-//      as a destructured key (`const { speak: say } = ctx.host`).
+//      code file, never in a manifest or prose — the name alone in quotes
+//      where only an rpc lookup puts it (`getattr(host, "speak")`,
+//      `host["speak"]`, the wire name in `_rpc("Speak", …)`), or a key
+//      destructured in a declaration (`const { speak: say } = ctx.host`).
 //
 // A compiled file or a bundled client is judged on (1) alone: its strings are
 // method paths and symbols with no call to see, and a hit there only warns.
@@ -341,7 +341,7 @@ const IMPORT_LINE = /^\s*(?:import|from|use|export)\b/;
 const PROSE_FILE = /\.(?:toml|json|ya?ml|md|markdown|txt|rst|html?|ini|cfg|lock)$/i;
 const QUOTES = new Set(['"', "'", "`"]);
 
-function namedIn(text, name, needUse, codeFile) {
+function namedIn(text, name, needUse, codeFile, isWire) {
   const suffix = `(?:${RPC_SUFFIXES.join("|")})?`;
   const re = new RegExp(`(^|[^${IDENT_CHARS}])${name}${suffix}(?![${IDENT_CHARS}])`, "g");
   for (const m of text.matchAll(re)) {
@@ -355,12 +355,21 @@ function namedIn(text, name, needUse, codeFile) {
     if (/^\s*\(/.test(text.slice(end, end + 64)) && !DEFINES.test(lead)) return true;
     if (IMPORT_LINE.test(lead)) return true;
     if (!codeFile) continue;
-    // Quoted alone AND passed or indexed — `getattr(host, "speak")`,
-    // `host["speak"]`, `_rpc("Speak", req)` — never a value like
-    // `{"name": "speak"}`, which is how a plugin names its OWN tool.
+    // Quoted alone, where only an rpc lookup puts it: `getattr(host, "speak")`,
+    // an index on a value (`host["speak"]`, `ctx.host['speak']`), or the wire
+    // name itself passed to a call (`_rpc("Speak", req)`). Not an event name,
+    // a log line, a command, an i18n key or a list (`print("speak")`,
+    // `socket.on('speak', …)`, `["speak", "stop"]`, `{"name": "speak"}`):
+    // voice and chat plugins say "speak" for their own things all the time.
     const prev = text[start - 1];
-    if (QUOTES.has(prev) && text[end] === prev && /[([,]\s*$/.test(text.slice(lineStart, start - 1))) return true;
-    if (/[{,]\s*$/.test(lead) && /^\s*:\s*[A-Za-z_$]/.test(text.slice(end, end + 64))) return true;
+    if (QUOTES.has(prev) && text[end] === prev) {
+      const head = text.slice(lineStart, start - 1);
+      if (/\bgetattr\s*\([^()]*,\s*$/.test(head)) return true;
+      if (/[A-Za-z0-9_$)\]]\[\s*$/.test(head)) return true;
+      if (isWire && /\(\s*$/.test(head)) return true;
+    }
+    // A destructured key, only in a declaration: `const { speak: say } = …`.
+    if (/\b(?:const|let|var)\s*\{[^}]*$/.test(lead) && /^\s*:\s*[A-Za-z_$]/.test(text.slice(end, end + 64))) return true;
   }
   return false;
 }
@@ -412,7 +421,7 @@ export function scanHostRpcs(files, declared) {
       // was firing, on the wrong evidence.
       const snake = rpc.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
       const camel = rpc.charAt(0).toLowerCase() + rpc.slice(1);
-      if (![rpc, snake, camel].some((name) => namedIn(text, name, needUse, !PROSE_FILE.test(f.name)))) continue;
+      if (![rpc, snake, camel].some((name) => namedIn(text, name, needUse, !PROSE_FILE.test(f.name), name === rpc))) continue;
       if (!hits.has(rpc)) hits.set(rpc, { source: [], opaque: [], weak: [] });
       const bucket =
         !needUse

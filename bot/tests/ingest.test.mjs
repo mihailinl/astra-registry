@@ -2673,8 +2673,8 @@ await test("an rpc name inside a longer word is not a call (Astra Music, 2026-12
 await test("a call the SDKs and generated clients really write is still a call (review of #538)", () => {
   // The whole-identifier rule above first dropped these, each of which the
   // old substring scan refused: the Rust SDK's own `fire_trigger_caused_by`,
-  // C# gRPC's `…Async`, and an rpc reached by its name in quotes or through a
-  // destructured key. The daemon would still refuse the call at run time;
+  // C# gRPC's `…Async`, and an rpc reached by its name in quotes (getattr, an
+  // index, the wire name passed to a call) or through a destructured key. The daemon would still refuse the call at run time;
   // the author would only hear it late. Each must stay an error.
   const declared = { capabilities: [], permissions: {} };
   const cases = [
@@ -2687,7 +2687,7 @@ await test("a call the SDKs and generated clients really write is still a call (
     ["src/index.js", "host['sendChatMessage']('hi')", "SendChatMessage"],
     ["src/index.js", "host[`speak`]('hi')", "Speak"],
     ["src/plugin.py", 'self._rpc("Speak", req)', "Speak"],
-    ["src/plugin.py", 'host.call("fire_trigger", payload)', "FireTrigger"],
+    ["src/plugin.py", 'ctx.host[\'speak\']("hi")', "Speak"],
     ["src/index.ts", "const { speak: say } = ctx.host;", "Speak"],
   ];
   for (const [name, code, rpc] of cases) {
@@ -2704,6 +2704,20 @@ await test("a call the SDKs and generated clients really write is still a call (
     ["src/ui.cs", "host.StopSpeaking();"],
     ["plugin.toml", 'description = "speak"'],
     ["README.md", 'Call `host["speak"]` to talk.'],
+    // a voice or chat plugin's own words, which the old substring scan refused:
+    ["src/plugin.py", 'print("speak")'],
+    ["src/plugin.py", 'logger.info("speak", x)'],
+    ["src/plugin.py", 'self.emit("speak", t)'],
+    ["src/index.js", "socket.on('speak', onSpeak)"],
+    ["src/plugin.py", '_("speak")'],
+    ["src/index.js", "i18n.t('speak')"],
+    ["src/plugin.py", 'parser.add_argument("speak")'],
+    ["src/plugin.py", 'config.get("mode", "speak")'],
+    ["src/plugin.py", 'MODES = ["speak", "stop"]'],
+    ["src/plugin.py", 'if mode in ("speak", "stop"): pass'],
+    ["src/index.js", "const handlers = { speak: onSpeak };"],
+    ["src/index.js", "return { ok: true, speak: false };"],
+    ["src/plugin.py", 'HANDLERS = {"speak": handler}'],
   ];
   for (const [name, code] of clean) {
     const found = scanHostRpcs([{ name, bytes: Buffer.from(code + "\n") }], declared);
