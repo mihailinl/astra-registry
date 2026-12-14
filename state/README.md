@@ -98,3 +98,15 @@ nothing. The shape, which is the same shape the workflow writes:
 
 Then `node tools/coverage/keepalive-age.mjs` before the push: green, not
 `pending` and not red. It is the only reader this file has.
+
+**Reading its runs.** The cron is `19 6 1-7 * *`: the workflow has a run on each
+of the first seven days of a month and none on the rest, so "last ran on the
+7th" is the ordinary state on the 14th, and `keepalive-age`, not the Actions
+tab, says whether the month landed. A run that ends `startup_failure` created no
+job at all: GitHub refused to start it, which is either a workflow-file error or
+a GitHub incident. Open githubstatus.com for that date first — the
+`startup_failure` of 2026-12-07 was the Actions incident of 19:11 to 19:59 UTC,
+which refused `Detectors` and `Plugins ingest` the same evening, and December
+was already recorded by the run of the 2nd. Then prove the file is sound by
+dispatching it (`gh workflow run keepalive.yml`): a dispatch parses the same
+file, and when the month is already recorded it commits nothing.
