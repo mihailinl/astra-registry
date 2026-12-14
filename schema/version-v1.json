@@ -110,6 +110,11 @@
       "additionalProperties": false
     },
     "changelog_url": { "type": "string", "pattern": "^https://" },
+    "notes": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Contract 6.47.0, BOT-113: the body of the GitHub Release `release` names, normalised at ingest (CRLF and lone CR to LF, trimmed, cut at the last line break within 8,192 UTF-8 bytes, or at the last character boundary when there is none) and recorded like `published_at`, so a later edit of that Release is not followed. Absent when the body is empty, and never written on a `direct` release. tools/build-index.mjs turns it into the catalogue's `notes_file`; the text is never inlined. bot/lib/release-notes.mjs is the one normaliser."
+    },
     "yanked": {
       "type": "boolean",
       "description": "Author withdrew this version. It stays in git and leaves the index. Not a revocation — a revocation is signed, lives in revocations.json, and arrives in Phase 3."

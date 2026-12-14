@@ -67,7 +67,7 @@ import { canonicalGithubId, firstPartyClaimProblems, isFirstPartyRecord, loadFir
 import { INDEX_SCHEMA } from "../bot/lib/sign.mjs";
 import { ICON_FORMATS, MAX_README_BYTES, iconDataUri } from "../bot/lib/assets.mjs";
 import { FLOOR_READS_README_FILE, applyReadmeRule } from "./lib/index-budget.mjs";
-import { iconAsset, readmeAsset } from "./lib/catalogue-assets.mjs";
+import { iconAsset, notesAsset, readmeAsset } from "./lib/catalogue-assets.mjs";
 import { FLAT_PROJECTION_KEYS } from "./lib/platform.mjs";
 
 const BANNER =
@@ -174,7 +174,13 @@ function listedReleases(plugin) {
     .sort((a, b) => -compareSemver(a.version, b.version));
 }
 
-function releaseRecord(doc) {
+/** The notes file a version record's `notes` name, or `null`: a `direct` release never has one. */
+function releaseNotes(doc) {
+  if (doc.release?.kind === "direct") return null;
+  return notesAsset(doc.notes);
+}
+
+function releaseRecord(doc, notes) {
   const artifacts = {};
   for (const [key, art] of Object.entries(doc.artifacts ?? {})) {
     artifacts[key] = {
@@ -198,6 +204,11 @@ function releaseRecord(doc) {
     ...(doc.low_tools !== undefined ? { low_tools: [...doc.low_tools] } : {}),
     ...(doc.permissions !== undefined ? { permissions: doc.permissions } : {}),
     ...(doc.changelog_url !== undefined ? { changelog_url: doc.changelog_url } : {}),
+    // BOT-113 (contract 6.47.0): the release's notes as a content-addressed file,
+    // only for a GitHub release that recorded some. Never inlined, never
+    // defaulted: a record with no `notes` has no member, so every record older
+    // than the member leaves `signed.plugins` byte for byte as it was (DEC-9).
+    ...(notes ? { notes_file: notes.member } : {}),
     ...(doc.staging === true ? { staging: true } : {}),
     ...(doc.staging === true && doc.staging_reason ? { staging_reason: doc.staging_reason } : {}),
     // The review mark (contract 3.0.0, B.4; DEC-19), byte for byte and only
@@ -623,7 +634,16 @@ export function buildCatalogue({ root = REPO_ROOT, serial, floorReadsReadmeFile 
       });
       continue;
     }
-    const records = releases.map(releaseRecord);
+    const notesOf = new Map();
+    for (const d of releases) {
+      try {
+        notesOf.set(d, releaseNotes(d));
+      } catch (e) {
+        entryErrors.push({ file: `plugins/${plugin.dir}/versions/${d.version}.json`, message: e.message });
+      }
+    }
+    const records = releases.map((d) => releaseRecord(d, notesOf.get(d) ?? null));
+    for (const n of notesOf.values()) if (n) assets.set(n.file.path, n.file.bytes);
     const latest = records[0];
     const { download_url, platform_downloads } = flatDownloads(latest);
     const p = plugin.doc;

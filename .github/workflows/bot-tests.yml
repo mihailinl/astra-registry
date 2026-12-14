@@ -173,6 +173,12 @@ jobs:
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node bot/tests/presentation.test.mjs
 
+      # BOT-113 (contract 6.47.0): the one normaliser of a release's notes, cut
+      # at 8,192 bytes on a line break or a character boundary.
+      - name: The release notes' normaliser
+        if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
+        run: node --test bot/tests/release-notes.test.mjs
+
       - name: The icon and README lifted out of the bundle
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node bot/tests/asset-check.test.mjs

@@ -28,6 +28,29 @@ import { test, assert, assertEqual, neverAsk, tmp, validateTree, errorsMatching 
 import { withFakeAstraPlugins } from "./fixtures.mjs";
 
 export async function run() {
+  // BOT-113 (contract 6.47.0): `notes` in a version record is accepted when it
+  // is the one form bot/lib/release-notes.mjs writes, and refused otherwise, so
+  // the catalogue's notes file is the same bytes whoever wrote the record.
+  await test("BOT-113: a version record's `notes` validates in the bot's form and is refused in any other, or on a direct release", async () => {
+    const src = path.join(REPO_ROOT, "tests/fixtures/id-collision/plugins/dice-roller");
+    const withNotes = (name, notes, over = {}) => {
+      const dir = path.join(tmp, `notes-valid-${name}`);
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.cpSync(src, path.join(dir, "plugins", "dice-roller"), { recursive: true });
+      const file = path.join(dir, "plugins", "dice-roller", "versions", "1.0.0.json");
+      const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+      fs.writeFileSync(file, stableStringify({ ...doc, notes, ...over }));
+      return dir;
+    };
+    const errors = async (dir) => (await validateTree(dir)).report.errors.map((e) => `${e.where}: ${e.message}`).filter((m) => m.includes("notes"));
+    assertEqual((await errors(withNotes("ok", "## 1.0.0\n\n- fixed"))).join("; "), "", "notes in the bot's form were refused");
+    for (const [what, text] of [["CRLF", "a\r\nb"], ["untrimmed", " a\n"], ["empty", ""], ["over the cap", "x".repeat(8193)]]) {
+      assert((await errors(withNotes(what.replace(/ /g, "-"), text))).length > 0, `${what} notes were accepted`);
+    }
+    const direct = await errors(withNotes("direct", "a", { release: { kind: "direct", base_url: "https://example.invalid/x/" } }));
+    assert(direct.some((m) => m.includes("direct")), `notes on a direct release were accepted: ${direct.join("; ")}`);
+  });
+
   // A listing whose every version is yanked is VALID and is left out of the
   // catalogue; a later version that is not yanked brings it back. Decided by
   // the coordinator on 2026-09-24, after the moderation run was measured

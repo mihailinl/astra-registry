@@ -209,6 +209,13 @@ export function pluginsWithoutPublisher(doc) {
 export const WITHHELD_ON_GAIN = Object.freeze(["owner_id", "icon", "readme_file"]);
 
 /**
+ * The same rule for a member of a `releases[]` entry (contract 6.47.0, BOT-113):
+ * `notes_file`, the release's notes as a content-addressed file. A release
+ * gains it where the head's release of the same `version` has none.
+ */
+export const RELEASE_WITHHELD_ON_GAIN = Object.freeze(["notes_file"]);
+
+/**
  * A member's introduction at an equal serial: `candidate` with each of
  * `members` taken off every entry that gained it where `headDoc`'s entry has
  * none.
@@ -233,7 +240,7 @@ export const WITHHELD_ON_GAIN = Object.freeze(["owner_id", "icon", "readme_file"
  *   `candidate`, the ids of the entries something was withheld from, and the
  *   members withheld
  */
-export function withholdGainedMembers(candidate, headDoc, members = WITHHELD_ON_GAIN) {
+export function withholdGainedMembers(candidate, headDoc, members = WITHHELD_ON_GAIN, releaseMembers = RELEASE_WITHHELD_ON_GAIN) {
   const doc = structuredClone(candidate);
   const plugins = (doc?.signed ?? doc)?.plugins ?? [];
   const headEntries = new Map(((headDoc?.signed ?? headDoc)?.plugins ?? []).map((e) => [e?.id, e ?? {}]));
@@ -249,8 +256,20 @@ export function withholdGainedMembers(candidate, headDoc, members = WITHHELD_ON_
         withheld.add(member);
       }
     }
+    const beforeReleases = new Map((Array.isArray(before.releases) ? before.releases : []).map((r) => [r?.version, r ?? {}]));
+    for (const release of Array.isArray(entry?.releases) ? entry.releases : []) {
+      const was = beforeReleases.get(release?.version);
+      if (!was) continue;
+      for (const member of releaseMembers) {
+        if (Object.hasOwn(release, member) && !Object.hasOwn(was, member)) {
+          delete release[member];
+          ids.add(entry.id);
+          withheld.add(member);
+        }
+      }
+    }
   }
-  return { doc, ids: [...ids], members: members.filter((m) => withheld.has(m)) };
+  return { doc, ids: [...ids], members: [...members, ...releaseMembers].filter((m) => withheld.has(m)) };
 }
 
 /** The note a withheld gain leaves, one spelling for the signer and the selftest that predicts it. */

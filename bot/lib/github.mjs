@@ -125,7 +125,7 @@ async function ask(fetchImpl, url, init) {
  * or 429 rate limit, a 401 from a token of ours — is GitHub not answering, and
  * a body that does not parse is too.
  *
- * @returns {Promise<{tag_name: string, html_url: string, published_at: string, target_commitish: string, assets: {name: string, size: number, browser_download_url: string}[]}>}
+ * @returns {Promise<{tag_name: string, html_url: string, published_at: string, body?: string | null, target_commitish: string, assets: {name: string, size: number, browser_download_url: string}[]}>}
  */
 export async function fetchRelease(repo, tag, fetchImpl = fetch) {
   const url = `${API}/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`;

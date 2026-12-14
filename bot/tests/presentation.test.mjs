@@ -31,6 +31,7 @@ import {
   sha256Hex,
 } from "../lib/assets.mjs";
 import { deriveListing } from "../lib/derive.mjs";
+import { unholdableStrings } from "../ingest.mjs";
 import { stableStringify } from "../../tools/lib/canonical.mjs";
 import { buildIndex } from "../../tools/build-index.mjs";
 import { loadPolicy, loadSources } from "../../tools/lib/sources.mjs";
@@ -906,3 +907,18 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(`PASS  ${passed} passed, 0 failed`);
+
+await test("BOT-113: the Release body is recorded as `notes`, normalised, and a body with nothing in it records no member", () => {
+  const record = (notes, extra = {}) => deriveListing({ ...baseInput, files: [], ...(notes === undefined ? {} : { notes }), ...extra }).version;
+  assertEqual(record("## Fixed\r\n- a\r\n", { recordNotes: true }).notes, "## Fixed\n- a", "the Release body was not recorded, normalised");
+  for (const empty of [undefined, null, "", " \r\n "]) {
+    assert(!Object.hasOwn(record(empty, { recordNotes: true }), "notes"), `an empty body ${JSON.stringify(empty)} recorded a member`);
+  }
+  assert(!Object.hasOwn(record("## Fixed"), "notes"), "the shipped switch (RECORD_NOTES = false) recorded notes");
+});
+
+await test("BOT-113 / 6.47.1: a body with a noncharacter records U+FFFD and the release is not refused for its notes", () => {
+  const derived = deriveListing({ ...baseInput, files: [], notes: "ok \ufdd0 and \u{1ffff} and a lone \ud800 and \u0000 and \u0085", recordNotes: true });
+  assertEqual(derived.version.notes, "ok \ufffd and \ufffd and a lone \ufffd and  and", "the controls and noncharacters were not normalised");
+  assertEqual(unholdableStrings(derived).length, 0, "the release was refused over its notes");
+});

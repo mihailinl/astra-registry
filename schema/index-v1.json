@@ -370,6 +370,17 @@
           "type": "string",
           "pattern": "^https://"
         },
+        "notes_file": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "sha256", "size"],
+          "properties": {
+            "path": { "type": "string", "pattern": "^assets/[0-9a-f]{64}\\.md$" },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "size": { "type": "integer", "minimum": 1, "maximum": 8192 }
+          },
+          "description": "Contract 6.47.0 (BOT-113): what changed in this release, as a content-addressed UTF-8 markdown file beside the catalogue, `registry/v1/assets/<sha256>.md` on the `signed` branch (BOT-109): the body of the GitHub Release the release names, recorded in the version record at ingest like `published_at`, with line feeds only and cut at the last line break within 8,192 bytes. Absent when the body is empty and on a `direct` release. OPTIONAL: a client that does not know it ignores it."
+        },
         "staging": {
           "type": "boolean"
         },

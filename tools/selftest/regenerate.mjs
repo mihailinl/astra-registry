@@ -475,6 +475,55 @@ export async function run() {
     assertEqual(named2.status, 1, `an explicitly named empty asset directory is a disagreement:\n${named2.stderr}`);
   });
 
+  await test("TRUST-49 and BOT-113: a candidate's notes_file member and its notes file are held to the derived ones", () => {
+    // Contract 6.47.0. One version record of the fixture carries `notes`; the
+    // regeneration must derive the member and the file from it, and a candidate
+    // that disagrees in either, or lacks the file, is not the derived catalogue.
+    const { dir, git, head } = fixtureClone("trust49-notes");
+    const versions = path.join(dir, "plugins", "fixture-alpha", "versions");
+    const versionFile = path.join(versions, "0.2.0.json");
+    const record = JSON.parse(fs.readFileSync(versionFile, "utf8"));
+    fs.writeFileSync(versionFile, JSON.stringify({ ...record, notes: "## Notes\n\n- one change" }, null, 2) + "\n");
+    git("add", "-A");
+    git("commit", "-qm", "a release with notes");
+    const commit = head();
+    const at = path.join(tmp, "trust49-notes-out");
+    fs.mkdirSync(at, { recursive: true });
+    const candidate = path.join(at, "index.json");
+    const assets = path.join(at, "assets");
+    const base = ["--generator", commit, "--source", commit, "--repo", dir];
+    assertEqual(regen([...base, "--out", candidate, "--out-assets", assets]).status, 0);
+    const doc = JSON.parse(fs.readFileSync(candidate, "utf8"));
+    const members = doc.plugins.flatMap((p) => p.releases.map((r) => r.notes_file)).filter(Boolean);
+    assertEqual(members.length, 1, "the regeneration did not derive the notes_file member");
+    const notesFile = path.join(assets, members[0].path.slice("assets/".length));
+    assertEqual(fs.readFileSync(notesFile, "utf8"), "## Notes\n\n- one change", "the notes file is not the recorded, trimmed text");
+    const compare = () => regen([...base, "--candidate", candidate, "--quiet"]);
+    assertEqual(compare().status, 0, "the candidate beside its own notes file did not agree");
+
+    fs.rmSync(notesFile);
+    const missing = compare();
+    assertEqual(missing.status, 1, `a missing notes file was not a disagreement:\n${missing.stderr}`);
+    assert(missing.stderr.includes("TRUST-49") && missing.stderr.includes("missing:"), `refused for something else:\n${missing.stderr}`);
+    fs.writeFileSync(notesFile, "## Notes\n\n- another change");
+    assertEqual(compare().status, 1, "a notes file of other bytes was not a disagreement");
+    fs.writeFileSync(notesFile, "## Notes\n\n- one change");
+    assertEqual(compare().status, 0, "the restored candidate no longer agrees");
+
+    // The member itself: a candidate that drops it, or states another size, disagrees.
+    for (const [what, mutate] of [
+      ["a dropped member", (m) => { delete m.notes_file; }],
+      ["another size", (m) => { m.notes_file.size += 1; }],
+    ]) {
+      const edited = structuredClone(doc);
+      mutate(edited.plugins.flatMap((p) => p.releases).find((r) => r.notes_file));
+      const file = path.join(at, "edited.json");
+      fs.writeFileSync(file, JSON.stringify(edited));
+      const r = regen([...base, "--candidate", file, "--candidate-assets", assets, "--quiet"]);
+      assertEqual(r.status, 1, `${what} was not a disagreement:\n${r.stderr}`);
+    }
+  });
+
   // ── the fixture is a tree the registry would accept ───────────────────────
   //
   // Every test below proves something about what the generator does to THIS

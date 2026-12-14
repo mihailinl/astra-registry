@@ -29,6 +29,7 @@ import { validate as validateSchema } from "./lib/jsonschema.mjs";
 import { POSITIVE_INTEGER_LITERAL, topLevelMembers } from "./lib/json-literal.mjs";
 import { catalogueStringify, ijsonProblems, pathSegment, stableStringify } from "./lib/canonical.mjs";
 import { compareSemver, parseSemver } from "./lib/semver.mjs";
+import { normaliseNotes } from "../bot/lib/release-notes.mjs";
 import { reservedPrefixViolation, stagingListingId } from "./lib/reserved.mjs";
 import {
   editDistance,
@@ -501,6 +502,19 @@ function checkVersionDoc(plugin, version, ctx) {
 
   for (const e of validateSchema(schemas.version, doc)) {
     report.error(where, `${e.path} ${e.message}`);
+  }
+  // BOT-113 (contract 6.47.0): `notes` is the one form bot/lib/release-notes.mjs
+  // writes, so the catalogue's `notes_file` bytes are the same whoever wrote
+  // the record, and a `direct` release has none (it names no GitHub Release).
+  if (typeof doc.notes === "string") {
+    if (normaliseNotes(doc.notes) !== doc.notes) {
+      report.error(where, "notes is not in the form the bot records",
+        "LF line breaks only, trimmed, non-empty and at most 8,192 UTF-8 bytes cut at a line break " +
+        "(bot/lib/release-notes.mjs, contract 6.47.0 BOT-113); a hand edit did not.");
+    }
+    if (doc.release?.kind === "direct") {
+      report.error(where, "notes on a `direct` release", "Notes are a GitHub Release's body; a direct release names none (BOT-113).");
+    }
   }
   // `low_tools` is a set the review is compared against (compileReview), and
   // the record is its one written form: sorted (JS code-unit order, the order
