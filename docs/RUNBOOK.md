@@ -978,9 +978,10 @@ environment `alerts`, so it turns red even when the alarm job hangs. The
 alarm to Telegram is sent once per state through the same action as every
 other check, and its alert job posts the heartbeat of receiver check
 `run-watchdog` (secret `ASTRA_DEADMAN_URL_RUN_WATCHDOG` in environment
-`alerts`). Until the owner creates that check and stores its URL, the job says
-so in its summary and stays green. Its stale-run and silent-workflow alarms go
-to the owner's quiet chat once `ASTRA_ALERT_OWNER_CHAT_ID` is set (§7.14).
+`alerts`). The check exists on the receiver (created 2026-12-14), so a missing
+secret turns that step red, like every other check's. Its stale-run and
+silent-workflow alarms go to the owner's quiet chat once
+`ASTRA_ALERT_OWNER_CHAT_ID` is set (§7.14).
 
 **What to do.** Open the stale run. Re-run it (`gh run rerun <id>`); if it
 stays stale, cancel it (`gh run cancel <id>`), which frees the group. The next

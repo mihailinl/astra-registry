@@ -177,6 +177,24 @@ export const GITHUB_SCHEDULED_PARTIES = ["registry", "test-repository"];
 // and the ping URLs of the rows it posts to and nothing else. The one job that
 // maps more is RC-R1-0's reach step, which `bot/tests/alert.test.mjs` holds to
 // exactly `credentials()`.
+//
+// ── `receiver_pending`: a check the owner has not created yet ───────────────
+//
+// An optional sentence on a registry row naming the owner's act that creates
+// the check on the receiver (and stores its ping URL in environment `alerts`).
+// While a row carries it, a missing ping secret is said where a person reads
+// it — the heartbeat step's log and job summary (`bot/heartbeat.mjs`), a
+// `warn` line in the reach assertion (`tools/reach-assertion.mjs`) — and is
+// not red, because nothing can page for a check that does not exist, and
+// once it exists a lost secret is silence the receiver pages on. Without the
+// member a missing secret is red, as it is on every row.
+//
+// No row carries it today: `run-watchdog`, the last, lost it the day its
+// check was created and pinged (2026-12-14). It stays as a mechanism for the
+// next row that is added before its receiver check exists, with one
+// obligation: delete the member in the first change to this file after the
+// secret exists. `bot/tests/alert.test.mjs` proves the mechanism on a
+// synthetic row and holds the committed table to carrying none.
 
 export const CHECKS = [
   {
@@ -513,18 +531,6 @@ export const CHECKS = [
     created_disarmed: false,
     armed_at: null,
     signals: ["success"],
-    // `receiver_pending`: the owner's act that creates this check, stated
-    // while it may still be undone. While the ping secret is absent the
-    // heartbeat step says so in the job's summary and stays green, instead of
-    // turning the watchdog's alert job red every ten minutes for an act nobody
-    // has had time to perform. Safe after the act too: once the check exists on
-    // the receiver, a lost secret is silence, and the receiver pages on
-    // silence. Delete the member in any later change to this file after the
-    // secret exists, and a missing secret is red again like every other row's.
-    receiver_pending:
-      "create check run-watchdog on healthchecks.io (timeout 1439 minutes, grace 1 minute: its 1440-minute " +
-      "bound, as astra-plugins-ops tools/deadman-setup.mjs builds every check) and store its ping URL as " +
-      "secret ASTRA_DEADMAN_URL_RUN_WATCHDOG in environment `alerts`",
     // The alarms only the owner can act on (bot/alert.mjs `ownerCodes`): a run
     // GitHub will not end, a bot workflow that stopped succeeding.
     owner_codes: ["A_RUN_STALE", "A_WORKFLOW_SILENT"],
