@@ -111,7 +111,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { safeRepo, safeTag } from "./safe.mjs";
-import { ID_PATTERN } from "../../tools/lib/ids.mjs";
+import { ID_PATTERN, UUID_V47_PATTERN } from "../../tools/lib/ids.mjs";
 import { SEMVER_PATTERN } from "../../tools/lib/semver.mjs";
 import { stableStringify } from "../../tools/lib/canonical.mjs";
 import { REPO_ROOT } from "../../tools/lib/sources.mjs";
@@ -155,7 +155,7 @@ const SEMVER_RE = new RegExp(SEMVER_PATTERN);
 /** §0.7: `repository_id` is a canonical base-10 digit string, never coerced. */
 const BASE10_RE = /^[0-9]{1,20}$/;
 /** §0.7: `submission_id` and `service_decision_id` are lowercase UUID v4 or v7. */
-const UUID_V47_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const UUID_V47_RE = new RegExp(UUID_V47_PATTERN);
 const DECISION_ID_RE = new RegExp(`^[0-9a-f]{${DECISION_ID_CHARS}}$`);
 /** bot/lib/policy/release.mjs's FINGERPRINT_CHARS: 16 lowercase hex. */
 const FINGERPRINT_RE = /^[0-9a-f]{16}$/;

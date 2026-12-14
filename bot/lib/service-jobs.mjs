@@ -40,9 +40,9 @@ import { CLAIMED_FROM, VERDICT_OUTCOMES, heldReasonsFor, noticeExempt } from "./
 import { safeRepo, safeTag } from "./safe.mjs";
 import { isUsableTag } from "./poll.mjs";
 import { isTime } from "../../tools/lib/time.mjs";
-import { ID_PATTERN } from "../../tools/lib/ids.mjs";
+import { ID_PATTERN, UUID_V47_PATTERN } from "../../tools/lib/ids.mjs";
 
-const UUID_V47_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const UUID_V47_RE = new RegExp(UUID_V47_PATTERN);
 const BASE10_RE = /^[0-9]{1,20}$/;
 /** §0.7: the attempt identity is opaque. It is echoed, so it is held to a shape that is safe to echo. */
 const ATTEMPT_RE = /^[A-Za-z0-9._:-]{1,128}$/;

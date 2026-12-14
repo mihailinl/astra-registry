@@ -294,14 +294,14 @@ export async function run() {
 
   // Watched failing with the `kind_keys` spread removed from `signed`: the
   // document verified and carried no kind keys.
-  await test("kind keys: six kinds' pairs are written sorted, current from the signing instant and next 60 s later, and --verify lists them", () => {
+  await test("kind keys: seven kinds' pairs are written sorted, current from the signing instant and next 60 s later, and --verify lists them", () => {
     const dir = sandboxWithRoot("trust-kind-ok", TRUST_ROOT_A.keyId, TRUST_ROOT_A.publicKey);
-    const kinds = ["packs", "games", "commands", "models", "characters", "animsets"];
+    const kinds = ["packs", "games", "commands", "providers", "models", "characters", "animsets"];
     const files = kinds.flatMap(pairFiles).reverse();
     const r = signTrust(dir, kindArgs(files));
     assert(r.status === 0, r.stderr);
     const s = JSON.parse(fs.readFileSync(trustOut(dir), "utf8")).signed;
-    assert(s.kind_keys.length === 12, `${s.kind_keys.length} kind keys`);
+    assert(s.kind_keys.length === 14, `${s.kind_keys.length} kind keys`);
     const order = s.kind_keys.map((k) => `${k.kind}/${k.role}`);
     const want = [...kinds].sort().flatMap((k) => [`${k}/current`, `${k}/next`]);
     assert(JSON.stringify(order) === JSON.stringify(want), order.join(" "));

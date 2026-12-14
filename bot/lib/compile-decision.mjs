@@ -140,7 +140,7 @@ import {
 } from "./moderation.mjs";
 import { git } from "../../tools/coverage/git.mjs";
 import { isTimeWithFraction } from "../../tools/lib/time.mjs";
-import { ID_PATTERN } from "../../tools/lib/ids.mjs";
+import { ID_PATTERN, UUID_V47_PATTERN } from "../../tools/lib/ids.mjs";
 import {
   ACTIONS as ADVISORY_ACTIONS,
   ADVISORY_FILE,
@@ -1745,7 +1745,8 @@ function compileAppeal(root, d, { decidedAt, date, reason, batch = null }) {
  * category text follows from the log: the transparency log's entry and the
  * advisory page read the effective category.
  */
-const CORRECTS_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// §0.7's UUID, the one pattern (`tools/lib/ids.mjs`).
+const CORRECTS_RE = new RegExp(UUID_V47_PATTERN);
 function compileCorrection(root, d, { decidedAt, date, reason, batch = null }) {
   if (typeof d.corrects !== "string" || !CORRECTS_RE.test(d.corrects)) {
     return refuse(d, "kind_refused", "an M_CORRECT_CATEGORY names the applied decision it corrects, as `corrects`, and this one names none");

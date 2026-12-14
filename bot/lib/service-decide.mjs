@@ -81,13 +81,13 @@ import { loadSources } from "../../tools/lib/sources.mjs";
 import { cleanEnv } from "../../tools/lib/git-env.mjs";
 import { isTime } from "../../tools/lib/time.mjs";
 import { decisionId, submissionKey } from "./decisions.mjs";
-import { ID_PATTERN } from "../../tools/lib/ids.mjs";
+import { ID_PATTERN, UUID_V47_PATTERN } from "../../tools/lib/ids.mjs";
 import { SEMVER_PATTERN } from "../../tools/lib/semver.mjs";
 import { isFirstPartyId, loadFirstParty, sameAccountRename, versionStandsUnderSource } from "../../tools/lib/first-party.mjs";
 
 const ID_RE = new RegExp(ID_PATTERN);
 const SEMVER_RE = new RegExp(SEMVER_PATTERN);
-const UUID_V47_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const UUID_V47_RE = new RegExp(UUID_V47_PATTERN);
 const FINGERPRINT_RE = /^[0-9a-f]{16}$/;
 const SHA1_RE = /^[0-9a-f]{40}$/;
 const BASE10_RE = /^[0-9]{1,20}$/;

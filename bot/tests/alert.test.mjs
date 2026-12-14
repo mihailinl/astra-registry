@@ -61,6 +61,7 @@ import {
   CHECK_NAME_PATTERN,
   OWNER_CODE_PATTERN,
   boundMinutes,
+  findCheck,
   ownerCodes,
   optionalAlertsSecrets,
   secretName,
@@ -1554,27 +1555,69 @@ await test("the owner class is decided in ONE place, the table, and each of its 
   assert.match(bad({ party: "probe-host" }).join(""), /owner_codes on a check whose alarms/);
 });
 
-await test("run-watchdog: its heartbeat waits on the owner's act — a summary line, not a red step — and posts once the secret exists", async () => {
+/**
+ * Runs `fn` with one synthetic registry row in the committed table, as the next
+ * check added before its receiver check exists would be listed, and takes it
+ * out again. `receiver_pending` is a mechanism with no production row (the
+ * last, `run-watchdog`, lost it when its check was created on 2026-12-14), so
+ * it is proved on a row of its own: the same code paths, the table's own
+ * guards included, with nothing about a real check's receiver assumed.
+ */
+async function withPendingRow(fn) {
+  const row = {
+    ...CHECKS.find((c) => c.name === "run-watchdog"),
+    name: "synthetic-pending",
+    receiver_pending: "create check synthetic-pending on the receiver and store its ping URL as secret ASTRA_DEADMAN_URL_SYNTHETIC_PENDING in environment `alerts`",
+  };
+  CHECKS.push(row);
+  try {
+    return await fn(row);
+  } finally {
+    CHECKS.splice(CHECKS.indexOf(row), 1);
+  }
+}
+
+await test("receiver_pending: a heartbeat whose receiver check is not created yet says so in the summary and stays green, and posts once the secret exists", async () => {
   const dir = fs.mkdtempSync(path.join(REPO, ".heartbeat-pending-"));
   try {
-    const summary = path.join(dir, "summary.md");
-    const r = recorder();
-    const out = await postHeartbeat({ check: "run-watchdog", env: { GITHUB_STEP_SUMMARY: summary }, fetchImpl: r.fetchImpl, log: quiet });
-    assert.equal(out.code, 0, "a receiver check the owner has not created turned the step red");
-    assert.equal(r.calls.length, 0);
-    const said = fs.readFileSync(summary, "utf8");
-    assert.match(said, /ASTRA_DEADMAN_URL_RUN_WATCHDOG is not set/);
-    assert.match(said, /healthchecks\.io/);
-    const set = await postHeartbeat({ check: "run-watchdog", env: { ASTRA_DEADMAN_URL_RUN_WATCHDOG: "https://receiver.example/ping/wd" }, fetchImpl: recorder().fetchImpl, log: quiet });
-    assert.equal(set.code, 0);
-    assert.equal(set.pending, undefined);
-    // Every other row keeps the rule: a missing secret is red.
-    const other = await postHeartbeat({ check: "served-set", env: {}, fetchImpl: recorder().fetchImpl, log: quiet });
-    assert.equal(other.code, 1, "receiver_pending leaked to a check whose receiver exists");
+    await withPendingRow(async (row) => {
+      assert.deepEqual(tableProblems(), [], "a row with a receiver_pending sentence is not a sound row");
+      const summary = path.join(dir, "summary.md");
+      const r = recorder();
+      const out = await postHeartbeat({ check: row.name, env: { GITHUB_STEP_SUMMARY: summary }, fetchImpl: r.fetchImpl, log: quiet });
+      assert.equal(out.code, 0, "a receiver check the owner has not created turned the step red");
+      assert.equal(out.pending, true);
+      assert.equal(r.calls.length, 0);
+      const said = fs.readFileSync(summary, "utf8");
+      assert.match(said, /ASTRA_DEADMAN_URL_SYNTHETIC_PENDING is not set/);
+      assert.match(said, /waits on the owner: create check synthetic-pending/);
+      const posted = recorder();
+      const set = await postHeartbeat({ check: row.name, env: { ASTRA_DEADMAN_URL_SYNTHETIC_PENDING: "https://receiver.example/ping/sp" }, fetchImpl: posted.fetchImpl, log: quiet });
+      assert.equal(set.code, 0);
+      assert.equal(set.pending, undefined);
+      assert.deepEqual(posted.calls.map((c) => c.url), ["https://receiver.example/ping/sp"], "the secret was set and nothing was posted");
+      // Every row without the member keeps the rule: a missing secret is red.
+      const other = await postHeartbeat({ check: "served-set", env: {}, fetchImpl: recorder().fetchImpl, log: quiet });
+      assert.equal(other.code, 1, "receiver_pending leaked to a check whose receiver exists");
+    });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-  assert.deepEqual(CHECKS.filter((c) => c.receiver_pending).map((c) => c.name), ["run-watchdog"]);
+  assert.ok(!findCheck("synthetic-pending"), "the synthetic row stayed in the committed table");
+});
+
+await test("run-watchdog: its receiver check exists, so no row is pending and a missing secret is red like every other row's", async () => {
+  assert.deepEqual(CHECKS.filter((c) => c.receiver_pending).map((c) => c.name), [],
+    "a row waits on the owner again: delete its receiver_pending in the change that follows his act");
+  assert.deepEqual(credentials().filter((c) => c.pending), [], "the reach assertion lists a pending credential");
+  const r = recorder();
+  const out = await postHeartbeat({ check: "run-watchdog", env: {}, fetchImpl: r.fetchImpl, log: quiet });
+  assert.equal(out.code, 1, "run-watchdog without its secret is green, so a lost secret hides a watchdog that never pings");
+  assert.match(out.problems.join("\n"), /ASTRA_DEADMAN_URL_RUN_WATCHDOG is not set/);
+  assert.equal(r.calls.length, 0);
+  const set = await postHeartbeat({ check: "run-watchdog", env: { ASTRA_DEADMAN_URL_RUN_WATCHDOG: "https://receiver.example/ping/wd" }, fetchImpl: r.fetchImpl, log: quiet });
+  assert.equal(set.code, 0);
+  assert.deepEqual(r.calls.map((c) => c.url), ["https://receiver.example/ping/wd"]);
   assert.ok(alertsEnvironmentSecrets().includes("ASTRA_DEADMAN_URL_RUN_WATCHDOG"), "the owner's act is missing from the list environment `alerts` is built from");
 });
 
@@ -1624,17 +1667,27 @@ await test("review of #506 S7: an owner chat that is the COPY chat is refused, w
 });
 
 await test("review of #506 S4: reach-assertion skips a receiver_pending credential with a warning and still posts the rest", async () => {
+  await withPendingRow(async (row) => {
+    // `reachEnv` fills every credential the table names, the synthetic one too.
+    const without = (secret) => { const { env } = reachEnv(); delete env[secretName(row.name)]; delete env[secret]; return env; };
+    const env = without(null);
+    const out = await reach({ env, fetchImpl: reachReceiver().fetchImpl });
+    assert.ok(!out.codes.includes("REACH_CREDENTIAL_NOT_ONE_CHECK"), `a check the owner has not created turned reach red: ${out.codes}`);
+    assert.ok(out.posts > 0, "nothing was posted, so one pending check held back every other credential");
+    assert.ok(out.lines.some((l) => /^warn {2}ASTRA_DEADMAN_URL_SYNTHETIC_PENDING .*waits on the owner/.test(l)));
+    const other = without("ASTRA_DEADMAN_URL_SIGNER");
+    assert.ok((await reach({ env: other, fetchImpl: reachReceiver().fetchImpl })).codes.includes("REACH_CREDENTIAL_NOT_ONE_CHECK"),
+      "a missing credential of a check that exists stopped being red");
+  });
+});
+
+await test("run-watchdog: reach-assertion is red without its credential, like every other row's", async () => {
   const { env } = reachEnv();
+  assert.ok(env.ASTRA_DEADMAN_URL_RUN_WATCHDOG, "the credential list no longer holds run-watchdog's");
   delete env.ASTRA_DEADMAN_URL_RUN_WATCHDOG;
-  const r = reachReceiver();
-  const out = await reach({ env, fetchImpl: r.fetchImpl });
-  assert.ok(!out.codes.includes("REACH_CREDENTIAL_NOT_ONE_CHECK"), `a check the owner has not created turned reach red: ${out.codes}`);
-  assert.ok(out.posts > 0, "nothing was posted, so one pending check held back every other credential");
-  assert.ok(out.lines.some((l) => /^warn {2}ASTRA_DEADMAN_URL_RUN_WATCHDOG .*waits on the owner/.test(l)));
-  const { env: other } = reachEnv();
-  delete other.ASTRA_DEADMAN_URL_SIGNER;
-  assert.ok((await reach({ env: other, fetchImpl: reachReceiver().fetchImpl })).codes.includes("REACH_CREDENTIAL_NOT_ONE_CHECK"),
-    "a missing credential of a check that exists stopped being red");
+  const out = await reach({ env, fetchImpl: reachReceiver().fetchImpl });
+  assert.ok(out.codes.includes("REACH_CREDENTIAL_NOT_ONE_CHECK"), `run-watchdog's missing credential is not red: ${out.codes}`);
+  assert.ok(out.lines.some((l) => /^RED {3}ASTRA_DEADMAN_URL_RUN_WATCHDOG .*is not set/.test(l)), out.lines.join("\n"));
 });
 
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"}  bot/tests/alert.test.mjs, ${failures} failed`);

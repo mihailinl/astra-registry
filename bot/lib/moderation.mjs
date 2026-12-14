@@ -86,7 +86,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { REPO_ROOT } from "../../tools/lib/sources.mjs";
-import { ADVISORY_ID_PATTERN, ID_PATTERN, unsafeDisplayText } from "../../tools/lib/ids.mjs";
+import { ADVISORY_ID_PATTERN, ID_PATTERN, UUID_V47_PATTERN, unsafeDisplayText } from "../../tools/lib/ids.mjs";
 import { parseSemver } from "../../tools/lib/semver.mjs";
 
 export const SCHEMA = "astra.registry.moderation-log/1";
@@ -487,7 +487,8 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ADVISORY_ID = new RegExp(ADVISORY_ID_PATTERN);
 const ID_RE = new RegExp(ID_PATTERN);
 // §0.7: `service_decision_id` is a lowercase canonical UUID v4 or v7 (RFC 9562).
-const SERVICE_DECISION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// `tools/lib/ids.mjs` holds the one pattern; `tools/lib/priv-rules.mjs` reads it too.
+const SERVICE_DECISION_ID = new RegExp(UUID_V47_PATTERN);
 // §0.7: `decision_id` is 32 lowercase hex, deterministic (bot).
 const DECISION_ID = /^[0-9a-f]{32}$/;
 
