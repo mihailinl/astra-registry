@@ -42,6 +42,8 @@
 // because a repository file says so. `roles` is a parameter so that the
 // canary, and only the canary, can pass the published ones.
 
+import { UUID_V47_PATTERN } from "./ids.mjs";
+
 /**
  * Every composed document kind, and the TOP-LEVEL members it may carry.
  *
@@ -87,7 +89,14 @@ export const DOCUMENT_MEMBERS = {
     members: ["$comment", "date", "action", "plugin", "versions", "reason", "advisory", "appeal",
       "category", "reverses", "appeal_of", "outcome", "service_decision_id", "declared_interest",
       "corrects", "previous_category", "low_tools", "basis"],
-    uuidOk: ["service_decision_id", "corrects"],
+    // `reverses` and `appeal_of` name the service decision they undo or appeal, and the
+    // validator (bot/lib/moderation.mjs) takes a service_decision_id UUID in both. They were
+    // not told: the first relist the service produced (2026-12-12) carried `reverses: <uuid>`
+    // and turned the coverage canary red, which a recurring shape answers with a rule and not
+    // an entry in priv-scan-exempt.json. `uuidOk` exempts a member's value only when the value
+    // IS one such id (`uuidOnly`, below): a UUID inside prose, a list or a nested object in the
+    // same member is still a finding.
+    uuidOk: ["service_decision_id", "corrects", "reverses", "appeal_of"],
     handleOk: [],
     source: "contract MOD-33; bot/moderation/README.md; M-T1.6; `$comment` per bot/moderation/*.json on main",
   },
@@ -99,7 +108,11 @@ export const DOCUMENT_MEMBERS = {
       "plugin_id", "version", "repo", "repository_id", "repository_owner_id", "tag", "commit",
       "artifact_digests", "fingerprint", "state", "reasons", "category", "appeal_of", "outcome",
       "declared_interest", "publish_after", "run", "advisory"],
-    uuidOk: ["submission_id", "service_decision_id"],
+    // `service_decision_id` is no member of this kind (an undeclared member is refused before
+    // `uuidOk` is read), so naming it here was dead; `appeal_of` is one, and an appeal's record
+    // (`appealRecordOwed` in bot/lib/compile-decision.mjs) carries the service decision id it is
+    // of. It is exempt as the moderation log's is: when it IS one id (`uuidOnly`).
+    uuidOk: ["submission_id", "appeal_of"],
     // DEC-7 carries a moderator HANDLE, which PRIV-2 permits in that member
     // and in no other. A handle anywhere else is a moderator's name in a place
     // nobody will think to look for one.
@@ -313,6 +326,10 @@ function looksLikeAFile(address) {
 }
 const HANDLE_RE = /(?:^|\s)(@[A-Za-z0-9](?:[A-Za-z0-9_-]{1,38}))/g;
 const UUID_RE = /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/g;
+// What a `uuidOk` member may hold, whole: §0.7's id, the one pattern `bot/lib/moderation.mjs`
+// validates it with (`tools/lib/ids.mjs`). UUID_RE above finds a UUID anywhere; this one says
+// a string is exactly one.
+const DECISION_ID_RE = new RegExp(UUID_V47_PATTERN);
 // A Telegram supergroup or channel id, a t.me link and a tg: URI. A Telegram
 // USER id is a bare integer and there is no shape that separates one from a
 // run number, a byte count or a year; the member-name rule below is what
@@ -489,17 +506,28 @@ function nestedFindings(value, table, where, kind, source, roles) {
 
 function walkValue(v, ctx, found, where) {
   if (typeof v === "string") {
-    for (const f of shapeFindings(v, ctx)) found.push({ ...f, what: `${where}: ${f.what}` });
+    // `uuidOk` is the exemption of one value that IS a decision id (`uuidOnly`), not of every
+    // UUID a member's value happens to contain: `"<decision id> requested by <account id>"`
+    // is the shape the exemption exists to keep out, and so is the same string one level down.
+    for (const f of shapeFindings(v, uuidOnly(v, ctx))) found.push({ ...f, what: `${where}: ${f.what}` });
     return;
   }
-  if (Array.isArray(v)) { v.forEach((e, i) => walkValue(e, ctx, found, `${where}[${i}]`)); return; }
+  // A list or an object under a `uuidOk` member holds no id the table says may be there: the
+  // exemption does not descend (`uuidOk: false` for everything below).
+  const below = ctx.uuidOk ? { ...ctx, uuidOk: false } : ctx;
+  if (Array.isArray(v)) { v.forEach((e, i) => walkValue(e, below, found, `${where}[${i}]`)); return; }
   if (v && typeof v === "object") {
     for (const [k, e] of Object.entries(v)) {
       // Nested member names are not in the position table (see DOCUMENT_MEMBERS).
       // A nested name that says Telegram is still caught, because that rule is
       // about the name and not about the table.
-      const nctx = TELEGRAM_MEMBER_RE.test(k) ? { ...ctx, member: k } : ctx;
+      const nctx = TELEGRAM_MEMBER_RE.test(k) ? { ...below, member: k } : below;
       walkValue(e, nctx, found, `${where}.${k}`);
     }
   }
+}
+
+/** `ctx`, with `uuidOk` kept only when the trimmed value is exactly one §0.7 id. */
+function uuidOnly(text, ctx) {
+  return ctx.uuidOk && !DECISION_ID_RE.test(text.trim()) ? { ...ctx, uuidOk: false } : ctx;
 }

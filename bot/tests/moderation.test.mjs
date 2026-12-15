@@ -373,7 +373,9 @@ test("service_decision_id is §0.7's UUID and nothing else", () => {
   // And priv-scan has to be willing to see a UUID in that member and nowhere
   // else, or a valid entry is a privacy finding.
   // 6.7.0: a correction names the corrected entry by its service_decision_id.
-  assert.deepEqual(DOCUMENT_MEMBERS["moderation-entry"].uuidOk, ["service_decision_id", "corrects"]);
+  // 2026-12-12: a relist names the decision it undoes in `reverses`, and an appeal names what it
+  // appeals in `appeal_of`; both are service_decision_ids and the validator takes a UUID in both.
+  assert.deepEqual(DOCUMENT_MEMBERS["moderation-entry"].uuidOk, ["service_decision_id", "corrects", "reverses", "appeal_of"]);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

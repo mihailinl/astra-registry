@@ -137,6 +137,12 @@ jobs:
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node --test bot/tests/workflows.test.mjs
 
+      # Every sparse checkout holds the files its job runs and lists only files
+      # that exist: a list nobody updated fails on a schedule, not in review.
+      - name: Every sparse checkout holds what its job runs
+        if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
+        run: node --test bot/tests/sparse-checkout.test.mjs
+
       # Every third-party action pinned by a 40-hex commit SHA: a movable tag
       # runs whatever its owner (or a thief) moves it to, with this repository's
       # tokens, in the jobs that hold the signing key.

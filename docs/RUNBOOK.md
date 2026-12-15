@@ -932,7 +932,9 @@ acknowledges `main` again. Instead:
 1. The owner acknowledges the branch on the site's operator page (Workshop →
    operator → "pre-acknowledge"), comparing the head and the two digests the
    summary prints with what the page shows.
-2. Merge within 72 hours, and **do not push to the branch again**: a new head
+2. Merge before the acknowledgement expires (the operator page shows the time;
+   72 hours after the service first read the head), and **do not push to the
+   branch again**: a new head
    is a new tree, and needs a new acknowledgement.
 
 If the summary says to update the branch first, `main` has moved inside the
@@ -982,9 +984,10 @@ environment `alerts`, so it turns red even when the alarm job hangs. The
 alarm to Telegram is sent once per state through the same action as every
 other check, and its alert job posts the heartbeat of receiver check
 `run-watchdog` (secret `ASTRA_DEADMAN_URL_RUN_WATCHDOG` in environment
-`alerts`). Until the owner creates that check and stores its URL, the job says
-so in its summary and stays green. Its stale-run and silent-workflow alarms go
-to the owner's quiet chat once `ASTRA_ALERT_OWNER_CHAT_ID` is set (§7.14).
+`alerts`). The check exists on the receiver (created 2026-12-14), so a missing
+secret turns that step red, like every other check's. Its stale-run and
+silent-workflow alarms go to the owner's quiet chat once
+`ASTRA_ALERT_OWNER_CHAT_ID` is set (§7.14).
 
 **What to do.** Open the stale run. Re-run it (`gh run rerun <id>`); if it
 stays stale, cancel it (`gh run cancel <id>`), which frees the group. The next

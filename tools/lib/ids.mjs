@@ -12,6 +12,17 @@
 export const ID_PATTERN = "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])$";
 const ID_RE = new RegExp(ID_PATTERN);
 
+/**
+ * §0.7's UUID: lowercase, canonical, version 4 or 7 (RFC 9562). What a
+ * `service_decision_id` and a `submission_id` are, and so what a moderation
+ * entry's `reverses`, `appeal_of` and `corrects` hold when they name one.
+ * Anchored: it says a WHOLE string is one, never that a string contains one.
+ * `bot/lib/moderation.mjs` validates with it and `tools/lib/priv-rules.mjs`
+ * exempts a value from the privacy canary only when it matches, so the two can
+ * not disagree about what a decision id is.
+ */
+export const UUID_V47_PATTERN = "^[0-9a-f]{8}-[0-9a-f]{4}-[47][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+
 // Windows refuses these names in any directory, with or without an extension.
 const WINDOWS_DEVICE_NAMES = new Set([
   "con", "prn", "aux", "nul",

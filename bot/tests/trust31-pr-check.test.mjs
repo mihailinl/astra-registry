@@ -250,7 +250,7 @@ test("untouched is exit 0 with the one line; changed is exit 1 with the branch, 
   assert.equal(red.verdict, "TRUST-31: this PR changes the bot's acknowledged tree. Merging it before the owner " +
     "acknowledges the tree puts every bot call in shadow (no release publishes).");
   assert.match(red.text, /The owner acknowledges branch `policy\/spdx` at head `a{40}` on the site's operator page \(Workshop → operator → "pre-acknowledge"\)/);
-  assert.match(red.text, /merge within 72 hours and without pushing again: a new head needs a new acknowledgement/);
+  assert.match(red.text, /merge before the acknowledgement expires \(72 hours after the service first read this head; the page shows the time\) and without pushing again: a new head needs a new acknowledgement/);
   assert.ok(red.text.includes(`job_workflow_sha (candidate: the head)  ${HEAD}`));
   assert.ok(red.text.includes(`tracked_set_sha256                      ${t.head.set}`));
   assert.ok(red.text.includes(`tree_sha256                             ${t.head.tree}`));
@@ -329,8 +329,10 @@ const NOW = Date.parse("2026-11-10T12:00:00Z");
 const DIGESTS = { set: "1".repeat(64), tree: "2".repeat(64) };
 const answer = (body, status = 200) => async () => ({ status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
 const acknowledged = (more = {}) => ({
-  acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set, expires_at: NOW / 1000 + 3600, ...more,
+  schema: "astra.plugins.trust31-proposed/1", state: "acknowledged",
+  acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set, expires_at: "2026-11-10T13:00:00Z", ...more,
 });
+const notLive = (state) => ({ schema: "astra.plugins.trust31-proposed/1", state, acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null });
 const ask = (fetch, more = {}) => proposedRead({ url: "https://plugins.example", head: HEAD, ...DIGESTS, fetch, now: NOW, ...more });
 
 test("the read: unset is red and says the service has no read yet, without asking anything", async () => {
@@ -361,7 +363,11 @@ test("the read: green only for acknowledged, the same two digests and a time sti
   assert.deepEqual([seconds.ok, seconds.kind, seconds.expiresAt], [true, "acknowledged", "2026-11-10T13:00:00.000Z"]);
   const rfc = await ask(answer(acknowledged({ expires_at: "2026-11-13T11:59:00Z" })));
   assert.deepEqual([rfc.ok, rfc.expiresAt], [true, "2026-11-13T11:59:00.000Z"]);
-  assert.equal((await ask(answer(acknowledged({ expires_at: "2026-11-10T15:00:00.5+02:00" })))).ok, true);
+  // the body the service sent for registry #542 on 2026-12-14, word for word, read at a time before its expiry
+  const real = '{"schema":"astra.plugins.trust31-proposed/1","state":"acknowledged","acknowledged":true,"tree_sha256":"' + DIGESTS.tree +
+    '","tracked_set_sha256":"' + DIGESTS.set + '","expires_at":"2026-12-17T21:55:21Z"}';
+  const live = await proposedRead({ url: "https://plugins.example", head: HEAD, ...DIGESTS, fetch: answer(real), now: Date.parse("2026-12-14T22:00:00Z") });
+  assert.deepEqual([live.ok, live.kind, live.expiresAt], [true, "acknowledged", "2026-12-17T21:55:21.000Z"]);
 
   const red = {
     "mismatch": [
@@ -369,16 +375,22 @@ test("the read: green only for acknowledged, the same two digests and a time sti
       acknowledged({ tracked_set_sha256: "3".repeat(64) }),
     ],
     "expired": [
-      acknowledged({ expires_at: NOW / 1000 }),
-      acknowledged({ expires_at: NOW / 1000 - 1 }),
+      acknowledged({ expires_at: "2026-11-10T12:00:00Z" }),
       acknowledged({ expires_at: "2026-11-10T11:59:59Z" }),
     ],
     "not-acknowledged": [
-      { acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null },
+      ...["none", "expired", "annulled", "used"].map(notLive),
+      acknowledged({ state: "pending", acknowledged: false, expires_at: "2026-11-13T11:59:00Z" }),
     ],
     "unreadable": [
       acknowledged({ expires_at: NOW + 3600_000 }), // milliseconds, read as seconds: the year 58000
-      acknowledged({ expires_at: NOW / 1000 + 73 * 3600 }),
+      acknowledged({ expires_at: "2026-11-13T13:00:00Z" }),     // 73 hours away
+      acknowledged({ expires_at: NOW / 1000 + 3600 }),            // Unix seconds, the first draft's spelling
+      acknowledged({ expires_at: "2026-11-10T13:00:00.5Z" }),     // a fraction
+      acknowledged({ expires_at: "2026-11-10T15:00:00+02:00" }),  // an offset
+      acknowledged({ expires_at: "2026-11-31T13:00:00Z" }),       // a day that does not exist
+      acknowledged({ expires_at: "2026-11-10T24:00:00Z" }),
+      acknowledged({ state: "pending", acknowledged: false, expires_at: 5 }),
       acknowledged({ expires_at: "2026-11-10 13:00:00" }),
       acknowledged({ expires_at: "tomorrow" }),
       acknowledged({ expires_at: null }),
@@ -392,6 +404,15 @@ test("the read: green only for acknowledged, the same two digests and a time sti
       { acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set },
       { acknowledged: false, tree_sha256: DIGESTS.tree, tracked_set_sha256: null, expires_at: null },
       { acknowledged: false },
+      // the four-member shape of the read's first draft, which the service no longer sends
+      { acknowledged: true, tree_sha256: DIGESTS.tree, tracked_set_sha256: DIGESTS.set, expires_at: NOW / 1000 + 3600 },
+      { acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null },
+      acknowledged({ schema: "astra.plugins.trust31-proposed/2" }),
+      acknowledged({ state: "pending" }),                       // acknowledged: true beside a state that is not
+      acknowledged({ state: "approved" }),                      // a seventh word
+      { ...notLive("none"), tree_sha256: DIGESTS.tree },         // none carrying a digest
+      { ...notLive("used"), expires_at: NOW / 1000 + 60 },
+      acknowledged({ state: "pending", acknowledged: false, tree_sha256: null }),
       [acknowledged()],
       null,
       "true",
@@ -623,7 +644,7 @@ test("in a repository: the read turns a changed pull request green for the one a
   const tree = /tree_sha256 {29}([0-9a-f]{64})/.exec(values.out)[1];
   const env = { TRUST31_PROPOSED_READ_URL: "https://plugins.example" };
   const now = Math.floor(Date.now() / 1000);
-  const yes = { acknowledged: true, tree_sha256: tree, tracked_set_sha256: set, expires_at: now + 3600 };
+  const yes = { schema: "astra.plugins.trust31-proposed/1", state: "acknowledged", acknowledged: true, tree_sha256: tree, tracked_set_sha256: set, expires_at: new Date((now + 3600) * 1000).toISOString().replace(".000Z", "Z") };
 
   const asked = [];
   const green = await run(repo, [], { env, fetch: async (url) => { asked.push(url); return answer(yes)(); } });
@@ -637,9 +658,9 @@ test("in a repository: the read turns a changed pull request green for the one a
   const down = await run(repo, [], { env, fetch: answer("", 503) });
   assert.equal(down.exit, 1);
   assert.match(down.out, /Red: the service did not answer \(HTTP 503\); run this check again later/);
-  const no = await run(repo, [], { env, fetch: answer({ acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null }) });
+  const no = await run(repo, [], { env, fetch: answer({ schema: "astra.plugins.trust31-proposed/1", state: "none", acknowledged: false, tree_sha256: null, tracked_set_sha256: null, expires_at: null }) });
   assert.equal(no.exit, 1);
-  assert.match(no.out, /Red: the service holds no pre-acknowledgement for this head/);
+  assert.match(no.out, /Red: the service holds no live pre-acknowledgement for this head \(state: none\)/);
 
   let forkAsked = 0;
   const fork = await run(repo, ["--repo", "mihailinl/astra-registry", "--head-repo", "stranger/astra-registry"],

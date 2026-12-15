@@ -456,7 +456,7 @@ test("PRIV-2: a Telegram chat id is red, and so is a member whose NAME says Tele
 });
 
 test("PRIV-2: a UUID is red outside `submission_id` and `service_decision_id`, and green inside", () => {
-  const u = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
+  const u = "3f2504e0-4f89-41d3-9a0c-0305e82c3301"; // §0.7: a v4 or v7, which is all a `uuidOk` member takes
   const f = fixture("priv-uuid").commit("seed").landTools();
   f.write("log/decisions/2026/09/d1.json", decision({ fingerprint: u })).commit("a decision with a UUID in the wrong member");
   assert.match(codesOf(priv(f.dir)), /E_PRIV_UUID/);
@@ -464,6 +464,80 @@ test("PRIV-2: a UUID is red outside `submission_id` and `service_decision_id`, a
   const g = fixture("priv-uuid-ok").commit("seed").landTools();
   g.write("log/decisions/2026/09/d1.json", decision({ submission_id: u })).commit("a decision with a UUID where DEC-7 puts one");
   assert.equal(priv(g.dir).status, "green");
+});
+
+test("PRIV-2: a moderation entry's `reverses` and `appeal_of` may hold a service_decision_id, and its `reason` may not hold a UUID", () => {
+  // bot/moderation/README.md defines both members as the service_decision_id
+  // being undone or appealed, and bot/lib/moderation.mjs takes a UUID in both.
+  // The first relist the service produced (2026-12-12) carried one, and the
+  // table that says where a UUID may sit did not list the member: the coverage
+  // canary was red on a valid record.
+  const u = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+  const f = fixture("priv-uuid-reverses").commit("seed").landTools();
+  f.write("bot/moderation/2026-12-12-a-relist.json", entry("2026-12-12", "a", "relist", { category: "error", reverses: u })).commit("a relist naming what it undoes");
+  f.write("bot/moderation/2026-12-13-a-appeal.json", entry("2026-12-13", "a", "appeal", { appeal_of: u, outcome: "stands" })).commit("an appeal naming what it appeals");
+  assert.equal(priv(f.dir).status, "green", "a member the README defines as a service_decision_id may hold one");
+
+  const g = fixture("priv-uuid-reason").commit("seed").landTools();
+  g.write("bot/moderation/2026-12-12-a-relist.json", entry("2026-12-12", "a", "relist", { category: "error", reason: `Relisted: the account ${u} appealed and was right.` })).commit("a UUID in prose");
+  const r = priv(g.dir);
+  assert.equal(r.status, "red");
+  assert.match(codesOf(r), /E_PRIV_UUID/);
+});
+
+// The exemption a `uuidOk` member holds is for ONE value that is a service decision id, not for every
+// UUID the member's value contains. Reviewed 2026-12-14 (#546): `"reverses": "<decision id> requested by
+// account <account id>"` and `"reverses": {"account": "<id>"}` both passed, because walkValue handed the
+// member's exemption to the whole string and to everything nested under it. What a member may hold is
+// `UUID_V47_PATTERN` (tools/lib/ids.mjs), the pattern `bot/lib/moderation.mjs` validates it with.
+const DECISION = "0192f3a4-5b6c-7d8e-9f01-234567890abc";
+const ACCOUNT = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+const UUID_OK_MEMBERS = ["service_decision_id", "corrects", "reverses", "appeal_of"];
+const uuidFindings = (member, value, kind = "moderation-entry") =>
+  scanDocument({ [member]: value }, kind, new Set()).filter((f) => f.code === "E_PRIV_UUID");
+
+test("PRIV-2: a `uuidOk` member holding exactly one service decision id is green, padding included", () => {
+  for (const member of UUID_OK_MEMBERS) {
+    assert.deepEqual(uuidFindings(member, DECISION), [], `${member}: its one id was refused`);
+    assert.deepEqual(uuidFindings(member, `  ${DECISION}\n`), [], `${member}: its one id, padded, was refused`);
+  }
+  assert.deepEqual(uuidFindings("submission_id", ACCOUNT, "decision"), [], "DEC-7's submission_id is a UUID by definition");
+});
+
+test("PRIV-2: DEC-7's `appeal_of` holds a service decision id as the log's does, and `service_decision_id` is no member of a decision", () => {
+  // The record an appeal of a refusal will be written as (MOD-33; `appealRecordOwed`) carries `appeal_of`, and
+  // the moderation log's own appeal names a service decision id there. `service_decision_id` was in this kind's
+  // `uuidOk` and in no member list: refused as undeclared before the exemption was ever read.
+  assert.deepEqual(uuidFindings("appeal_of", DECISION, "decision"), []);
+  assert.ok(uuidFindings("appeal_of", `${DECISION} by ${ACCOUNT}`, "decision").length > 0, "prose in a decision's appeal_of was exempted");
+  assert.deepEqual(scanDocument({ appeal_of: "a".repeat(32) }, "decision", new Set()), [], "a bot decision id (32 hex) is no UUID");
+  assert.deepEqual(scanDocument({ service_decision_id: DECISION }, "decision", new Set()).map((f) => f.code), ["E_PRIV_UNDECLARED_MEMBER"]);
+});
+
+test("PRIV-2: a UUID with anything else in the same `uuidOk` member is red, whatever else the string says", () => {
+  for (const member of UUID_OK_MEMBERS) {
+    const found = uuidFindings(member, `${DECISION} requested by account ${ACCOUNT}`);
+    assert.ok(found.some((f) => f.what.includes(ACCOUNT)), `${member}: an account id after a decision id was exempted with it`);
+    assert.ok(uuidFindings(member, `account ${ACCOUNT}`).length > 0, `${member}: prose around a UUID was exempted`);
+  }
+  assert.ok(uuidFindings("submission_id", `${ACCOUNT} and ${DECISION}`, "decision").length > 0);
+});
+
+test("PRIV-2: a UUID nested under a `uuidOk` member is red, in an object and in a list", () => {
+  for (const member of UUID_OK_MEMBERS) {
+    const inObject = uuidFindings(member, { account: ACCOUNT });
+    assert.ok(inObject.some((f) => f.what.startsWith(`${member}.account`)), `${member}: {"account": <uuid>} was exempted`);
+    assert.ok(uuidFindings(member, { deeper: { by: [ACCOUNT] } }).length > 0, `${member}: a UUID three levels down was exempted`);
+    // Even a real decision id: the table says ONE id, and a list of them is not one.
+    assert.ok(uuidFindings(member, [DECISION]).length > 0, `${member}: a list was exempted`);
+  }
+});
+
+test("PRIV-2: a `uuidOk` member takes §0.7's lowercase v4 or v7 and no other UUID", () => {
+  for (const member of UUID_OK_MEMBERS) {
+    assert.ok(uuidFindings(member, DECISION.toUpperCase()).length > 0, `${member}: the validator takes lowercase only`);
+    assert.ok(uuidFindings(member, "3f2504e0-4f89-11d3-9a0c-0305e82c3301").length > 0, `${member}: a v1 UUID is not a decision id`);
+  }
 });
 
 test("PRIV-2: the subject-id shape is caught by POSITION, and the same string in a declared member is green", () => {
