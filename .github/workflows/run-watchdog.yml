@@ -80,6 +80,7 @@ jobs:
       status: ${{ steps.verdict.outputs.status }}
       codes: ${{ steps.verdict.outputs.codes }}
       ids: ${{ steps.verdict.outputs.ids }}
+      held: ${{ steps.verdict.outputs.held }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -247,3 +248,52 @@ jobs:
           mode: save
           key: run-watchdog-alert
           state: ${{ needs.alert.outputs.next_state }}
+
+  # A Signer the TRUST-31 gate will never release (A_SIGNER_GATE_HELD).
+  #
+  # Signer run 49413588128 (1b0bbe01) waited on environment `publish` from
+  # 2026-12-14 22:53Z: the gate App approves only a commit whose root the owner
+  # acknowledged, and sends nothing otherwise, by contract. After the owner
+  # acknowledged a later root, 1b0bbe01's could never be, and sign.yml's
+  # `cancel-in-progress: false` let the run hold the slot: 99 later Signer runs
+  # cancelled before starting, nothing signed for 17 hours.
+  #
+  # This job cancels such a run, and only when every condition holds again
+  # here (tools/run-watchdog.mjs `cancelDecision`): still waiting on
+  # `publish`, a sign.yml run, older than `gate_held_minutes`, its commit's
+  # verdict `root_acknowledged: false`, main's head another commit whose
+  # verdict is `root_acknowledged: true`. The held run can never receive the
+  # key, and the replacement at main will be approved. It is the only job that
+  # may write to actions, it takes from the watchdog job no more than the candidate
+  # ids (digits, checked here), and it reads everything else again itself.
+  cancel-held:
+    needs: watchdog
+    if: always() && !cancelled() && needs.watchdog.outputs.held != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/run-watchdog.mjs
+            tools/run-watchdog-data.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Cancel a Signer the gate will never release, when every condition still holds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HELD: ${{ needs.watchdog.outputs.held }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$HELD" =~ ^[0-9]{1,20}(,[0-9]{1,20}){0,9}$ ]]; then
+            echo "::error::the watchdog's held output is not up to 10 comma-separated run ids; nothing is cancelled"
+            exit 1
+          fi
+          node tools/run-watchdog.mjs --cancel-held "$HELD"

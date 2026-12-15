@@ -18,6 +18,18 @@
 //     is not a problem.
 //   * SILENT: a scheduled or waker-driven workflow with no successful run for
 //     its bound in tools/run-watchdog-data.mjs.
+//   * SIGNER GATE HELD: a Signer run (sign.yml) waiting on environment
+//     `publish` for more than `gate_held_minutes` (20). The TRUST-31 gate (the
+//     plugins service's deployment protection rule) approves only a commit
+//     whose root the owner acknowledged, and otherwise sends nothing, by
+//     contract; sign.yml's concurrency group does not cancel in progress, so a
+//     held run starves every later Signer. Run 49413588128 (1b0bbe01) did
+//     that from 2026-12-14 22:53Z: 99 later Signer runs cancelled, nothing
+//     signed for 17 hours. Such a run is reported under this code only (not
+//     also as STALE): "re-run it or cancel it" is the wrong advice for it, and
+//     the code says what is wrong. `--cancel-held` (the workflow's
+//     `cancel-held` job, the only one with `actions: write`) cancels it when it
+//     can never be approved and the run at main will be (`cancelDecision`).
 // The known ghosts in the data file are runs GitHub will neither cancel nor
 // delete; they are said once and are never stale.
 //
@@ -77,9 +89,99 @@ export function silent(silence, lastSuccess, now) {
 
 export const hours = (m) => (m >= 120 ? `${Math.round(m / 6) / 10} h` : `${m} min`);
 
+// ── a Signer the TRUST-31 gate holds ───────────────────────────────────────
+
+export const SIGNER_PATH = ".github/workflows/sign.yml";
+export const GATE_ENVIRONMENT = "publish";
+export const TRUST31_VERDICT_URL = "https://api.minice.ai/plugins/v1/trust31/verdict";
+export const TRUST31_VERDICT_SCHEMA = "astra.plugins.trust31-verdict/1";
+const HEX40 = /^[0-9a-f]{40}$/;
+const RUN_ID_RE = /^[0-9]{1,20}$/;
+const MAX_VERDICT_CHARS = 64 * 1024;
+/** The most held runs one `--cancel-held` call looks at. */
+export const MAX_CANCEL_CANDIDATES = 10;
+
+/** Signer runs waiting long enough to be held by the gate, before `pending_deployments` is asked. */
+export function gateSuspects(runs, { gateHeldMinutes, now, ghostIds = new Set(), selfRunId }) {
+  return runs.filter((r) => r.status === "waiting" && r.path === SIGNER_PATH && !ghostIds.has(r.id)
+    && r.id !== selfRunId && runAgeMinutes(r, now) > gateHeldMinutes);
+}
+
+/** The environment names a `pending_deployments` answer waits on. */
+export const pendingEnvironmentNames = (deployments) =>
+  (Array.isArray(deployments) ? deployments : []).map((d) => d?.environment?.name).filter((n) => typeof n === "string");
+
+/**
+ * The TRUST-31 verdict the gate reads for a commit: `GET
+ * {TRUST31_VERDICT_URL}?sha=<40 hex>`, public, no credential.
+ * `{ok: true, root_acknowledged, verdict}` only for a 200 whose body is the
+ * schema `astra.plugins.trust31-verdict/1`, names this sha and carries a
+ * boolean `root_acknowledged`; anything else is `{ok: false, reason}`.
+ * (tools/trust31-pr-check.mjs reads another endpoint of the same service the
+ * same way: no redirect, a timeout, a size cap. It is inside TRUST-31's set,
+ * so its read is not shared from here.)
+ */
+export async function readTrust31Verdict(sha, { fetch = globalThis.fetch, timeoutMs = 10_000 } = {}) {
+  const no = (reason) => ({ ok: false, reason });
+  if (typeof sha !== "string" || !HEX40.test(sha)) return no("the sha is not 40 lowercase hex");
+  const abort = new AbortController();
+  let timer;
+  let answer;
+  try {
+    answer = await Promise.race([
+      (async () => {
+        const res = await fetch(`${TRUST31_VERDICT_URL}?sha=${sha}`, { method: "GET", redirect: "error", signal: abort.signal, headers: { accept: "application/json" } });
+        return { status: res.status, text: await res.text() };
+      })(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer in ${timeoutMs / 1000} s`)), timeoutMs); }),
+    ]);
+  } catch (e) {
+    abort.abort();
+    return no(`no answer (${String(e?.message ?? e).split("\n")[0].slice(0, 120)})`);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (answer.status !== 200) return no(`HTTP ${answer.status}`);
+  if (typeof answer.text !== "string" || answer.text.length > MAX_VERDICT_CHARS) return no("the answer is not a short JSON document");
+  let body;
+  try { body = JSON.parse(answer.text); } catch { return no("the answer is not JSON"); }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return no("the answer is not a JSON object");
+  if (body.schema !== TRUST31_VERDICT_SCHEMA) return no(`schema is not ${TRUST31_VERDICT_SCHEMA}`);
+  if (body.sha !== sha) return no("the answer names another sha");
+  if (typeof body.root_acknowledged !== "boolean") return no("root_acknowledged is not true or false");
+  return { ok: true, root_acknowledged: body.root_acknowledged, verdict: typeof body.verdict === "string" ? body.verdict.slice(0, 40) : null };
+}
+
+/**
+ * May the watchdog cancel this held Signer run? Only when every condition
+ * holds; the first that does not is the reason it is not cancelled.
+ *
+ * Why it is safe: the gate approves a run only when its commit's root is the
+ * acknowledged one, so a run whose commit is `root_acknowledged: false` can
+ * never receive the signing key; it only holds the slot. A run at main, whose
+ * root IS acknowledged, will be approved, and the next Signer run takes main.
+ * Anything unread or unclear leaves the run alone and only alarms.
+ */
+export function cancelDecision({ run, environments, heldVerdict, mainSha, mainVerdict, gateHeldMinutes, now }) {
+  const no = (why) => ({ cancel: false, why });
+  if (run?.status !== "waiting") return no(`it is no longer waiting (status ${run?.status ?? "unknown"})`);
+  if (run.path !== SIGNER_PATH) return no(`it is not a Signer run (${run.path ?? "no workflow path"})`);
+  if (!environments.includes(GATE_ENVIRONMENT)) return no(`it is not waiting on environment ${GATE_ENVIRONMENT}`);
+  if (!(runAgeMinutes(run, now) > gateHeldMinutes)) return no(`it has waited ${gateHeldMinutes} min or less`);
+  if (!heldVerdict?.ok) return no(`the held commit's TRUST-31 verdict is unreadable (${heldVerdict?.reason ?? "not read"})`);
+  if (heldVerdict.root_acknowledged !== false) return no("the held commit's root IS acknowledged, so the gate may still approve it");
+  if (typeof mainSha !== "string" || !HEX40.test(mainSha)) return no("main's head could not be read");
+  if (mainSha === run.head_sha) return no("main's head is the held commit, so a new run would be held the same way");
+  if (!mainVerdict?.ok) return no(`main's head TRUST-31 verdict is unreadable (${mainVerdict?.reason ?? "not read"})`);
+  if (mainVerdict.root_acknowledged !== true) return no("main's head root is not acknowledged either, so a new run would be held too");
+  return { cancel: true, why: "its commit can never be approved and main's head will be" };
+}
+
+const verdictText = (v) => (v?.ok ? `root_acknowledged ${v.root_acknowledged}${v.verdict ? ` (${v.verdict})` : ""}` : `unreadable (${v?.reason ?? "not read"})`);
+
 /** The verdict as the text of $GITHUB_STEP_SUMMARY. */
-export function render({ stale, ghosts, silentWorkflows, young, staleMinutes, now }) {
-  const red = stale.length > 0 || silentWorkflows.length > 0;
+export function render({ stale, ghosts, silentWorkflows, young, staleMinutes, now, held = [], gateHeldMinutes = 20 }) {
+  const red = stale.length > 0 || silentWorkflows.length > 0 || held.length > 0;
   const lines = [`## Run watchdog: ${red ? "RED" : "green"}`, `${now.toISOString()}`, ""];
   if (stale.length === 0) lines.push(`No unfinished run is older than ${staleMinutes} min.`);
   else {
@@ -95,6 +197,16 @@ export function render({ stale, ghosts, silentWorkflows, young, staleMinutes, no
       lines.push(`- ${s.workflow}: ${s.minutes === null ? "no successful run found" : `last success ${hours(s.minutes)} ago`}, bound ${hours(s.max_minutes)}`);
     }
   }
+  if (held.length > 0) {
+    lines.push("", `**${held.length} Signer run(s) HELD by the TRUST-31 gate** (A_SIGNER_GATE_HELD): waiting on environment \`${GATE_ENVIRONMENT}\` for more than ${gateHeldMinutes} min. The gate approves only a commit whose root the owner acknowledged and otherwise sends nothing, and the held run blocks every later Signer run.`, "");
+    for (const h of held) {
+      lines.push(`- ${h.name} #${h.id} at ${h.sha}: waiting for ${hours(h.minutes)} ${h.url ?? ""}`.trimEnd());
+      lines.push(`  - held commit's verdict: ${verdictText(h.heldVerdict)}`);
+      lines.push(`  - main's head${h.mainSha ? ` ${h.mainSha}` : ""}: ${h.mainSha ? verdictText(h.mainVerdict) : "unreadable"}`);
+      lines.push(`  - ${h.decision.cancel ? `to be cancelled by this run's \`cancel-held\` job, which re-checks every condition first: ${h.decision.why}` : `not cancelled: ${h.decision.why}`}`);
+    }
+    lines.push("", "If it is only alarmed: acknowledge the root on the site, or `gh run cancel <id>`; docs/RUNBOOK.md, \"A run that hangs\".");
+  }
   lines.push("");
   const refused = ghosts.filter((g) => !g.untried);
   const untried = ghosts.filter((g) => g.untried);
@@ -104,12 +216,16 @@ export function render({ stale, ghosts, silentWorkflows, young, staleMinutes, no
   return lines.join("\n") + "\n";
 }
 
-/** Red means a person looks: anything stale or silent. */
-export const exitCode = ({ stale, silentWorkflows }) => (stale.length > 0 || silentWorkflows.length > 0 ? 1 : 0);
+/** Red means a person looks: anything stale, silent or held. */
+export const exitCode = ({ stale, silentWorkflows, held = [] }) => (stale.length > 0 || silentWorkflows.length > 0 || held.length > 0 ? 1 : 0);
 
 /** The codes a verdict for the alarm channel carries. */
-export function alarmCodes({ stale, silentWorkflows }) {
-  return [...(stale.length > 0 ? ["A_RUN_STALE"] : []), ...(silentWorkflows.length > 0 ? ["A_WORKFLOW_SILENT"] : [])];
+export function alarmCodes({ stale, silentWorkflows, held = [] }) {
+  return [
+    ...(stale.length > 0 ? ["A_RUN_STALE"] : []),
+    ...(silentWorkflows.length > 0 ? ["A_WORKFLOW_SILENT"] : []),
+    ...(held.length > 0 ? ["A_SIGNER_GATE_HELD"] : []),
+  ];
 }
 
 /** The most ids one verdict carries: bot/lib/alert-verdict.mjs refuses a list longer than 40. */
@@ -123,8 +239,9 @@ export const MAX_ALARM_IDS = 40;
  * ghost, so a Signer that hung on 2026-12-14 was "the same red" and paged
  * nothing new. With the ids, a new stale run is a new pair and pages at once.
  */
-export function alarmIds({ stale }) {
-  const ids = [...new Set(stale.map((r) => String(r.id)))].filter((id) => /^[0-9]{1,20}$/.test(id));
+export function alarmIds({ stale, held = [] }) {
+  // The held runs first: a list cut at forty keeps the one the owner must act on.
+  const ids = [...new Set([...held, ...stale].map((r) => String(r.id)))].filter((id) => RUN_ID_RE.test(id));
   return ids.slice(0, MAX_ALARM_IDS);
 }
 
@@ -187,29 +304,122 @@ export function fetchLastSuccess(repo, silence, exec, before) {
   return out;
 }
 
-export function main(argv = process.argv.slice(2), env = process.env, { exec = execFileSync, now = new Date(), write = (s) => process.stdout.write(s) } = {}) {
+/**
+ * The held Signer runs among `runs`, each with both verdicts and the decision.
+ * A `pending_deployments` read that fails leaves that run out (it stays under
+ * the stale rule); a verdict or main read that fails is "unreadable", which
+ * never cancels.
+ */
+export async function findHeld(repo, runs, { exec, fetch, now, gateHeldMinutes, ghostIds, selfRunId }) {
+  const held = [];
+  for (const run of gateSuspects(runs, { gateHeldMinutes, now, ghostIds, selfRunId })) {
+    let environments;
+    try { environments = pendingEnvironmentNames(ghJson([`repos/${repo}/actions/runs/${run.id}/pending_deployments`], { exec })); } catch { continue; }
+    if (!environments.includes(GATE_ENVIRONMENT)) continue;
+    held.push({ run, environments });
+  }
+  if (held.length === 0) return [];
+  const { mainSha, mainVerdict } = await readMain(repo, { exec, fetch });
+  const out = [];
+  for (const { run, environments } of held) {
+    const heldVerdict = await readTrust31Verdict(run.head_sha, { fetch });
+    const decision = cancelDecision({ run, environments, heldVerdict, mainSha, mainVerdict, gateHeldMinutes, now });
+    out.push({ id: run.id, name: run.name, sha: run.head_sha, minutes: Math.round(runAgeMinutes(run, now)), url: run.html_url, heldVerdict, mainSha, mainVerdict, decision });
+  }
+  return out;
+}
+
+async function readMain(repo, { exec, fetch }) {
+  let mainSha = null;
+  try { mainSha = ghJson([`repos/${repo}/commits/main`], { exec }).sha ?? null; } catch { /* unread: never cancels */ }
+  const mainVerdict = mainSha ? await readTrust31Verdict(mainSha, { fetch }) : { ok: false, reason: "main's head could not be read" };
+  return { mainSha, mainVerdict };
+}
+
+/**
+ * `--cancel-held <ids>`: the `cancel-held` job. Trusts nothing the watchdog
+ * job decided: each id is read again, both verdicts are read again, and the
+ * run and its pending deployments are read once more immediately before the
+ * POST. Exit 0 whether or not anything was cancelled (the alarm is the
+ * watchdog job's); 1 when a cancel GitHub was asked for failed.
+ */
+export async function cancelHeld(repo, idsText, { exec, fetch, now, gateHeldMinutes }) {
+  const text = String(idsText ?? "");
+  const ids = text.split(",");
+  const lines = ["## Run watchdog: held Signer runs", ""];
+  let failed = false;
+  if (!/^[0-9]{1,20}(,[0-9]{1,20})*$/.test(text) || ids.length > MAX_CANCEL_CANDIDATES) {
+    lines.push(`Nothing looked at: the candidates are not 1 to ${MAX_CANCEL_CANDIDATES} comma-separated run ids.`);
+    return { text: `${lines.join("\n")}\n`, code: 0, cancelled: [] };
+  }
+  const cancelled = [];
+  const { mainSha, mainVerdict } = await readMain(repo, { exec, fetch });
+  for (const id of ids) {
+    let decision;
+    try {
+      const first = ghJson([`repos/${repo}/actions/runs/${id}`], { exec });
+      const heldVerdict = await readTrust31Verdict(first.head_sha, { fetch });
+      // Immediately before the cancel: the run and what it waits on, again.
+      const run = ghJson([`repos/${repo}/actions/runs/${id}`], { exec });
+      const environments = pendingEnvironmentNames(ghJson([`repos/${repo}/actions/runs/${id}/pending_deployments`], { exec }));
+      decision = String(run.id) !== id || String(first.id) !== id ? { cancel: false, why: "GitHub answered with another run" }
+        : run.head_sha === first.head_sha
+        ? cancelDecision({ run, environments, heldVerdict, mainSha, mainVerdict, gateHeldMinutes, now })
+        : { cancel: false, why: "the run's commit changed between two reads" };
+    } catch (e) {
+      decision = { cancel: false, why: `it could not be read (${String(e?.message ?? e).split("\n")[0].slice(0, 120)})` };
+    }
+    if (!decision.cancel) {
+      lines.push(`- #${id}: not cancelled: ${decision.why}.`);
+      continue;
+    }
+    try {
+      exec("gh", ["api", "-X", "POST", `repos/${repo}/actions/runs/${id}/cancel`], { encoding: "utf8", maxBuffer: 1 << 20 });
+      cancelled.push(id);
+      lines.push(`- #${id}: CANCELLED: ${decision.why}. The next Signer run takes main's head ${mainSha}.`);
+    } catch (e) {
+      failed = true;
+      lines.push(`- #${id}: the cancel failed (${String(e?.message ?? e).split("\n")[0].slice(0, 120)}); the owner runs \`gh run cancel ${id}\`.`);
+    }
+  }
+  return { text: `${lines.join("\n")}\n`, code: failed ? 1 : 0, cancelled };
+}
+
+export async function main(argv = process.argv.slice(2), env = process.env, { exec = execFileSync, fetch = globalThis.fetch, now = new Date(), write = (s) => process.stdout.write(s) } = {}) {
   const repo = env.GITHUB_REPOSITORY ?? "mihailinl/astra-registry";
-  const asOf = argv.includes("--now") ? new Date(argv[argv.indexOf("--now") + 1]) : now;
   const data = loadData();
+  if (argv.includes("--cancel-held")) {
+    const out = await cancelHeld(repo, argv[argv.indexOf("--cancel-held") + 1], { exec, fetch, now, gateHeldMinutes: data.gate_held_minutes });
+    write(out.text);
+    if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, out.text);
+    return out.code;
+  }
+  const asOf = argv.includes("--now") ? new Date(argv[argv.indexOf("--now") + 1]) : now;
   const past = argv.includes("--now") ? asOf : undefined;
   const fetched = fetchUnfinished(repo, exec);
   const notes = fetched.notes;
   // Reconstructing a past instant: a run created after it was not there. (Runs that have finished since cannot be seen as they were.)
   const runs = past ? fetched.runs.filter((r) => Date.parse(r.created_at) < past.getTime()) : fetched.runs;
-  const { stale, ghosts, young } = classify(runs, {
-    ghostIds: new Set(data.ghosts.map((g) => g.id)), untriedIds: new Set(data.ghosts.filter((g) => g.cancel_tried === false).map((g) => g.id)), staleMinutes: data.stale_minutes, now: asOf,
-    selfRunId: env.GITHUB_RUN_ID ? Number(env.GITHUB_RUN_ID) : undefined,
+  const ghostIds = new Set(data.ghosts.map((g) => g.id));
+  const selfRunId = env.GITHUB_RUN_ID ? Number(env.GITHUB_RUN_ID) : undefined;
+  // What a run waits on is read now, so a reconstructed past instant does not ask.
+  const held = past ? [] : await findHeld(repo, runs, { exec, fetch, now: asOf, gateHeldMinutes: data.gate_held_minutes, ghostIds, selfRunId });
+  const heldIds = new Set(held.map((h) => h.id));
+  const { stale, ghosts, young } = classify(runs.filter((r) => !heldIds.has(r.id)), {
+    ghostIds, untriedIds: new Set(data.ghosts.filter((g) => g.cancel_tried === false).map((g) => g.id)), staleMinutes: data.stale_minutes, now: asOf, selfRunId,
   });
   const silentWorkflows = silent(data.silence, fetchLastSuccess(repo, data.silence, exec, past), asOf);
-  const result = { stale, ghosts, young, silentWorkflows, staleMinutes: data.stale_minutes, now: asOf };
+  const result = { stale, ghosts, young, silentWorkflows, held, staleMinutes: data.stale_minutes, gateHeldMinutes: data.gate_held_minutes, now: asOf };
   let text = render(result);
   if (notes.length > 0) text += `\nNot every run was read: ${notes.join("; ")}.\n`;
   write(text);
   if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, text);
-  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `status=${exitCode(result) ? "red" : "green"}\ncodes=${alarmCodes(result).join(",")}\nids=${alarmIds(result).join(",")}\n`);
+  // `held`: the candidates for the `cancel-held` job, which decides again by itself.
+  const candidates = held.filter((h) => h.decision.cancel).map((h) => String(h.id)).slice(0, MAX_CANCEL_CANDIDATES);
+  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `status=${exitCode(result) ? "red" : "green"}\ncodes=${alarmCodes(result).join(",")}\nids=${alarmIds(result).join(",")}\nheld=${candidates.join(",")}\n`);
   return exitCode(result);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  try { process.exitCode = main(); } catch (e) { process.stderr.write(`run-watchdog: ${e.message}\n`); process.exitCode = 2; }
+  try { process.exitCode = await main(); } catch (e) { process.stderr.write(`run-watchdog: ${e.message}\n`); process.exitCode = 2; }
 }

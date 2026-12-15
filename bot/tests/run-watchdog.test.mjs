@@ -19,7 +19,7 @@ import test from "node:test";
 import { alertDecision } from "../alert.mjs";
 import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
-  alarmCodes, alarmIds, classify, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
+  alarmCodes, alarmIds, cancelDecision, classify, gateSuspects, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
   render, runAgeMinutes, silent, UNFINISHED,
 } from "../../tools/run-watchdog.mjs";
 
@@ -109,7 +109,7 @@ test("exit is non-zero when anything is stale or silent, zero otherwise; the ala
   assert.deepEqual(alarmCodes({ stale: [], silentWorkflows: [] }), []);
 });
 
-test("main, against a fake gh: a stale run is red and says so in the summary and the outputs", () => {
+test("main, against a fake gh: a stale run is red and says so in the summary and the outputs", async () => {
   const calls = [];
   const exec = (_gh, args) => {
     const url = args[1];
@@ -121,10 +121,10 @@ test("main, against a fake gh: a stale run is red and says so in the summary and
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "wd-"));
   const summary = path.join(dir, "summary.md"), output = path.join(dir, "out.txt");
   let printed = "";
-  const code = main([], { GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec, now: NOW, write: (s) => { printed += s; } });
+  const code = await main([], { GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec, now: NOW, write: (s) => { printed += s; } });
   assert.equal(code, 1);
   assert.match(fs.readFileSync(summary, "utf8"), /1 STALE run\(s\)/);
-  assert.equal(fs.readFileSync(output, "utf8"), "status=red\ncodes=A_RUN_STALE\nids=42\n");
+  assert.equal(fs.readFileSync(output, "utf8"), "status=red\ncodes=A_RUN_STALE\nids=42\nheld=\n");
   assert.equal(printed, fs.readFileSync(summary, "utf8"));
   assert.equal(calls.filter((u) => u.includes("/actions/runs?status=")).length, UNFINISHED.length);
   assert.ok(calls.every((u) => u.startsWith("repos/o/r/")), "asks the repository it runs in");
@@ -251,4 +251,226 @@ test("a new stale run pages while an old red with no id is in the state (2026-12
   const d = alertDecision(after, state, at);
   assert.equal(d.act, "page");
   assert.ok(d.fresh.includes("A_RUN_STALE|49413588128"));
+});
+
+// ── A_SIGNER_GATE_HELD: a Signer the TRUST-31 gate will never release ───────
+
+const HELD_SHA = "1b0bbe0130872eceaf2b2014718cb5e50504a227";
+const MAIN_SHA = "36adef84fe58e44cc457a463304f18152286d116";
+const HELD_ID = 49413588128;
+
+/**
+ * A fake GitHub and a fake verdict service, as on 2026-12-15: Signer
+ * 49413588128 at 1b0bbe01 waits on `publish` (root not acknowledged), main's
+ * head 36adef84 is acknowledged. `over` changes one thing; `calls` and `posts`
+ * record what was asked.
+ */
+function world(over = {}) {
+  const w = {
+    run: { id: HELD_ID, name: "Signer", path: SIGNER_PATH, status: "waiting", event: "schedule", head_sha: HELD_SHA, created_at: ago(17 * 60), run_started_at: ago(17 * 60), run_attempt: 1, html_url: `https://github.com/o/r/actions/runs/${HELD_ID}` },
+    reread: null, // the run as the read immediately before the cancel sees it
+    environments: ["publish"],
+    pendingFails: false,
+    mainSha: MAIN_SHA,
+    mainFails: false,
+    verdicts: { [HELD_SHA]: false, [MAIN_SHA]: true }, // sha -> root_acknowledged, or a function (sha) -> {status, text} / throws
+    postFails: false,
+    ...over,
+  };
+  w.calls = [];
+  w.posts = [];
+  let runReads = 0;
+  w.exec = (_gh, args) => {
+    if (args[1] === "-X") {
+      w.posts.push(args.slice(1));
+      if (w.postFails) throw new Error("HTTP 409: Cannot cancel");
+      return "";
+    }
+    const url = args[1];
+    w.calls.push(url);
+    if (url.endsWith("/pending_deployments")) {
+      if (w.pendingFails) throw new Error("HTTP 502");
+      return JSON.stringify(w.environments.map((name) => ({ environment: { name }, wait_timer: 0, reviewers: [] })));
+    }
+    if (url.endsWith("/commits/main")) {
+      if (w.mainFails) throw new Error("HTTP 500");
+      return JSON.stringify({ sha: w.mainSha });
+    }
+    if (/\/actions\/runs\/[0-9]+$/.test(url)) {
+      runReads += 1;
+      return JSON.stringify(runReads > 1 && w.reread ? w.reread : w.run);
+    }
+    if (url.includes("/actions/workflows/")) return JSON.stringify({ total_count: 1, workflow_runs: [{ updated_at: ago(5) }] });
+    if (url.includes(`status=${w.run.status}&`)) return JSON.stringify({ total_count: 1, workflow_runs: [w.run] });
+    return JSON.stringify({ total_count: 0, workflow_runs: [] });
+  };
+  w.fetch = async (url) => {
+    const sha = new URL(url).searchParams.get("sha");
+    const v = w.verdicts[sha];
+    if (typeof v === "function") return v(sha);
+    if (v === undefined) return { status: 404, text: async () => "{}" };
+    return { status: 200, text: async () => JSON.stringify({ schema: TRUST31_VERDICT_SCHEMA, sha, verdict: v ? "live" : "shadow", root_acknowledged: v }) };
+  };
+  return w;
+}
+
+/** A verdict that is `root_acknowledged: true` at its first read and false after. */
+function flipping() {
+  let n = 0;
+  return (sha) => ({ status: 200, text: async () => JSON.stringify({ schema: TRUST31_VERDICT_SCHEMA, sha, root_acknowledged: n++ === 0 }) });
+}
+
+const answer = (status, body) => async () => ({ status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
+
+async function watch(w) {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "wd-held-"));
+  const output = path.join(dir, "out.txt");
+  let printed = "";
+  const code = await main([], { GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; } });
+  const out = Object.fromEntries(fs.readFileSync(output, "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
+  return { code, out, text: printed };
+}
+
+async function cancel(w, ids = String(HELD_ID)) {
+  let printed = "";
+  const code = await main(["--cancel-held", ids], { GITHUB_REPOSITORY: "o/r" }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; } });
+  return { code, text: printed };
+}
+
+test("gate held: a Signer waiting on publish past twenty minutes is A_SIGNER_GATE_HELD, named with both verdicts, and a candidate", async () => {
+  assert.equal(data.gate_held_minutes, 20);
+  const w = world();
+  const { code, out, text } = await watch(w);
+  assert.equal(code, 1);
+  assert.equal(out.codes, "A_SIGNER_GATE_HELD");
+  assert.equal(out.ids, String(HELD_ID));
+  assert.equal(out.held, String(HELD_ID));
+  assert.match(text, /1 Signer run\(s\) HELD by the TRUST-31 gate/);
+  assert.ok(text.includes(`Signer #${HELD_ID} at ${HELD_SHA}`));
+  assert.match(text, /held commit's verdict: root_acknowledged false \(shadow\)/);
+  assert.ok(text.includes(`main's head ${MAIN_SHA}: root_acknowledged true (live)`));
+  assert.match(text, /to be cancelled by this run's `cancel-held` job/);
+  assert.match(text, /No unfinished run is older than 30 min/, "held is said once, under its own code, not also as stale");
+  assert.equal(w.posts.length, 0, "the watchdog job never cancels");
+});
+
+test("gate held: not cancellable is said with the reason, and is no candidate", async () => {
+  const { out, text } = await watch(world({ verdicts: { [HELD_SHA]: false, [MAIN_SHA]: false } }));
+  assert.equal(out.codes, "A_SIGNER_GATE_HELD");
+  assert.equal(out.held, "");
+  assert.match(text, /not cancelled: main's head root is not acknowledged either/);
+  const unread = await watch(world({ verdicts: {} }));
+  assert.match(unread.text, /held commit's verdict: unreadable \(HTTP 404\)/);
+  assert.equal(unread.out.held, "");
+});
+
+test("gate held: a run waiting on another environment, a young one, or one whose deployments cannot be read is not held", async () => {
+  const other = await watch(world({ environments: ["alerts"] }));
+  assert.equal(other.out.codes, "A_RUN_STALE", "waiting on something else: the stale rule, as before");
+  assert.equal(other.out.held, "");
+  const young = await watch(world({ run: { ...world().run, created_at: ago(19), run_started_at: ago(19) } }));
+  assert.equal(young.out.codes, "", "19 minutes: neither held nor stale");
+  const blind = await watch(world({ pendingFails: true }));
+  assert.equal(blind.out.codes, "A_RUN_STALE", "an unread pending_deployments leaves it to the stale rule");
+  const ingest = world({ run: { ...world().run, path: ".github/workflows/plugins-ingest.yml", name: "Plugins ingest" } });
+  assert.equal((await watch(ingest)).out.codes, "A_RUN_STALE");
+  assert.ok(!ingest.calls.some((u) => u.endsWith("/pending_deployments")), "only a Signer run is asked what it waits on");
+});
+
+test("gateSuspects: sign.yml, waiting, older than the bound, never a ghost or this run", () => {
+  const r = world().run;
+  const o = { gateHeldMinutes: 20, now: NOW };
+  assert.equal(gateSuspects([r], o).length, 1);
+  assert.equal(gateSuspects([{ ...r, status: "queued" }], o).length, 0);
+  assert.equal(gateSuspects([{ ...r, path: ".github/workflows/sign.yml.bak" }], o).length, 0);
+  assert.equal(gateSuspects([r], { ...o, ghostIds: new Set([HELD_ID]) }).length, 0);
+  assert.equal(gateSuspects([r], { ...o, selfRunId: HELD_ID }).length, 0);
+});
+
+test("cancel-held: every condition true, exactly one POST, to that run's cancel URL", async () => {
+  const w = world();
+  const { code, text } = await cancel(w);
+  assert.equal(code, 0);
+  assert.deepEqual(w.posts, [["-X", "POST", `repos/o/r/actions/runs/${HELD_ID}/cancel`]]);
+  assert.match(text, new RegExp(`#${HELD_ID}: CANCELLED`));
+  assert.ok(w.calls.filter((u) => u === `repos/o/r/actions/runs/${HELD_ID}`).length >= 2, "the run is read again before the cancel");
+});
+
+// One per precondition: each alone false, nothing is POSTed.
+const NO_CANCEL = {
+  "the run is no longer waiting when read again just before the cancel": { reread: { ...world().run, status: "completed" } },
+  "the run left environment publish": { environments: [] },
+  "the run waits on another environment": { environments: ["alerts"] },
+  "a non-sign.yml run waiting on publish": { run: { ...world().run, path: ".github/workflows/plugins-ingest.yml", name: "Plugins ingest" } },
+  "the run is younger than gate_held_minutes": { run: { ...world().run, created_at: ago(15), run_started_at: ago(15) } },
+  "the held commit's root IS acknowledged": { verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } },
+  "the held verdict's fetch fails": { verdicts: { [HELD_SHA]: () => { throw new Error("ECONNRESET"); }, [MAIN_SHA]: true } },
+  "the held verdict is not a 200": { verdicts: { [HELD_SHA]: answer(503, { schema: TRUST31_VERDICT_SCHEMA, sha: HELD_SHA, root_acknowledged: false }), [MAIN_SHA]: true } },
+  "the held verdict has the wrong schema": { verdicts: { [HELD_SHA]: answer(200, { schema: "astra.plugins.trust31-verdict/2", sha: HELD_SHA, root_acknowledged: false }), [MAIN_SHA]: true } },
+  "the held verdict names another sha": { verdicts: { [HELD_SHA]: answer(200, { schema: TRUST31_VERDICT_SCHEMA, sha: MAIN_SHA, root_acknowledged: false }), [MAIN_SHA]: true } },
+  "the held verdict's root_acknowledged is not a boolean": { verdicts: { [HELD_SHA]: answer(200, { schema: TRUST31_VERDICT_SCHEMA, sha: HELD_SHA, root_acknowledged: "false" }), [MAIN_SHA]: true } },
+  "the held verdict is not JSON": { verdicts: { [HELD_SHA]: answer(200, "<html>"), [MAIN_SHA]: true } },
+  // The same sha read twice, acknowledged at one read and not at the other
+  // (an acknowledgement landing mid-run): only the sha comparison stops it.
+  "main's head is the held commit": { mainSha: HELD_SHA, verdicts: { [HELD_SHA]: flipping() } },
+  "main's head cannot be read": { mainFails: true },
+  "main's head root is not acknowledged": { verdicts: { [HELD_SHA]: false, [MAIN_SHA]: false } },
+  "main's head verdict is unreadable": { verdicts: { [HELD_SHA]: false, [MAIN_SHA]: answer(200, { schema: "x", sha: MAIN_SHA, root_acknowledged: true }) } },
+  "the run cannot be read": { pendingFails: true },
+};
+for (const [name, over] of Object.entries(NO_CANCEL)) {
+  test(`cancel-held: no POST when ${name}`, async () => {
+    const w = world(over);
+    const { code, text } = await cancel(w);
+    assert.equal(code, 0);
+    assert.deepEqual(w.posts, [], name);
+    assert.match(text, /not cancelled: /);
+  });
+}
+
+test("cancel-held: candidates that are not 1 to 10 run ids are not looked at", async () => {
+  for (const ids of ["", "1;2", "1,,2", "x", Array.from({ length: 11 }, (_, i) => i + 1).join(",")]) {
+    const w = world();
+    const { text } = await cancel(w, ids);
+    assert.deepEqual(w.posts, []);
+    assert.deepEqual(w.calls, [], `nothing read for ${JSON.stringify(ids)}`);
+    assert.match(text, /Nothing looked at/);
+  }
+});
+
+test("cancel-held: a cancel GitHub refuses is red and names the owner's command", async () => {
+  const { code, text } = await cancel(world({ postFails: true }));
+  assert.equal(code, 1);
+  assert.ok(text.includes(`gh run cancel ${HELD_ID}`));
+});
+
+test("readTrust31Verdict: a malformed sha is never asked, and a slow service is no answer", async () => {
+  let asked = 0;
+  assert.equal((await readTrust31Verdict("1b0bbe01", { fetch: async () => { asked += 1; } })).ok, false);
+  assert.equal(asked, 0);
+  const slow = await readTrust31Verdict(HELD_SHA, { fetch: (_u, { signal }) => new Promise((_, rej) => signal.addEventListener("abort", () => rej(new Error("aborted")))), timeoutMs: 20 });
+  assert.equal(slow.ok, false);
+  assert.match(slow.reason, /no answer/);
+});
+
+test("cancelDecision is the only judge, and says the first condition that fails", () => {
+  const w = world();
+  const ok = { run: w.run, environments: ["publish"], heldVerdict: { ok: true, root_acknowledged: false }, mainSha: MAIN_SHA, mainVerdict: { ok: true, root_acknowledged: true }, gateHeldMinutes: 20, now: NOW };
+  assert.deepEqual(cancelDecision(ok).cancel, true);
+  assert.match(cancelDecision({ ...ok, run: { ...w.run, status: "queued" } }).why, /no longer waiting/);
+  assert.match(cancelDecision({ ...ok, mainVerdict: { ok: true, root_acknowledged: null } }).why, /not acknowledged either/);
+});
+
+test("the cancel lives in its own job: only it may write to actions, and it takes digits only", () => {
+  const src = workflowFile("run-watchdog.yml");
+  const job = /\n  cancel-held:\n([\s\S]*)$/.exec(src)[1];
+  assert.match(job, /needs: watchdog/);
+  assert.match(job, /permissions:\n      actions: write\n      contents: read\n/);
+  assert.match(job, /node tools\/run-watchdog\.mjs --cancel-held "\$HELD"/);
+  assert.match(job, /\^\[0-9\]\{1,20\}\(,\[0-9\]\{1,20\}\)\{0,9\}\$/);
+  assert.doesNotMatch(job, /environment:|secrets\./);
+  assert.equal(src.match(/actions: write/g).length, 1, "no other job, and not the workflow, may write to actions");
+  const watchdogJob = /\n  watchdog:\n([\s\S]*?)\n  alert-state:/.exec(src)[1];
+  assert.match(watchdogJob, /held: \$\{\{ steps\.verdict\.outputs\.held \}\}/);
+  for (const m of src.matchAll(/uses: ([^\s]+)/g)) assert.match(m[1], /^(\.\/|[^@]+@[0-9a-f]{40}$)/, `${m[1]} is pinned by SHA`);
 });

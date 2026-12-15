@@ -7,6 +7,14 @@ export default {
   // Unfinished for longer than this many minutes is stale.
   stale_minutes: 30,
 
+  // A Signer run (sign.yml) waiting on environment `publish` for longer than
+  // this many minutes is held by the TRUST-31 gate (A_SIGNER_GATE_HELD). The
+  // gate answers within a minute or two when it approves, and sends nothing,
+  // by contract, when the commit's root is not the acknowledged one; 20 is
+  // well past an approval and earlier than the 30-minute stale bound, so the
+  // precise code says it before the generic one would.
+  gate_held_minutes: 20,
+
   // Runs GitHub will neither cancel, force-cancel nor delete (queued or
   // in_progress for ever; support was asked to purge them on 2026-11-10). They
   // are reported once, as known ghosts, and are never stale. Remove an id when

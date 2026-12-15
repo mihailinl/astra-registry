@@ -1637,5 +1637,32 @@ await test("review of #506 S4: reach-assertion skips a receiver_pending credenti
     "a missing credential of a check that exists stopped being red");
 });
 
+console.log("\nthe run watchdog's alarms: run ids are pairs, and every code it raises is the owner's\n");
+
+await test("run-watchdog: a new stale run id pages while an old red without ids stands in the state (2026-12-14)", async () => {
+  const state = { schema: "astra.registry.alert-state/1", checks: { "run-watchdog": { pairs: ["A_RUN_STALE|"], first_red: "2026-11-23T13:18:33Z", last_sent: "2026-12-14T10:26:16Z" } } };
+  const now = new Date("2026-12-14T23:30:00Z");
+  assert.equal(alertDecision(STALE, state, { now }).act, "quiet", "the same codes and no id: the same red");
+  const held = { ...STALE, codes: ["A_RUN_STALE", "A_SIGNER_GATE_HELD"], ids: ["49413588128"] };
+  assert.deepEqual(verdictProblems(held), [], "a run id is an id this channel carries");
+  const d = alertDecision(held, state, { now });
+  assert.equal(d.act, "page");
+  assert.deepEqual(d.fresh, ["A_RUN_STALE|49413588128", "A_SIGNER_GATE_HELD|49413588128"]);
+  const again = alertDecision(held, d.state, { now: new Date(now.getTime() + 600_000) });
+  assert.equal(again.act, "quiet", "and the same run ten minutes later is the same red");
+  assert.equal(alertDecision({ ...held, ids: ["49413588129"] }, d.state, { now }).act, "page", "another run is a new pair");
+});
+
+await test("run-watchdog: every code tools/run-watchdog.mjs raises is owner-class and in the runbook's table", async () => {
+  const { alarmCodes } = await import("../../tools/run-watchdog.mjs");
+  const raised = alarmCodes({ stale: [{ id: 1 }], silentWorkflows: [{ workflow: "x" }], held: [{ id: 2 }] });
+  assert.deepEqual(raised, ["A_RUN_STALE", "A_WORKFLOW_SILENT", "A_SIGNER_GATE_HELD"]);
+  const row = CHECKS.find((c) => c.name === "run-watchdog");
+  assert.deepEqual([...row.owner_codes].sort(), [...raised].sort(), "owner_codes and the codes the watchdog raises disagree");
+  const table = fs.readFileSync(path.join(REPO, "docs", "RUNBOOK.md"), "utf8").split("\n").find((l) => l.startsWith("| `run-watchdog` |")) ?? "";
+  for (const c of raised) assert.ok(table.includes(`\`${c}\``), `docs/RUNBOOK.md's owner table lacks ${c}`);
+  assert.deepEqual(routeOf("run-watchdog", ["A_SIGNER_GATE_HELD"], OWNER), { shared: false, owner: true });
+});
+
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"}  bot/tests/alert.test.mjs, ${failures} failed`);
 if (failures) process.exit(1);

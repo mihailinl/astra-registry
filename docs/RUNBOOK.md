@@ -1027,6 +1027,29 @@ runs can each alert for the same decision. `Signer` keeps its workflow-level gro
 cancels it; the watchdog is how somebody finds out in 30 minutes instead of
 five days.
 
+**A Signer held by the TRUST-31 gate (`A_SIGNER_GATE_HELD`).** sign.yml's
+`publish` environment has a custom deployment protection rule, the
+`astra-trust-31-gate` App of the plugins service. It approves a run only when
+`GET https://api.minice.ai/plugins/v1/trust31/verdict?sha=<commit>` says
+`root_acknowledged: true`, and otherwise sends nothing, by contract. So a
+Signer run at a commit whose root is not the acknowledged one waits on
+`publish` for ever and holds the Signer's group: Signer run 49413588128
+(1b0bbe01) waited from 2026-12-14 22:53Z after the owner acknowledged a later
+root (#546 with #539), 99 later Signer runs were cancelled before starting,
+and nothing was signed for 17 hours. The watchdog names such a run after 20
+minutes (`gate_held_minutes`): which run, its commit, that commit's verdict and
+main's head verdict as read, and what was done. It is reported under this code
+only, not also as stale. Its `cancel-held` job then cancels the run itself, and
+only when everything holds when checked again just before the cancel: the run
+still waits on `publish`, it is a sign.yml run older than 20 minutes, its
+commit's verdict is `root_acknowledged: false`, and main's head is another
+commit whose verdict is `root_acknowledged: true`. That is safe because the
+held run can never receive the key, and the next Signer run, at main, will be
+approved. When a read fails or any condition is false, it only alarms, and the
+summary says why it did not cancel. Then the owner either acknowledges the
+held commit's root on the site, which lets the gate approve the run, or ends
+it with `gh run cancel <id>`, so the next Signer run takes main.
+
 ### 7.14 The owner's quiet chat
 
 The alarm group carries everything (160 to 206 messages a day in the week to
@@ -1035,7 +1058,7 @@ the `owner_codes` of their check's row in `bot/lib/alert-checks.mjs`:
 
 | check | codes | the owner's act |
 |---|---|---|
-| `run-watchdog` | `A_RUN_STALE`, `A_WORKFLOW_SILENT` | a run GitHub will not end; a bot workflow that stopped succeeding |
+| `run-watchdog` | `A_RUN_STALE`, `A_WORKFLOW_SILENT`, `A_SIGNER_GATE_HELD` | a run GitHub will not end; a bot workflow that stopped succeeding; a Signer the TRUST-31 gate will not release (acknowledge the root, or cancel the run) |
 | `served-set` | `ROLL_45_TRUST_EXPIRES_SOON`, `ROLL_45_INDEX_KEY_EXPIRES_SOON` | the root ceremony |
 | `poll-and-sweep` | `BOT_92_SHADOW_RUNS` | acknowledge the tree on the site: the service answered `claim` in shadow 3 ingest runs in a row |
 
