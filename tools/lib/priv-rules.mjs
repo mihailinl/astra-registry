@@ -200,11 +200,16 @@ export const DOCUMENT_MEMBERS = {
       repository: { members: ["repository_id", "repository_owner_id", "default_branch", "visibility", "main_protected"] },
       environments: {
         each: {
+          // `custom_apps`, optional: the slugs of the GitHub Apps whose custom
+          // deployment protection rule is enabled on the environment (the
+          // TRUST-31 gate on `publish`) — GitHub's own App names, no person's.
+          // The plugins service reads them where a row records them.
           members: ["deployment_branch_policy", "branch_policies", "protection_rules", "can_admins_bypass",
-            "secret_names", "secret_count", "trust44_monitors"],
+            "custom_apps", "secret_names", "secret_count", "trust44_monitors"],
           nested: {
             branch_policies: { each: { members: ["name", "type"] } },
             protection_rules: { scalars: true },
+            custom_apps: { scalars: true },
             secret_names: { scalars: true },
           },
         },

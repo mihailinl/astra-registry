@@ -800,7 +800,12 @@ test("PRIV-2: ROLL-7's settings file is declared, positional at every depth, and
   assert.equal(priv(f.dir).status, "green", "the committed settings file is red inside the walk");
 
   const env = Object.keys(committed.environments)[0];
+  const withApps = structuredClone(committed);
+  withApps.environments[env].custom_apps = ["astra-trust-31-gate"];
+  assert.deepEqual(scanDocument(withApps, "settings", new Set()), [], "a row recording its custom Apps is not clean");
   const breaks = [
+    ["an object among the custom Apps", (d) => { d.environments[env].custom_apps = [{ slug: "x", by: "usr_a1b2c3" }]; },
+      "E_PRIV_UNDECLARED_MEMBER", "only a list of plain values"],
     ["a subject id beside an environment's policy", (d) => { d.environments[env].subject = "usr_a1b2c3"; },
       "E_PRIV_UNDECLARED_MEMBER", `environments.${env}.subject`],
     ["a member inside a branch policy", (d) => { d.environments[env].branch_policies[0].owner = "usr_a1b2c3"; },
@@ -2822,6 +2827,10 @@ function roll7TypeProblems(doc) {
         out.push(`environments.${name}.branch_policies is not a list of {name, type: branch or tag}`);
       }
       if (typeof row?.trust44_monitors !== "boolean") out.push(`environments.${name}.trust44_monitors is not a boolean`);
+      // Optional; the plugins service refuses the whole file (pins_unknown) when it is not a list of App slugs.
+      if (row && "custom_apps" in row && !(Array.isArray(row.custom_apps) && row.custom_apps.every((a) => typeof a === "string" && a !== ""))) {
+        out.push(`environments.${name}.custom_apps is not a list of App slugs`);
+      }
     }
   } else if ("environments" in doc) out.push("environments is not an object keyed by environment name");
   if ("rulesets" in doc && !isObj(doc.rulesets)) out.push("rulesets is not an object keyed by ruleset name");
@@ -2861,7 +2870,12 @@ test("repo-settings: ROLL-7's newest file spells its ids as §0.7 digit strings 
     ["an interval as a string", (d) => { d.schedule_interval_seconds.ingest = "600"; }, "schedule_interval_seconds.ingest"],
     ["a row that says nothing about TRUST-44", (d) => { delete Object.values(d.environments)[0].trust44_monitors; }, "trust44_monitors is not a boolean"],
     ["a branch policy of another type", (d) => { Object.values(d.environments)[0].branch_policies[0].type = "ref"; }, "branch_policies"],
+    ["custom Apps that are not slugs", (d) => { Object.values(d.environments)[0].custom_apps = [{ slug: "astra-trust-31-gate" }]; }, "custom_apps"],
+    ["custom Apps as null", (d) => { Object.values(d.environments)[0].custom_apps = null; }, "custom_apps"],
   ];
+  const recorded = structuredClone(doc);
+  Object.values(recorded.environments)[0].custom_apps = ["astra-trust-31-gate"];
+  assert.deepEqual(roll7TypeProblems(recorded), [], "a row recording its custom Apps is B.4's record");
   for (const [how, edit, words] of breaks) {
     const d = structuredClone(doc);
     edit(d);
@@ -2888,16 +2902,24 @@ test("repo-settings: ROLL-7's newest file spells its ids as §0.7 digit strings 
 // would start answering `rate_limited` for a reason nothing records. So the two
 // are compared here. Environments pending creation count, because each is
 // created to be pinned (RC-R0-3(f)).
+// Since the plugins service reads custom Apps, a pinned environment whose ROLL-7
+// row records `custom_apps` costs one more call (`/environments/{name}/
+// deployment_protection_rules`): 4 + R + E + A, A counted from ROLL-7's newest
+// file, which is where the service learns it.
 const TRUST44_RESERVATION = 12;
-const trust44Calls = (expected) => 4 + Object.keys(expected.rulesets ?? {}).length +
-  Object.keys(expected.environments ?? {}).length + Object.keys(expected.pending_environments ?? {}).length;
+const trust44Apps = (roll7) => Object.values(roll7?.environments ?? {})
+  .filter((row) => row?.trust44_monitors === true && Array.isArray(row?.custom_apps)).length;
+const trust44Calls = (expected, roll7 = null) => 4 + Object.keys(expected.rulesets ?? {}).length +
+  Object.keys(expected.environments ?? {}).length + Object.keys(expected.pending_environments ?? {}).length +
+  trust44Apps(roll7);
 
 /** Why TRUST-44's read of an expectation overruns its reservation, or null when it fits. */
-function trust44Overrun(expected) {
-  const calls = trust44Calls(expected);
+function trust44Overrun(expected, roll7 = null) {
+  const calls = trust44Calls(expected, roll7);
   if (calls <= TRUST44_RESERVATION) return null;
-  return `TRUST-44's read of astra-registry is 4 + R + E = ${calls} calls for the rulesets and environments ` +
-    "policy/settings-expected.json holds (pending ones counted, since each is created to be pinned), and the " +
+  return `TRUST-44's read of astra-registry is 4 + R + E + A = ${calls} calls for the rulesets and environments ` +
+    "policy/settings-expected.json holds (pending ones counted, since each is created to be pinned) and the custom " +
+    "Apps ROLL-7's newest file records, and the " +
     `contract reserves ${TRUST44_RESERVATION} for it (TRUST-44; ID-12; since contract 1.0.0). A pin past the ` +
     "reservation waits for a contract version that raises it, published before the environment or ruleset is created";
 }
@@ -2905,9 +2927,18 @@ function trust44Overrun(expected) {
 test("repo-settings: TRUST-44's read of what ROLL-7 pins fits the 12 calls the contract reserves for it", () => {
   const doc = settingsDoc();
   const expected = doc.repositories[checkoutSlug(doc)];
-  const calls = trust44Calls(expected);
+  const newest = roll7Files().at(-1);
+  const roll7 = newest ? JSON.parse(fs.readFileSync(path.join(REPO, newest), "utf8")) : null;
+  const calls = trust44Calls(expected, roll7);
   assert.ok(calls >= 9, `TRUST-44's read counts ${calls} calls from the expectation and counted 11 on 2026-09-23; the count stopped reading`);
-  assert.equal(trust44Overrun(expected), null);
+  assert.equal(trust44Overrun(expected, roll7), null);
+  // A recorded App is one more call, counted only on a row TRUST-44 monitors.
+  const withApps = structuredClone(roll7 ?? { environments: {} });
+  const monitored = Object.values(withApps.environments).find((row) => row?.trust44_monitors === true);
+  if (monitored && !Array.isArray(monitored.custom_apps)) {
+    monitored.custom_apps = ["astra-trust-31-gate"];
+    assert.equal(trust44Calls(expected, withApps), calls + 1, "a recorded custom App did not move the count");
+  }
   // Proven on the committed expectation grown up to the reservation, which
   // fits, and one past it, which does not — by environments, live and
   // pending, and by rulesets: an owner's next settings acts. Grown relative to
@@ -2917,20 +2948,20 @@ test("repo-settings: TRUST-44's read of what ROLL-7 pins fits the 12 calls the c
     const model = structuredClone(Object.values(expected[group === "rulesets" ? "rulesets" : "environments"])[0]);
     g[group] = { ...(g[group] ?? {}) };
     for (let i = 0; i < n; i++) g[group][`extra-${i}`] = structuredClone(model);
-    assert.equal(trust44Calls(g), calls + n, `growing ${group} by ${n} did not move the count`);
+    assert.equal(trust44Calls(g, roll7), calls + n, `growing ${group} by ${n} did not move the count`);
     return g;
   };
   const room = TRUST44_RESERVATION - calls;
   for (const group of ["environments", "pending_environments", "rulesets"]) {
-    assert.equal(trust44Overrun(grown(room, group)), null, `${group} grown to exactly ${TRUST44_RESERVATION} calls still fit, and were refused`);
-    const over = trust44Overrun(grown(room + 1, group));
+    assert.equal(trust44Overrun(grown(room, group), roll7), null, `${group} grown to exactly ${TRUST44_RESERVATION} calls still fit, and were refused`);
+    const over = trust44Overrun(grown(room + 1, group), roll7);
     assert.ok(over && over.includes(`= ${TRUST44_RESERVATION + 1} calls`) && over.includes(`reserves ${TRUST44_RESERVATION}`) &&
       over.includes("contract 1.0.0"),
     `${group} grown to ${TRUST44_RESERVATION + 1} calls and the check said ${JSON.stringify(over)}`);
   }
   console.log(`# TRUST-44's read: 4 + ${Object.keys(expected.rulesets ?? {}).length} ruleset(s) + ` +
     `${Object.keys(expected.environments ?? {}).length} live and ${Object.keys(expected.pending_environments ?? {}).length} ` +
-    `pending environment(s) = ${calls} of ${TRUST44_RESERVATION}`);
+    `pending environment(s) + ${trust44Apps(roll7)} recorded App call(s) = ${calls} of ${TRUST44_RESERVATION}`);
 });
 
 // ── M-T6.2: no issue channel from cutover on (DEC-12, ROLL-33) ──────────────
