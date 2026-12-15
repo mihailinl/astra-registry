@@ -74,6 +74,13 @@ export function indexBudgetText({ bytes, cap, what = "the catalogue", largest = 
   };
 }
 
+/** Table 5-A: the largest icon file. Equal to bot/lib/assets.mjs MAX_ICON_BYTES, which no committed icon passes. */
+export const ICON_ASSET_MAX_BYTES = 131_072;
+/** Table 5-A: the largest README file. Equal to bot/lib/assets.mjs MAX_README_BYTES. */
+export const README_ASSET_MAX_BYTES = 16_384;
+/** The raster extensions an `icon` may name, and the media type each must state (the service's AssetFormat). */
+export const ICON_MEDIA_OF_EXTENSION = Object.freeze({ png: "image/png", webp: "image/webp", jpg: "image/jpeg" });
+
 /** 6.29.0: every distinct file one catalogue names, together. */
 export const ASSETS_TOTAL_MAX_BYTES = 33_554_432;
 /** Where the files go in a `signed` commit, beside index.json. */

@@ -34,22 +34,19 @@
 
 import { sha256Hex } from "../../bot/lib/assets.mjs";
 
-/** Table 5-A: the largest icon file. Equal to bot/lib/assets.mjs MAX_ICON_BYTES, which no committed icon passes. */
-export const ICON_ASSET_MAX_BYTES = 131_072;
-/** Table 5-A: the largest README file. Equal to bot/lib/assets.mjs MAX_README_BYTES. */
-export const README_ASSET_MAX_BYTES = 16_384;
+// The caps, the icon formats, the total, the directory and the path grammar
+// are what the key-holding job checks the files it commits against, so they
+// live in tools/lib/signed-shape.mjs, which it loads; this module, which it
+// does not, holds every other asset rule (contract 6.48.0's TRUST-31).
+import {
+  ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE, ICON_ASSET_MAX_BYTES, ICON_MEDIA_OF_EXTENSION, README_ASSET_MAX_BYTES,
+} from "./signed-shape.mjs";
 
-// The total cap, the directory and the path grammar are what the key-holding
-// job checks the files it commits against, so they live in
-// tools/lib/signed-shape.mjs, which it loads; this module, which it does not,
-// holds every other asset rule (contract 6.48.0's TRUST-31).
-import { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE } from "./signed-shape.mjs";
-
-export { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE };
+export { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE, ICON_ASSET_MAX_BYTES, README_ASSET_MAX_BYTES };
 
 /** The raster media types a pair may carry, and the extension each is written under. */
 export const ICON_ASSET_EXTENSIONS = Object.freeze({ "image/png": "png", "image/webp": "webp", "image/jpeg": "jpg" });
-const MEDIA_OF_EXTENSION = Object.freeze({ png: "image/png", webp: "image/webp", jpg: "image/jpeg" });
+const MEDIA_OF_EXTENSION = ICON_MEDIA_OF_EXTENSION;
 
 const KINDS = Object.freeze({
   icon: { member: "icon", cap: ICON_ASSET_MAX_BYTES },

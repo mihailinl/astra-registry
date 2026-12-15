@@ -55,7 +55,8 @@ import { fileURLToPath } from "node:url";
 
 import { ijsonProblems, stableStringify } from "../lib/canonical.mjs";
 import {
-  ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE, REVOCATIONS_BANNER, REVOCATIONS_SOURCE_DIR, SERIAL_FLAGS,
+  ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE, ICON_ASSET_MAX_BYTES, ICON_MEDIA_OF_EXTENSION, README_ASSET_MAX_BYTES,
+  REVOCATIONS_BANNER, REVOCATIONS_SOURCE_DIR, SERIAL_FLAGS,
   SERIAL_PATHSPEC, revocationsShapeProblem,
 } from "../lib/signed-shape.mjs";
 import { INDEX_SCHEMA, REVOCATIONS_SCHEMA } from "../../bot/lib/sign.mjs";
@@ -949,17 +950,22 @@ function catalogueEnvelopeProblem(doc) {
 }
 
 /** The members of a listing that name an asset file (TRUST-49), each `{path, sha256, size}`. */
-const ASSET_MEMBERS = Object.freeze(["icon", "readme_file"]);
+/** Each member's file: the extensions it may have and its Table 5-A cap. */
+const ASSET_MEMBERS = Object.freeze({
+  icon: { extensions: Object.keys(ICON_MEDIA_OF_EXTENSION), cap: ICON_ASSET_MAX_BYTES },
+  readme_file: { extensions: ["md"], cap: README_ASSET_MAX_BYTES },
+});
 
 /**
  * Why the prepared catalogue's asset files are not exactly the files its
  * `icon` and `readme_file` members name, or null: each member's path in
- * TRUST-49's grammar with its `sha256` as the name and a whole `size`, one
- * size per name, and the files handed over exactly that set, each its
+ * TRUST-49's grammar with its `sha256` as the name, an extension its member
+ * may have (an icon png/webp/jpg with the matching `media_type`, a README
+ * .md), a whole `size` within that member's Table 5-A cap, one size per name, and the files handed over exactly that set, each its
  * member's size and its name's sha256. Root code alone: what SERVE-115
  * refuses a whole `signed` commit for, refused here for the catalogue only,
- * so the list and trust.json still go out. Caps and totals stay the prepare
- * job's (tools/lib/catalogue-assets.mjs).
+ * so the list and trust.json still go out. The 32 MiB total and the formats'
+ * magic bytes stay the prepare job's (tools/lib/catalogue-assets.mjs).
  *
  * @param {object} candidate  the unsigned catalogue
  * @param {Map<string, Buffer>} assets  `registry/v1/assets/<name>` → bytes
@@ -967,13 +973,19 @@ const ASSET_MEMBERS = Object.freeze(["icon", "readme_file"]);
 export function catalogueAssetProblem(candidate, assets) {
   const named = new Map();
   for (const [i, listing] of (candidate?.signed?.plugins ?? []).entries()) {
-    for (const member of ASSET_MEMBERS) {
+    for (const [member, rule] of Object.entries(ASSET_MEMBERS)) {
       if (listing === null || typeof listing !== "object" || !Object.hasOwn(listing, member)) continue;
       const m = listing[member];
       const hit = typeof m?.path === "string" ? ASSET_PATH_RE.exec(m.path) : null;
       if (!hit || m.sha256 !== hit[1] || !Number.isSafeInteger(m.size) || m.size < 1) {
         return `plugins[${i}].${member} is not {path: assets/<sha256>.<ext>, sha256: that name, size: a whole number} (TRUST-49)`;
       }
+      const ext = hit[2];
+      if (!rule.extensions.includes(ext)) return `plugins[${i}].${member} names a .${ext} file, and a ${member} is ${rule.extensions.join("/")}`;
+      if (member === "icon" && m.media_type !== ICON_MEDIA_OF_EXTENSION[ext]) {
+        return `plugins[${i}].icon states ${inertLine(JSON.stringify(m.media_type))} for a .${ext} file`;
+      }
+      if (m.size > rule.cap) return `plugins[${i}].${member} states ${m.size} bytes, over the ${rule.cap} a ${member} may be (Table 5-A)`;
       const rel = `${ASSETS_DIR}/${m.path.slice("assets/".length)}`;
       if (named.has(rel) && named.get(rel) !== m.size) return `${inertLine(rel)} is named with two sizes`;
       named.set(rel, m.size);

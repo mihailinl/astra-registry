@@ -292,6 +292,25 @@ test("root holds the catalogue's asset files to exactly the members it names, an
   const bent = catalogue();
   bent.signed.plugins[0].readme_file.sha256 = "c".repeat(64);
   assert.match(refused({ candidate: bent }), /not \{path: assets\/<sha256>/);
+  // The member's kind: a README is .md, an icon a raster with its media type, each within its Table 5-A cap.
+  const hex = (b) => createHash("sha256").update(b).digest("hex");
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const pngRel = `registry/v1/assets/${hex(png)}.png`;
+  const withIcon = (icon) => { const c = catalogue(); c.signed.plugins[0].icon = { path: `assets/${hex(png)}.png`, sha256: hex(png), size: png.length, ...icon }; return c; };
+  const iconAssets = new Map([...prepared.assets, [pngRel, png]]);
+  assert.equal(rootCatalogueGate({ prepared: { ...prepared, candidate: withIcon({ media_type: "image/png" }), assets: iconAssets }, serial: 7, head: { present: false } }).ok, true);
+  assert.match(refused({ candidate: withIcon({ media_type: "image/webp" }), assets: iconAssets }), /states "image\/webp" for a \.png file/);
+  const mdAsIcon = catalogue();
+  mdAsIcon.signed.plugins[0].icon = { ...mdAsIcon.signed.plugins[0].readme_file, media_type: "text/markdown" };
+  assert.match(refused({ candidate: mdAsIcon }), /names a \.md file, and a icon is png\/webp\/jpg/);
+  const pngAsReadme = catalogue();
+  pngAsReadme.signed.plugins[0].readme_file = { path: `assets/${hex(png)}.png`, sha256: hex(png), size: png.length };
+  assert.match(refused({ candidate: pngAsReadme, assets: new Map([[pngRel, png]]) }), /names a \.png file, and a readme_file is md/);
+  const bigReadme = catalogue();
+  bigReadme.signed.plugins[0].readme_file.size = 16_385;
+  assert.match(refused({ candidate: bigReadme }), /16385 bytes, over the 16384/);
+  const bigIcon = withIcon({ media_type: "image/png", size: 131_073 });
+  assert.match(refused({ candidate: bigIcon, assets: iconAssets }), /131073 bytes, over the 131072/);
   const twice = catalogue();
   twice.signed.plugins.push({ id: "again", readme_file: { ...twice.signed.plugins[0].readme_file, size: 3 } });
   assert.match(refused({ candidate: twice }), /named with two sizes/);
