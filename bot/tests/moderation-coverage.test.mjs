@@ -2671,38 +2671,38 @@ function roll7Files(repo = REPO) {
   return [...(names.includes("R0-settings.json") ? [ROLL7_FILE] : []), ...amendments];
 }
 
-/** Every way ROLL-7's environment rows and the expectation's live environments disagree, as sentences. */
-function roll7Disagreements(roll7, expected) {
+/** Every way a ROLL-7 file's (`rel`'s) environment rows and the expectation's live environments disagree, as sentences. */
+function roll7Disagreements(roll7, expected, rel = ROLL7_FILE) {
   const out = [];
   const rows = roll7?.environments;
   if (!rows || typeof rows !== "object" || Array.isArray(rows)) {
-    return [`${ROLL7_FILE} has no \`environments\` object, so it pins no environment at all`];
+    return [`${rel} has no \`environments\` object, so it pins no environment at all`];
   }
   const policySet = (ps) => (Array.isArray(ps) ? ps.map((p) => `${p?.type}:${p?.name}`).sort() : null);
   for (const [name, row] of Object.entries(rows)) {
     const live = expected.environments?.[name];
     if (!live) {
       out.push(expected.pending_environments?.[name]
-        ? `${ROLL7_FILE} pins \`${name}\`, which policy/settings-expected.json holds as pending creation, not live`
-        : `${ROLL7_FILE} pins \`${name}\`, which policy/settings-expected.json does not hold at all`);
+        ? `${rel} pins \`${name}\`, which policy/settings-expected.json holds as pending creation, not live`
+        : `${rel} pins \`${name}\`, which policy/settings-expected.json does not hold at all`);
       continue;
     }
     if (row?.deployment_branch_policy !== live.deployment_branch_policy) {
-      out.push(`${ROLL7_FILE} pins \`${name}\`'s policy kind as ${JSON.stringify(row?.deployment_branch_policy)} and ` +
+      out.push(`${rel} pins \`${name}\`'s policy kind as ${JSON.stringify(row?.deployment_branch_policy)} and ` +
         `policy/settings-expected.json as ${JSON.stringify(live.deployment_branch_policy)}`);
     }
     const a = policySet(row?.branch_policies);
     const b = policySet(live.branch_policies);
     if (a === null) {
-      out.push(`${ROLL7_FILE} pins \`${name}\` with no \`branch_policies\` list, so it records no names for it`);
+      out.push(`${rel} pins \`${name}\` with no \`branch_policies\` list, so it records no names for it`);
     } else if (JSON.stringify(a) !== JSON.stringify(b)) {
-      out.push(`${ROLL7_FILE} pins \`${name}\`'s branch policies as ${JSON.stringify(a)} and ` +
+      out.push(`${rel} pins \`${name}\`'s branch policies as ${JSON.stringify(a)} and ` +
         `policy/settings-expected.json as ${JSON.stringify(b)}`);
     }
   }
   for (const name of Object.keys(expected.environments ?? {})) {
     if (!Object.hasOwn(rows, name)) {
-      out.push(`policy/settings-expected.json holds \`${name}\` live and ${ROLL7_FILE} pins no row for it, so ` +
+      out.push(`policy/settings-expected.json holds \`${name}\` live and ${rel} pins no row for it, so ` +
         `the acknowledgement would not pin it and TRUST-44 would not read its flags`);
     }
   }
@@ -2771,6 +2771,12 @@ test("repo-settings: ROLL-7's R0 file pins each environment's branch policies as
     assert.ok(said, `${how}: ${ROLL7_FILE} and the expectation disagree and the comparison was silent`);
     for (const w of words) assert.ok(said.includes(w), `${how}: red, but not naming ${JSON.stringify(w)}: ${said}`);
   }
+  // A disagreement names the file it was found in, not always the R0 file.
+  const amended = "log/rollout/R0-settings-2027-01-01.json";
+  const dropped = structuredClone(built);
+  delete dropped.environments[second];
+  assert.ok(roll7Disagreements(dropped, expected, amended).every((s) => s.includes(amended) && !s.includes(ROLL7_FILE)),
+    `a disagreement in ${amended} named another file: ${roll7Disagreements(dropped, expected, amended).join("; ")}`);
 
   // The committed file, once RC-R0-4 lands it — the NEWEST ROLL-7 file, which is
   // R0-settings.json until a dated amendment follows it. Until then this says
@@ -2778,7 +2784,7 @@ test("repo-settings: ROLL-7's R0 file pins each environment's branch policies as
   const newest = roll7Files().at(-1);
   const at = newest ? path.join(REPO, newest) : path.join(REPO, ROLL7_FILE);
   if (fs.existsSync(at)) {
-    assert.deepEqual(roll7Disagreements(JSON.parse(fs.readFileSync(at, "utf8")), expected), [],
+    assert.deepEqual(roll7Disagreements(JSON.parse(fs.readFileSync(at, "utf8")), expected, newest), [],
       `${newest} and policy/settings-expected.json disagree about a pinned environment's branch policies. The ` +
       "expectation is the source (it is compared with GitHub every 15 minutes); re-derive the file's rows from it, " +
       "as a dated amendment, and the service's acknowledgement with them");
