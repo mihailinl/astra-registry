@@ -316,6 +316,40 @@ test("root holds the catalogue's asset files to exactly the members it names, an
   assert.match(refused({ candidate: twice }), /named with two sizes/);
 });
 
+test("root's list build and tools/lib/revocations.mjs's are byte-identical over the advisory fixtures", async () => {
+  // Root signs rootListAt's bytes; the prepare job checks buildRevocations'.
+  // They must be one function of tools/revocations/*, or root would sign a
+  // list the checks never saw (and every regeneration on main would differ).
+  const { buildRevocations } = await import("../../tools/lib/revocations.mjs");
+  const { rootListAt } = await import("../../tools/signer/signed.mjs");
+  const sha = (c) => c.repeat(64);
+  const advisories = {
+    "ASTRA-2026-0003": { severity: "critical", action: "block_install", reason: "  Steals the session token on start.  ",
+      advisory_url: "https://astra.minice.ai/plugins/_/advisories/ASTRA-2026-0003",
+      entries: [{ kind: "id", value: "token-thief" }, { kind: "digest", value: sha("a") }, { kind: "binary", value: sha("b") }] },
+    "ASTRA-2026-0004": { severity: "low", action: "warn", reason: "Version two crashes the host on exit.",
+      entries: [{ kind: "version_range", value: "crashy", versions: { introduced: "2.0.0", fixed: "2.1.0-rc.1" } },
+        { kind: "id_version", value: "crashy-extra@2.0.3" }] },
+    "ASTRA-2026-0005": { severity: "high", action: "disable", reason: "The publisher's key was lost to a third party.",
+      entries: [{ kind: "publisher_key", value: "lost-key-1" }, { kind: "identity", value: "github:someone/repo" }, { kind: "id", value: "a-plugin" }] },
+  };
+  const co = checkout();
+  fs.mkdirSync(path.join(co.dir, "tools/revocations"), { recursive: true });
+  fs.writeFileSync(path.join(co.dir, "tools/revocations/README.md"), "the advisories\n");
+  for (const [id, a] of Object.entries(advisories)) {
+    fs.writeFileSync(path.join(co.dir, `tools/revocations/${id}.json`), JSON.stringify({ id, published: "2026-12-01", ...a }, null, 2));
+  }
+  co.git("add", "-A");
+  co.git("commit", "-q", "-m", "three advisories");
+  const head = co.git("rev-parse", "HEAD").trim();
+  const ours = stableStringify(rootListAt({ root: co.dir, sha: head, serial: 9 }));
+  assert.equal(ours, stableStringify(buildRevocations({ root: co.dir, serial: 9 })), "root's build differs from buildRevocations over the fixtures");
+  assert.equal(JSON.parse(ours).signed.revocations.length, 8);
+  // And over this repository's own advisories.
+  const here = execFileSync("git", ["-C", REPO, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  assert.equal(stableStringify(rootListAt({ root: REPO, sha: here, serial: 3 })), stableStringify(buildRevocations({ root: REPO, serial: 3 })));
+});
+
 test("what the prepare job wrote is printed inert: no workflow command, no second line", () => {
   assert.equal(inertLine("::add-mask::x\n::error::y"), ": :add-mask: :x : :error: :y");
   assert.equal(inertLine("a b\u0000c"), "a b c");
