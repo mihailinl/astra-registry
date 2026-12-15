@@ -42,16 +42,16 @@ import { REPO_ROOT } from "../lib/sources.mjs";
 import { loadTestRoot } from "../testkeys/regenerate.mjs";
 import { signIndex } from "../../bot/sign-index.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
-import { REVOCATIONS_SCHEMA, TRUST_SCHEMA } from "../../bot/lib/sign.mjs";
+import { REVOCATIONS_SCHEMA, TRUST_SCHEMA, signEnvelope } from "../../bot/lib/sign.mjs";
 import { RETIREMENTS_PATH, RETIREMENTS_SCHEMA, WINDOW_EXEMPT_KEY_IDS } from "../signer/key-window.mjs";
 import {
   RESIGN_AFTER_HOURS, RESIGN_HOURS_BY_EVENT, SIGNED_FILES, catalogueGate, fetchSignedHead, planRun, serialsAt, readmeLossNote, withholdGainedMembers, withholdReadmeLoss, withheldNote,
 } from "../signer/plan.mjs";
 import { trailersOf } from "../served-set/provenance.mjs";
 import { headAssetFiles } from "../signer/pages.mjs";
-import { buildSignedCommit, commitMessage, pushSigned, readSignedTree, signRun as signPrepared, writeTree } from "../signer/run.mjs";
+import { buildSignedCommit, commitMessage, pushSigned, readSignedTree, signRun as signRoot, testRootKeys, writeTree } from "../signer/run.mjs";
 // The catalogue is built by the prepare job and signed by root code (contract 6.48.0); the suite runs both in one process.
-import { prepareAndSign as signRun, writePrepared } from "../signer/prepare.mjs";
+import { prepareAndSign, writePrepared } from "../signer/prepare.mjs";
 import { readPrepared } from "../signer/signed.mjs";
 import { test, assert, assertEqual, assertCatalogueLayout, tmp } from "./harness.mjs";
 
@@ -79,8 +79,10 @@ const signerFor = (keyId) => ({
   public_key: testKeys[keyId].publicKeyB64,
 });
 
-const trustDelegating = (keyIds, serial = 1) => ({
-  signatures: [],
+/** The TEST root that signs every fixture trust.json, as the ceremony's root signs the real one. */
+const TEST_ROOT = "TEST-ONLY-DO-NOT-TRUST-root-a";
+const trustDelegating = (keyIds, serial = 1) => signEnvelope({
+  domain: TRUST_SCHEMA,
   signed: {
     schema: TRUST_SCHEMA,
     serial,
@@ -88,7 +90,13 @@ const trustDelegating = (keyIds, serial = 1) => ({
     expires_at: "2027-09-01T00:00:00Z",
     index_keys: keyIds.map((keyId) => ({ key_id: keyId, public_key: testKeys[keyId].publicKeyB64 })),
   },
+  signers: [{ key_id: TEST_ROOT, privateKey: loadTestRoot(TEST_ROOT).privateKey }],
 });
+// The signer holds trust.json to the root keys before it plans one (run.mjs);
+// these fixtures are signed by the TEST roots, so the suite passes those.
+const TEST_ROOT_KEYS = testRootKeys();
+const signRun = (o) => prepareAndSign({ rootKeys: TEST_ROOT_KEYS, ...o });
+const signPrepared = (o) => signRoot({ rootKeys: TEST_ROOT_KEYS, ...o });
 
 const ROOT_DOC = { schema: "astra.registry.root/1", roots: [] };
 
@@ -239,6 +247,42 @@ export async function run() {
     assert(record.refusals[0].includes(SIGNED_FILES.revocations) && record.refusals[0].includes("SERVE-95"),
       `the refusal has to name the document and the rule: ${record.refusals[0]}`);
     assertEqual(record.status, "red", "a run that publishes nothing reported green");
+  });
+
+  await test("a trust.json no root key signed plans no key and signs nothing", async () => {
+    // TRUST-3: the keys are planned from the Source-Commit's trust.json, so it
+    // is held to the root keys first. Three trust.json a writer could commit:
+    // unsigned, signed by a well-formed key that is no root, and one whose
+    // `signed` was edited after the root signed it. Each stops the run before
+    // a key is planned; the same trust.json signed by the TEST root signs.
+    const signedBy = (keyId, signed) => signEnvelope({ domain: TRUST_SCHEMA, signed, signers: [{ key_id: keyId, privateKey: loadTestRoot(keyId).privateKey }] });
+    const good = trustDelegating([BOOTSTRAP]);
+    const cases = [
+      ["unsigned", { ...good, signatures: [] }],
+      ["signed by a key that is no root", signedBy("TEST-ONLY-DO-NOT-TRUST-stranger", good.signed)],
+      ["edited after the root signed it", { ...good, signed: { ...good.signed, serial: 9 } }],
+    ];
+    const opts = (t, sourceCommit) => ({
+      root: t.dir, sourceCommit, head: { present: false }, now: "2026-09-19T00:00:00Z", available: [signerFor(BOOTSTRAP)],
+    });
+    for (const [what, trust] of cases) {
+      const t = makeTree(`unanchored-${what.split(" ")[0]}`, { trustKeys: [BOOTSTRAP] });
+      t.addListing("dice-roller");
+      t.write(SIGNED_FILES.trust, trust);
+      const sourceCommit = t.commit(`a trust.json ${what}`);
+      let refused = null;
+      try { await signRun(opts(t, sourceCommit)); } catch (e) { refused = e.message; }
+      assert(refused !== null && refused.includes("is not signed by a root key"), `a trust.json ${what} was planned from: ${refused}`);
+    }
+    // The compiled roots are the default, and a TEST root is not one of them.
+    const t = makeTree("anchored", { trustKeys: [BOOTSTRAP] });
+    t.addListing("dice-roller");
+    const sourceCommit = t.commit("a trust.json the TEST root signed");
+    const record = await signRun(opts(t, sourceCommit));
+    assertEqual(record.commit, true, `the TEST-root-signed trust.json did not sign: ${record.refusals.join(" | ")}`);
+    let compiled = null;
+    try { await prepareAndSign(opts(t, sourceCommit)); } catch (e) { compiled = e.message; }
+    assert(compiled !== null && compiled.includes("is not signed by a root key"), "the default root keys accepted a TEST root");
   });
 
   await test("a commit holds all four documents, and trust.json and root.json are the Source-Commit's bytes", async () => {

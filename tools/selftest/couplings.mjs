@@ -39,11 +39,16 @@ import { checkEntry } from "../../bot/lib/moderation.mjs";
 import { build as buildSite } from "../../site/build.mjs";
 import { RESIGN_AFTER_HOURS, SIGNED_FILES, fetchSignedHead, serialsAt } from "../signer/plan.mjs";
 import { buildSignedCommit, commitMessage } from "../signer/run.mjs";
-import { prepareAndSign as signRun } from "../signer/prepare.mjs";
+import { prepareAndSign } from "../signer/prepare.mjs";
+import { testRootKeys } from "../signer/run.mjs";
 import { trailersOf } from "../served-set/provenance.mjs";
 import { stableStringify } from "../lib/canonical.mjs";
 import { loadTestRoot } from "../testkeys/regenerate.mjs";
-import { REVOCATIONS_SCHEMA, TRUST_SCHEMA } from "../../bot/lib/sign.mjs";
+import { REVOCATIONS_SCHEMA, TRUST_SCHEMA, signEnvelope } from "../../bot/lib/sign.mjs";
+
+// The signer holds trust.json to the root keys before it plans one; the
+// fixture's trust.json is signed by a TEST root, so the suite passes those.
+const signRun = (o) => prepareAndSign({ rootKeys: testRootKeys(), ...o });
 import { LIST_PATHSPEC, gather, serve85 } from "../served-set/main-vs-signed.mjs";
 import { CATALOGUE_PATHSPEC, resolveSerial as resolveCatalogueSerial } from "../build-index.mjs";
 import { serialFor } from "../regenerate-signed.mjs";
@@ -1813,8 +1818,8 @@ export async function run() {
       token_hash: String(n).repeat(16),
     });
 
-    put(SIGNED_FILES.trust, {
-      signatures: [],
+    put(SIGNED_FILES.trust, signEnvelope({
+      domain: TRUST_SCHEMA,
       signed: {
         schema: TRUST_SCHEMA,
         serial: 1,
@@ -1822,7 +1827,8 @@ export async function run() {
         expires_at: "2027-09-01T00:00:00Z",
         index_keys: [{ key_id: KEY, public_key: key.publicKeyB64 }],
       },
-    });
+      signers: [{ key_id: "TEST-ONLY-DO-NOT-TRUST-root-a", privateKey: loadTestRoot("TEST-ONLY-DO-NOT-TRUST-root-a").privateKey }],
+    }));
     put(SIGNED_FILES.root, { schema: "astra.registry.root/1", roots: [] });
     for (const id of ["alpha", "beta"]) {
       put(`plugins/${id}/plugin.json`, listing(id));

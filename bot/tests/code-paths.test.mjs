@@ -165,7 +165,6 @@ export const ROOT_ENTRY_POINTS = Object.freeze([
 export const ROOT_EXTRAS = Object.freeze({
   [SIGN_WORKFLOW]: { why: "decides which job gets the key and what it runs" },
   [PINS_WORKFLOW]: { why: "the fingerprint channel's workflow, which runs main's copy on pull_request_target" },
-  "bot/lib/roots.mjs": { why: "the compiled root public keys every trust.json is verified against" },
   "tools/sign-trust.mjs": { why: "writes and signs trust.json in the operator's root ceremony" },
   "tools/lib/trust31-set.mjs": { why: "the reader of the two lists" },
   [LISTS_FILE]: { why: "the registry's copy of the two lists", reader: "tools/lib/trust31-set.mjs" },

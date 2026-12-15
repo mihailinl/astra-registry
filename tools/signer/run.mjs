@@ -58,8 +58,9 @@ import { execFileSync } from "node:child_process";
 import { cleanEnv } from "../lib/git-env.mjs";
 import { pathToFileURL } from "node:url";
 
-import { indexSignersFromEnv } from "../../bot/lib/sign.mjs";
-import { loadTestRoot } from "../lib/test-keys.mjs";
+import { TRUST_SCHEMA, indexSignersFromEnv, publicKeyFromBase64, verifyEnvelope } from "../../bot/lib/sign.mjs";
+import { compiledRootKeys } from "../../bot/lib/roots.mjs";
+import { TEST_ROOTS, loadTestRoot } from "../lib/test-keys.mjs";
 import { signIndex } from "../../bot/sign-index.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
 import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
@@ -175,6 +176,9 @@ export function indexSchemaProblem({ doc, schemaFile = path.join(REPO_ROOT, INDE
  * @param {object} o.prepared  the prepare job's catalogue: `readPrepared`'s
  *   answer (signed.mjs), or plan.mjs's `catalogueGate` in a suite. Read as
  *   data; never the withdrawal list, a serial root does not recount, or a time
+ * @param {{key_id: string, publicKey: import("node:crypto").KeyObject}[]} [o.rootKeys]  what the
+ *   trust.json must be signed by: the compiled roots (bot/lib/roots.mjs); a `--test-key` run and
+ *   the suites pass the TEST roots (`testRootKeys`)
  */
 export async function signRun({
   root,
@@ -188,6 +192,7 @@ export async function signRun({
   indexLayout = "lines",
   verdict = null,
   prepared,
+  rootKeys = compiledRootKeys().keys,
 }) {
   if (!prepared || typeof prepared.ok !== "boolean") {
     throw new Error("signRun takes the prepare job's catalogue (readPrepared); root code never builds one");
@@ -202,6 +207,21 @@ export async function signRun({
     throw new Error(
       `main@${sourceCommit.slice(0, 12)} has no ${SIGNED_FILES.trust}. Every document in a \`signed\` commit is ` +
       `verified against the trust.json committed beside it (SERVE-95), so there is nothing to sign against.`,
+    );
+  }
+  // The keys below are planned from this trust.json, so it is held to the
+  // compiled root keys first (bot/lib/roots.mjs, TRUST-3). Until this check a
+  // trust.json was only ever verified by clients: the signer planned its keys,
+  // and SERVE-95 verified every document, against whatever main held, so a
+  // trust.json no root signed could steer which index key signs and would be
+  // committed beside the documents, for every client to refuse (SERVE-91).
+  const anchored = verifyEnvelope(candidateTrust, TRUST_SCHEMA, rootKeys);
+  if (!anchored.ok) {
+    throw new Error(
+      `the ${SIGNED_FILES.trust} this commit would hold (${keptTrust ? `\`signed\`'s head, kept` : `main@${sourceCommit.slice(0, 12)}`}) ` +
+      `is not signed by a root key (${anchored.reason}; it offers ${anchored.offered.map(inertLine).join(", ") || "no signature"}). ` +
+      "No key is planned from it and nothing is signed: every client refuses a `signed` commit whose trust.json " +
+      "no root signed (SERVE-91).",
     );
   }
   const headTrust = head?.present ? head.documents.trust : null;
@@ -816,6 +836,16 @@ function testKeySigners(specs, { out, env = process.env } = {}) {
   return signers;
 }
 
+/**
+ * The TEST roots, as a verifier wants them: what a `--test-key` run holds its
+ * trust.json to instead of the compiled roots. A test-key run signs nothing a
+ * user installs (`testKeySigners`' three guards), and its fixtures' trust.json
+ * is signed by these.
+ */
+export function testRootKeys() {
+  return TEST_ROOTS.map((r) => ({ key_id: r.key_id, publicKey: publicKeyFromBase64(loadTestRoot(r.key_id).publicKeyB64) }));
+}
+
 /** A step output, when there is a `$GITHUB_OUTPUT` to write to. */
 function output(pairs) {
   const file = process.env.GITHUB_OUTPUT;
@@ -942,7 +972,7 @@ async function stepSign(args) {
 
   const record = await signRun({
     root, sourceCommit, head, now, available, delegatedAt, resignAfterHours, indexLayout: args.indexLayout, verdict,
-    prepared,
+    prepared, rootKeys: args.testKeys.length ? testRootKeys() : compiledRootKeys().keys,
   });
   writeTree({ out: args.out ?? "dist/signed", files: record.files });
   // The bytes are on disk; the record is what every step after this one reads,
