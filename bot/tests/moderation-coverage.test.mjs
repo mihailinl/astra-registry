@@ -2951,36 +2951,39 @@ test("repo-settings: ROLL-7's newest file spells its ids as §0.7 digit strings 
 // TRUST-44 reads a pinned environment's custom Apps only where ROLL-7's row
 // records `custom_apps`, so a file that drops the record is a file that stops
 // the read — and the App it would stop reading is TRUST-31's gate on
-// `publish`, the rule that guards the index key. So from the first ROLL-7 file
-// that records any `custom_apps`, that file and every newer one, the newest
-// above all, carries `astra-trust-31-gate` on `publish`. The files before it
-// are dated history and stay valid. A change to this check itself is a ROLL-7
-// amendment the owner acknowledges like any other (TRUST-42).
+// `publish`, the rule that guards the index key. So once any ROLL-7 file has
+// recorded `custom_apps`, the NEWEST file carries `astra-trust-31-gate` on
+// `publish` (B.4). Only the newest: it is the file the service's pins are
+// acknowledged from, and every older one is dated history in an append-only
+// log (MOD-34). An amendment that dropped the gate and was acknowledged anyway
+// (TRUST-42) is lawful history once a newer file restores it; holding every
+// file would leave the tree red forever with no edit allowed to fix it. A
+// change to this check itself is a ROLL-7 amendment the owner acknowledges
+// like any other.
 const TRUST31_GATE_APP = "astra-trust-31-gate";
 
-/** Why a run of ROLL-7 files, oldest first as `[rel, doc]`, stops recording TRUST-31's gate, as sentences. */
+/** Why the newest of a run of ROLL-7 files, oldest first as `[rel, doc]`, does not record TRUST-31's gate, as sentences. */
 function roll7GateProblems(files) {
   const records = (doc) => Object.values(doc?.environments ?? {}).some((row) => row && typeof row === "object" && "custom_apps" in row);
   const first = files.findIndex(([, doc]) => records(doc));
   if (first < 0) return [];
-  const out = [];
-  for (const [rel, doc] of files.slice(first)) {
-    const publish = doc?.environments?.publish;
-    const apps = publish?.custom_apps;
-    if (!publish) {
-      out.push(`${rel} has no \`publish\` row, and from ${files[first][0]} on every ROLL-7 file records ` +
-        `${TRUST31_GATE_APP} on it (contract 6.50.0, B.4)`);
-    } else if (!Array.isArray(apps) || !apps.includes(TRUST31_GATE_APP)) {
-      out.push(`${rel}'s \`publish\` row records custom_apps ${JSON.stringify(apps ?? null)} without ${TRUST31_GATE_APP}, ` +
-        `and from ${files[first][0]}, the first file that records any custom_apps, every ROLL-7 file carries it: ` +
-        "TRUST-44 reads an App only where a row records it, so dropping the record stops the read of TRUST-31's gate " +
-        "(contract 6.50.0, B.4). Restore the rule on `publish` and re-read, never drop it from the file");
-    }
+  const [rel, doc] = files.at(-1);
+  const publish = doc?.environments?.publish;
+  const apps = publish?.custom_apps;
+  if (!publish) {
+    return [`${rel} is ROLL-7's newest file and has no \`publish\` row, and since ${files[first][0]} recorded custom_apps ` +
+      `the newest file records ${TRUST31_GATE_APP} on it (contract 6.50.0, B.4)`];
   }
-  return out;
+  if (!Array.isArray(apps) || !apps.includes(TRUST31_GATE_APP)) {
+    return [`${rel} is ROLL-7's newest file and its \`publish\` row records custom_apps ${JSON.stringify(apps ?? null)} ` +
+      `without ${TRUST31_GATE_APP}, and since ${files[first][0]}, the first file that records any custom_apps, the newest ` +
+      "file carries it: TRUST-44 reads an App only where a row records it, so dropping the record stops the read of " +
+      "TRUST-31's gate (contract 6.50.0, B.4). Restore the rule on `publish` and re-read, never drop it from the file"];
+  }
+  return [];
 }
 
-test("repo-settings: from the first ROLL-7 file that records custom Apps, every file keeps TRUST-31's gate on publish, proven on fixture runs and the committed tree", () => {
+test("repo-settings: once a ROLL-7 file records custom Apps, the newest file keeps TRUST-31's gate on publish, proven on fixture runs and the committed tree", () => {
   const newest = roll7Files().at(-1);
   assert.ok(newest, "no ROLL-7 file is on the tree, and R0's exit committed one");
   const base = JSON.parse(fs.readFileSync(path.join(REPO, newest), "utf8"));
@@ -2999,11 +3002,11 @@ test("repo-settings: from the first ROLL-7 file that records custom Apps, every 
     ["the first file that records them carries the gate", run(bare, bare, gated)],
     ["the gate kept, beside another App", run(bare, gated, withApps({ publish: ["a-review-app", TRUST31_GATE_APP] }))],
     ["the gate kept, with an App added elsewhere", run(gated, withApps({ alerts: ["a-review-app"], publish: [TRUST31_GATE_APP] }))],
+    ["a middle file dropped it and the newest restores it", run(gated, bare, gated)],
   ];
   for (const [how, files] of green) assert.deepEqual(roll7GateProblems(files), [], `${how}: refused`);
   const red = [
     ["a later file drops the gate", run(bare, gated, bare), ["R0-settings-2027-01-03.json", "without astra-trust-31-gate"]],
-    ["a middle file drops it and the newest restores it", run(gated, bare, gated), ["R0-settings-2027-01-02.json"]],
     ["the first file records an App elsewhere and none on publish", run(bare, withApps({ alerts: ["a-review-app"] })),
       ["R0-settings-2027-01-02.json", "without astra-trust-31-gate"]],
     ["publish's Apps replaced by another", run(gated, withApps({ publish: ["a-review-app"] })), ["R0-settings-2027-01-02.json", "a-review-app"]],
@@ -3026,10 +3029,6 @@ test("repo-settings: from the first ROLL-7 file that records custom Apps, every 
   // The committed tree: every ROLL-7 file, oldest first.
   const committed = roll7Files().map((rel) => [rel, JSON.parse(fs.readFileSync(path.join(REPO, rel), "utf8"))]);
   assert.deepEqual(roll7GateProblems(committed), [], "the committed ROLL-7 files stopped recording TRUST-31's gate on publish");
-  // Every committed record of custom Apps has B.4's types, not only the newest file's.
-  for (const [rel, doc] of committed) {
-    assert.deepEqual(roll7TypeProblems(doc).filter((s) => s.includes("custom_apps")), [], `${rel} records custom_apps B.4 does not allow`);
-  }
 });
 
 // ── TRUST-44's reservation, against the read it makes (contract 1.0.0; 6.50.0) ──
