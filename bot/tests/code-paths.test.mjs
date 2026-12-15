@@ -117,9 +117,12 @@ export function inSet(p) {
 // request is acknowledged by the service itself (6.43.0's automatic
 // acknowledgement), announced to him with a «Вернуть» stop. Since 6.48.0 the
 // root is being narrowed to keys and signing (the owner, Telegram #58,
-// 2026-11-28): the catalogue build left the job that holds the key (the
-// `prepare` job, `tools/signer/prepare.mjs`), so what runs where the key is
-// is `tools/signer/run.mjs` and what it loads, and nothing else.
+// 2026-11-28): the catalogue build and every check on the catalogue and the
+// withdrawal list left the job that holds the key (the `prepare` job,
+// `tools/signer/prepare.mjs`), so what runs where the key is is
+// `tools/signer/run.mjs` and what it loads — signing, canonical bytes, the
+// serials, the TRUST-31 verdict read, the key window, git plumbing, trailers
+// and the shapes it holds the two documents to — and nothing else.
 //
 // Exact files, never directories: a directory entry would let a file be added
 // beside the signer's code and judged as root or not by where it sits, when
@@ -130,12 +133,11 @@ export function inSet(p) {
 // narrowing one merges only on the owner's word ("Who changes the lists"),
 // and the canary fails that way too.
 //
-// The root is the closure of ROOT_ENTRY_POINTS, plus ROOT_EXTRAS (each with
-// the reason it is root although no entry point imports it), plus RETIRING:
-// the files 6.48.0's root still names that the entry points no longer load,
-// which contract 6.49.0 removes on the owner's word (the narrowing plan's
-// steps 5-7). The canary holds that sum to ROOT exactly, so RETIRING is the
-// exact list step 7 deletes, and it shrinks to nothing then.
+// The root is the closure of ROOT_ENTRY_POINTS plus ROOT_EXTRAS, each with
+// the reason it is root although no entry point needs to import it; the five
+// KEY_FILES are extras whether or not the closure also loads them. The canary
+// holds that union to ROOT exactly: a file loaded and not rooted, or rooted
+// for no stated reason, is red.
 export const ROOT = LISTS.root;
 
 /** The workflow whose `publish` job holds the index signing key. */
@@ -171,83 +173,8 @@ export const ROOT_EXTRAS = Object.freeze({
   [ACT_VERIFIER]: { why: "the verifier of the owner's acts (TRUST-48), a key file and an entry point" },
   "bot/lib/roots.mjs": { why: "the compiled root public keys every trust.json is verified against, a key file" },
   "bot/lib/operator-passkeys.json": { why: "TRUST-48's pin", reader: ACT_VERIFIER },
-  "policy/first-party.json": { why: "grants astra_team, an entitlement", reader: "tools/lib/first-party.mjs" },
   "policy/index-key-retirements.json": { why: "decides whether a dropped index key was retired or compromised", reader: "tools/signer/key-window.mjs" },
 });
-
-/**
- * Root files at 6.48.0 that no entry point loads after the split. Contract
- * 6.49.0 removes them, on the owner's word; until then they stay root, and a
- * change to one still waits for him. Sorted by bytes.
- */
-export const RETIRING = Object.freeze([
-  "bot/baseline.mjs",
-  "bot/decide.mjs",
-  "bot/export-issues.mjs",
-  "bot/ingest.mjs",
-  "bot/lib/assets.mjs",
-  "bot/lib/attestation.mjs",
-  "bot/lib/binding.mjs",
-  "bot/lib/bundle.mjs",
-  "bot/lib/certificate.mjs",
-  "bot/lib/codes.mjs",
-  "bot/lib/compile-decision.mjs",
-  "bot/lib/decisions.mjs",
-  "bot/lib/derive.mjs",
-  "bot/lib/github.mjs",
-  "bot/lib/holds.mjs",
-  "bot/lib/identity.mjs",
-  "bot/lib/listing-state.mjs",
-  "bot/lib/locales.mjs",
-  "bot/lib/moderation.mjs",
-  "bot/lib/names.mjs",
-  "bot/lib/oidc.mjs",
-  "bot/lib/operator-act.mjs",
-  "bot/lib/ownership.mjs",
-  "bot/lib/policy.mjs",
-  "bot/lib/policy/comment.mjs",
-  "bot/lib/policy/constants.mjs",
-  "bot/lib/policy/decision.mjs",
-  "bot/lib/policy/queue.mjs",
-  "bot/lib/policy/release.mjs",
-  "bot/lib/policy/sla.mjs",
-  "bot/lib/policy/time.mjs",
-  "bot/lib/policy/track-record.mjs",
-  "bot/lib/poll.mjs",
-  "bot/lib/probe.mjs",
-  "bot/lib/rpcscan.mjs",
-  "bot/lib/safe.mjs",
-  "bot/lib/service-decide.mjs",
-  "bot/lib/service-jobs.mjs",
-  "bot/lib/service-results.mjs",
-  "bot/lib/service.mjs",
-  "tools/build-index.mjs",
-  "tools/coverage/git.mjs",
-  "tools/lib/catalogue-assets.mjs",
-  "tools/lib/first-party.mjs",
-  "tools/lib/index-budget.mjs",
-  "tools/lib/json-literal.mjs",
-  "tools/lib/jsonschema.mjs",
-  "tools/lib/platform.mjs",
-  "tools/lib/priv-rules.mjs",
-  "tools/lib/reserved.mjs",
-  "tools/lib/review-mark.mjs",
-  "tools/lib/revocations.mjs",
-  "tools/lib/schema-patterns.mjs",
-  "tools/lib/semver.mjs",
-  "tools/lib/sources.mjs",
-  "tools/lib/tags.mjs",
-  "tools/lib/tree-modes.mjs",
-  "tools/lib/zip.mjs",
-  "tools/served-set/main-vs-signed.mjs",
-  "tools/served-set/provenance.mjs",
-  "tools/served-set/report.mjs",
-  "tools/served-set/served-vs-signed.mjs",
-  "tools/signer/pages.mjs",
-  "tools/signer/plan.mjs",
-  "tools/testkeys/regenerate.mjs",
-  "tools/validate.mjs",
-]);
 
 /**
  * The key files: root whatever the closure says, so a declared extra even when
@@ -1459,7 +1386,7 @@ function derivedRoot() {
     'with the literal "git" first, and loads code by static import only');
   for (const [file, { reader }] of Object.entries(ROOT_EXTRAS)) {
     if (!reader) continue;
-    assert.ok(modules.includes(reader) || Object.hasOwn(ROOT_EXTRAS, reader) || RETIRING.includes(reader),
+    assert.ok(modules.includes(reader) || Object.hasOwn(ROOT_EXTRAS, reader),
       `${file} is rooted as data ${reader} reads, and ${reader} is not root`);
     assert.ok(read(reader).includes(file.split("/").pop()), `${file} is rooted as data ${reader} reads, and ${reader} no longer names it`);
   }
@@ -1480,7 +1407,7 @@ test("the trust root is exact files, inside the set, on the tree", () => {
     assert.ok(onTree.has(r), `${r} is in the root and not on the tree`);
   }
   for (const r of ROOT_NOT_ON_TREE.keys()) assert.ok(ROOT.includes(r), `${r} is excused and not in the root`);
-  for (const e of [...ROOT_ENTRY_POINTS, ...Object.keys(ROOT_EXTRAS), ...RETIRING]) {
+  for (const e of [...ROOT_ENTRY_POINTS, ...Object.keys(ROOT_EXTRAS)]) {
     assert.ok(ROOT.includes(e), `${e} is named as root here and is not in ${LISTS_FILE}'s \`root\``);
   }
 });
@@ -1498,7 +1425,7 @@ test("the set and the root digest to the contract's tokens", () => {
   console.log(`root  trust root: ${ROOT.length} files, sha256 ${listDigest(ROOT)}`);
 });
 
-test("canary (e): what the root entry points load is root, and the root is that, its extras and what 6.49.0 retires", () => {
+test("canary (e): what the root entry points load is root, and the root is exactly that and its declared extras", () => {
   const { modules } = derivedRoot();
   const rooted = new Set(ROOT);
   const unrooted = modules.filter((f) => !rooted.has(f));
@@ -1511,12 +1438,13 @@ test("canary (e): what the root entry points load is root, and the root is that,
   const extras = Object.keys(ROOT_EXTRAS).filter((f) => loaded.has(f) && !KEY_FILES.includes(f));
   assert.deepEqual(extras, [], `ROOT_EXTRAS names files an entry point loads, so their reason is the closure: ${extras.join(", ")}`);
   const rest = sortEntries(ROOT.filter((f) => !loaded.has(f) && !Object.hasOwn(ROOT_EXTRAS, f)));
-  assert.deepEqual(rest, [...RETIRING],
-    "the root, less what the entry points load and the declared extras, is not RETIRING. A file in the first list " +
-    "and not the second is root for no reason this file states; one in the second and not the first is loaded " +
-    "again or left the root. Removing a root entry merges only on the owner's word (TRUST-31, \"Who changes the lists\")");
+  assert.deepEqual(rest, [],
+    `the root names files no entry point loads and no extra declares: ${rest.join(", ")}. Each is root for no reason ` +
+    "this file states. Removing a root entry merges only on the owner's word (TRUST-31, \"Who changes the lists\")");
+  const extrasAbsent = Object.keys(ROOT_EXTRAS).filter((f) => !ROOT.includes(f));
+  assert.deepEqual(extrasAbsent, [], `declared extras missing from the root: ${extrasAbsent.join(", ")}`);
   console.log(`root  derived: ${modules.length} modules from ${ROOT_ENTRY_POINTS.length} entry points, ` +
-    `${Object.keys(ROOT_EXTRAS).length} extras, ${RETIRING.length} retiring at 6.49.0; ${ROOT.length} in all`);
+    `${Object.keys(ROOT_EXTRAS).length} extras (${KEY_FILES.length} key files); ${ROOT.length} in all`);
 });
 
 test("canary (e): the key-holding job imports nothing the act verifier and the channel do not need rooted", () => {
@@ -1593,10 +1521,10 @@ test("canary: root code imports ./, ../ and node: specifiers only; a package, a 
 // Paths a root module that imports child_process names as a quoted `.mjs`
 // literal, or after `node ` in a string, and never runs. The scanner is leg
 // (b)'s and over-inclusive on purpose (spawnedScripts); each row says why the
-// path is not a child, and dies when the module stops naming it.
-const NOT_SPAWNED = new Map([
-  ["tools/build-revocations.mjs", { by: "tools/lib/revocations.mjs", why: "named in an error message telling a maintainer what to run" }],
-]);
+// path is not a child, and dies when the module stops naming it or leaves the
+// root. Empty since tools/lib/revocations.mjs left the root: no root module
+// names a node path it does not run.
+const NOT_SPAWNED = new Map();
 /** Executables a root module names literally as the first argument of a child_process call. */
 const ROOT_BINARIES = new Set(["git"]);
 
@@ -1623,6 +1551,7 @@ test("canary: the signing job's code starts no node child outside the root, and 
     "say why in NOT_SPAWNED");
   for (const [p, { by }] of NOT_SPAWNED) {
     assert.ok(present(by) && read(by).includes(p), `NOT_SPAWNED names ${p} for ${by}, which no longer names it; delete the row`);
+    assert.ok(modules.includes(by), `NOT_SPAWNED names ${p} for ${by}, which is not root code any more; delete the row`);
   }
   const strange = [...binaries.keys()].filter((b) => !ROOT_BINARIES.has(b)).sort();
   assert.deepEqual(strange, [], `root code starts ${strange.map((b) => `${b} (${[...binaries.get(b)].join(", ")})`).join("; ")}`);

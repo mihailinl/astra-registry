@@ -8267,7 +8267,7 @@
     "tests/results/"
   ],
   "trust31_tracked_set_sha256": "718fa2a9e127fefae2a90acabe2e5e079597e658e7d0c05d2c887c31fd06dc1a",
-  "trust31_root_set_sha256": "72527cc6a2ba1df73eaac299011a9fe1cb4ab4df41d43113a65c779394fef1cb",
+  "trust31_root_set_sha256": "b92e2c5f7de398b3249d4a53fdac885d81c884baa6b3b8be4f74b234bc4d9d77",
   "pending": [
     {
       "id": "report_outcome_codes",
