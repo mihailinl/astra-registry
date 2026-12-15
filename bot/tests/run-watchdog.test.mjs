@@ -275,6 +275,8 @@ function world(over = {}) {
     mainFails: false,
     verdicts: { [HELD_SHA]: false, [MAIN_SHA]: true }, // sha -> root_acknowledged, or a function (sha) -> {status, text} / throws
     postFails: false,
+    jobCreated: undefined, // the `publish` job's created_at; the run's created_at when unset
+    jobsFail: false,
     ...over,
   };
   w.calls = [];
@@ -291,6 +293,10 @@ function world(over = {}) {
     if (url.endsWith("/pending_deployments")) {
       if (w.pendingFails) throw new Error("HTTP 502");
       return JSON.stringify(w.environments.map((name) => ({ environment: { name }, wait_timer: 0, reviewers: [] })));
+    }
+    if (/\/actions\/runs\/[0-9]+\/jobs\?per_page=100$/.test(url)) {
+      if (w.jobsFail) throw new Error("HTTP 502");
+      return JSON.stringify({ total_count: 2, jobs: [{ name: "alert-state", created_at: w.run.created_at }, { name: "publish", status: "waiting", created_at: w.jobCreated ?? w.run.created_at }] });
     }
     if (url.endsWith("/commits/main")) {
       if (w.mainFails) throw new Error("HTTP 500");
@@ -403,6 +409,8 @@ const NO_CANCEL = {
   "the run waits on another environment": { environments: ["alerts"] },
   "a non-sign.yml run waiting on publish": { run: { ...world().run, path: ".github/workflows/plugins-ingest.yml", name: "Plugins ingest" } },
   "the run is younger than gate_held_minutes": { run: { ...world().run, created_at: ago(15), run_started_at: ago(15) } },
+  "the run queued for hours, but its publish job has waited only 15 minutes": { jobCreated: ago(15) },
+  "how long the publish job has waited cannot be read": { jobsFail: true },
   "the held commit's root IS acknowledged": { verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } },
   "the held verdict's fetch fails": { verdicts: { [HELD_SHA]: () => { throw new Error("ECONNRESET"); }, [MAIN_SHA]: true } },
   "the held verdict is not a 200": { verdicts: { [HELD_SHA]: answer(503, { schema: TRUST31_VERDICT_SCHEMA, sha: HELD_SHA, root_acknowledged: false }), [MAIN_SHA]: true } },
@@ -455,7 +463,7 @@ test("readTrust31Verdict: a malformed sha is never asked, and a slow service is 
 
 test("cancelDecision is the only judge, and says the first condition that fails", () => {
   const w = world();
-  const ok = { run: w.run, environments: ["publish"], heldVerdict: { ok: true, root_acknowledged: false }, mainSha: MAIN_SHA, mainVerdict: { ok: true, root_acknowledged: true }, gateHeldMinutes: 20, now: NOW };
+  const ok = { run: w.run, environments: ["publish"], waitedMinutes: 17 * 60, heldVerdict: { ok: true, root_acknowledged: false }, mainSha: MAIN_SHA, mainVerdict: { ok: true, root_acknowledged: true }, gateHeldMinutes: 20 };
   assert.deepEqual(cancelDecision(ok).cancel, true);
   assert.match(cancelDecision({ ...ok, run: { ...w.run, status: "queued" } }).why, /no longer waiting/);
   assert.match(cancelDecision({ ...ok, mainVerdict: { ok: true, root_acknowledged: null } }).why, /not acknowledged either/);
@@ -492,4 +500,25 @@ test("the alert step says when the run cannot save its state", () => {
   const src = workflowFile("run-watchdog.yml");
   const alertJob = /\n  alert:\n([\s\S]*?)\n  alert-save:/.exec(src)[1];
   assert.match(alertJob, /state-saves: \$\{\{ !\(github\.event_name == 'workflow_run' && github\.event\.workflow_run\.event == 'workflow_run'\) \}\}/);
+});
+
+// ── review of 0bd7de6c, 1: the wait is the `publish` job's, not the run's ───
+
+test("a Signer that queued for hours behind a held one is not held the moment it starts waiting", async () => {
+  const w = world({ run: { ...world().run, created_at: ago(180), run_started_at: ago(180) }, jobCreated: ago(2) });
+  const { code, out, text } = await watch(w);
+  assert.equal(out.codes, "", "neither held nor stale: it has waited on publish for two minutes");
+  assert.equal(code, 0);
+  assert.match(text, /1 run\(s\) in progress or queued and younger than 30 min/);
+  assert.ok(w.calls.includes(`repos/o/r/actions/runs/${HELD_ID}/jobs?per_page=100`));
+  const later = await watch(world({ run: { ...world().run, created_at: ago(180), run_started_at: ago(180) }, jobCreated: ago(25) }));
+  assert.equal(later.out.codes, "A_SIGNER_GATE_HELD");
+  assert.match(later.text, /waiting for 25 min/, "the alarm says the job's wait");
+});
+
+test("jobs that cannot be read: the alarm falls back to the run's age, and nothing is cancelled", async () => {
+  const { out, text } = await watch(world({ jobsFail: true }));
+  assert.equal(out.codes, "A_SIGNER_GATE_HELD");
+  assert.equal(out.held, "", "no candidate");
+  assert.match(text, /not cancelled: how long its `publish` job has waited could not be read/);
 });

@@ -107,6 +107,25 @@ export function gateSuspects(runs, { gateHeldMinutes, now, ghostIds = new Set(),
     && r.id !== selfRunId && runAgeMinutes(r, now) > gateHeldMinutes);
 }
 
+/** sign.yml's job that waits on environment `publish`. */
+export const GATE_JOB = "publish";
+
+/**
+ * Minutes since sign.yml's `publish` job was created, which is when the run
+ * began waiting on the environment; null when the jobs cannot be read or name
+ * no such job. Not the run's `created_at`: a run that queued for hours behind
+ * a held one in the concurrency group (status `pending`) has no jobs yet, and
+ * counting that queue would page A_SIGNER_GATE_HELD the moment the held run
+ * ahead of it is cancelled (review of 0bd7de6c).
+ */
+export function gateWaitMinutes(repo, runId, { exec, now }) {
+  let jobs;
+  try { jobs = ghJson([`repos/${repo}/actions/runs/${runId}/jobs?per_page=100`], { exec }).jobs; } catch { return null; }
+  const job = (Array.isArray(jobs) ? jobs : []).find((j) => j?.name === GATE_JOB);
+  const at = Date.parse(job?.created_at ?? "");
+  return Number.isFinite(at) ? (now.getTime() - at) / MS_MINUTE : null;
+}
+
 /** The environment names a `pending_deployments` answer waits on. */
 export const pendingEnvironmentNames = (deployments) =>
   (Array.isArray(deployments) ? deployments : []).map((d) => d?.environment?.name).filter((n) => typeof n === "string");
@@ -162,12 +181,13 @@ export async function readTrust31Verdict(sha, { fetch = globalThis.fetch, timeou
  * root IS acknowledged, will be approved, and the next Signer run takes main.
  * Anything unread or unclear leaves the run alone and only alarms.
  */
-export function cancelDecision({ run, environments, heldVerdict, mainSha, mainVerdict, gateHeldMinutes, now }) {
+export function cancelDecision({ run, environments, waitedMinutes, heldVerdict, mainSha, mainVerdict, gateHeldMinutes }) {
   const no = (why) => ({ cancel: false, why });
   if (run?.status !== "waiting") return no(`it is no longer waiting (status ${run?.status ?? "unknown"})`);
   if (run.path !== SIGNER_PATH) return no(`it is not a Signer run (${run.path ?? "no workflow path"})`);
   if (!environments.includes(GATE_ENVIRONMENT)) return no(`it is not waiting on environment ${GATE_ENVIRONMENT}`);
-  if (!(runAgeMinutes(run, now) > gateHeldMinutes)) return no(`it has waited ${gateHeldMinutes} min or less`);
+  if (typeof waitedMinutes !== "number" || !Number.isFinite(waitedMinutes)) return no(`how long its \`${GATE_JOB}\` job has waited could not be read`);
+  if (!(waitedMinutes > gateHeldMinutes)) return no(`its \`${GATE_JOB}\` job has waited ${gateHeldMinutes} min or less`);
   if (!heldVerdict?.ok) return no(`the held commit's TRUST-31 verdict is unreadable (${heldVerdict?.reason ?? "not read"})`);
   if (heldVerdict.root_acknowledged !== false) return no("the held commit's root IS acknowledged, so the gate may still approve it");
   if (typeof mainSha !== "string" || !HEX40.test(mainSha)) return no("main's head could not be read");
@@ -305,28 +325,38 @@ export function fetchLastSuccess(repo, silence, exec, before) {
 }
 
 /**
- * The held Signer runs among `runs`, each with both verdicts and the decision.
- * A `pending_deployments` read that fails leaves that run out (it stays under
+ * The Signer runs waiting on `publish`: `held`, past `gateHeldMinutes`, each
+ * with both verdicts and the decision, and `waiting`, the ids of those not
+ * past it yet, which are neither held nor stale. How long a run has waited is
+ * its `publish` job's age (`gateWaitMinutes`); when the jobs cannot be read
+ * the alarm falls back to the run's age and the decision never cancels. A
+ * `pending_deployments` read that fails leaves that run out (it stays under
  * the stale rule); a verdict or main read that fails is "unreadable", which
  * never cancels.
  */
 export async function findHeld(repo, runs, { exec, fetch, now, gateHeldMinutes, ghostIds, selfRunId }) {
   const held = [];
+  const waiting = [];
   for (const run of gateSuspects(runs, { gateHeldMinutes, now, ghostIds, selfRunId })) {
     let environments;
     try { environments = pendingEnvironmentNames(ghJson([`repos/${repo}/actions/runs/${run.id}/pending_deployments`], { exec })); } catch { continue; }
     if (!environments.includes(GATE_ENVIRONMENT)) continue;
-    held.push({ run, environments });
+    const waitedMinutes = gateWaitMinutes(repo, run.id, { exec, now });
+    if (!((waitedMinutes ?? runAgeMinutes(run, now)) > gateHeldMinutes)) {
+      waiting.push(run.id);
+      continue;
+    }
+    held.push({ run, environments, waitedMinutes });
   }
-  if (held.length === 0) return [];
+  if (held.length === 0) return { held: [], waiting };
   const { mainSha, mainVerdict } = await readMain(repo, { exec, fetch });
   const out = [];
-  for (const { run, environments } of held) {
+  for (const { run, environments, waitedMinutes } of held) {
     const heldVerdict = await readTrust31Verdict(run.head_sha, { fetch });
-    const decision = cancelDecision({ run, environments, heldVerdict, mainSha, mainVerdict, gateHeldMinutes, now });
-    out.push({ id: run.id, name: run.name, sha: run.head_sha, minutes: Math.round(runAgeMinutes(run, now)), url: run.html_url, heldVerdict, mainSha, mainVerdict, decision });
+    const decision = cancelDecision({ run, environments, waitedMinutes, heldVerdict, mainSha, mainVerdict, gateHeldMinutes });
+    out.push({ id: run.id, name: run.name, sha: run.head_sha, minutes: Math.round(waitedMinutes ?? runAgeMinutes(run, now)), url: run.html_url, heldVerdict, mainSha, mainVerdict, decision });
   }
-  return out;
+  return { held: out, waiting };
 }
 
 async function readMain(repo, { exec, fetch }) {
@@ -362,9 +392,10 @@ export async function cancelHeld(repo, idsText, { exec, fetch, now, gateHeldMinu
       // Immediately before the cancel: the run and what it waits on, again.
       const run = ghJson([`repos/${repo}/actions/runs/${id}`], { exec });
       const environments = pendingEnvironmentNames(ghJson([`repos/${repo}/actions/runs/${id}/pending_deployments`], { exec }));
+      const waitedMinutes = gateWaitMinutes(repo, id, { exec, now });
       decision = String(run.id) !== id || String(first.id) !== id ? { cancel: false, why: "GitHub answered with another run" }
         : run.head_sha === first.head_sha
-        ? cancelDecision({ run, environments, heldVerdict, mainSha, mainVerdict, gateHeldMinutes, now })
+        ? cancelDecision({ run, environments, waitedMinutes, heldVerdict, mainSha, mainVerdict, gateHeldMinutes })
         : { cancel: false, why: "the run's commit changed between two reads" };
     } catch (e) {
       decision = { cancel: false, why: `it could not be read (${String(e?.message ?? e).split("\n")[0].slice(0, 120)})` };
@@ -403,11 +434,13 @@ export async function main(argv = process.argv.slice(2), env = process.env, { ex
   const ghostIds = new Set(data.ghosts.map((g) => g.id));
   const selfRunId = env.GITHUB_RUN_ID ? Number(env.GITHUB_RUN_ID) : undefined;
   // What a run waits on is read now, so a reconstructed past instant does not ask.
-  const held = past ? [] : await findHeld(repo, runs, { exec, fetch, now: asOf, gateHeldMinutes: data.gate_held_minutes, ghostIds, selfRunId });
-  const heldIds = new Set(held.map((h) => h.id));
-  const { stale, ghosts, young } = classify(runs.filter((r) => !heldIds.has(r.id)), {
+  const { held, waiting } = past ? { held: [], waiting: [] } : await findHeld(repo, runs, { exec, fetch, now: asOf, gateHeldMinutes: data.gate_held_minutes, ghostIds, selfRunId });
+  // A Signer that has waited on `publish` less than the bound is young, however long it queued before.
+  const gateIds = new Set([...held.map((h) => h.id), ...waiting]);
+  const { stale, ghosts, young: youngRuns } = classify(runs.filter((r) => !gateIds.has(r.id)), {
     ghostIds, untriedIds: new Set(data.ghosts.filter((g) => g.cancel_tried === false).map((g) => g.id)), staleMinutes: data.stale_minutes, now: asOf, selfRunId,
   });
+  const young = [...youngRuns, ...runs.filter((r) => waiting.includes(r.id)).map((r) => ({ id: r.id, name: r.name, status: r.status }))];
   const silentWorkflows = silent(data.silence, fetchLastSuccess(repo, data.silence, exec, past), asOf);
   const result = { stale, ghosts, young, silentWorkflows, held, staleMinutes: data.stale_minutes, gateHeldMinutes: data.gate_held_minutes, now: asOf };
   let text = render(result);
