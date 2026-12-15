@@ -2843,12 +2843,18 @@ test("repo-settings: ROLL-7's R0 file pins each environment's branch policies as
 // types, or ROLL-7's required members, so an amendment could drop `rulesets`
 // or carry an integer id and be green. This holds the newest file to both.
 
+// A GitHub App's slug: lower-case letters, digits, `-` and `_`, starting with a
+// letter or digit, at most 100 characters. Anything else is not a slug GitHub
+// gives, so a record carrying it was not read from GitHub.
+const APP_SLUG = /^[a-z0-9][a-z0-9_-]{0,99}$/;
+
 /** Why a row's `custom_apps` is not B.4's sorted, non-empty list of distinct App slugs (6.50.0), as sentences. */
 function customAppsProblems(where, apps) {
   if (!Array.isArray(apps) || !apps.every((a) => typeof a === "string" && a !== "")) {
     return [`${where} is ${JSON.stringify(apps)}, not a list of App slugs`];
   }
   const out = [];
+  for (const a of apps) if (!APP_SLUG.test(a)) out.push(`${where} carries ${JSON.stringify(a.slice(0, 120))}, which is not a GitHub App slug`);
   if (apps.length === 0) out.push(`${where} is empty, and a row with no enabled App carries no custom_apps member (B.4)`);
   if (new Set(apps).size !== apps.length) out.push(`${where} names an App more than once: ${JSON.stringify(apps)}`);
   // Code-unit order, as the service and ops tools/read-settings.mjs sort it.
@@ -2934,9 +2940,14 @@ test("repo-settings: ROLL-7's newest file spells its ids as §0.7 digit strings 
     ["an empty list of custom Apps", (d) => { Object.values(d.environments)[0].custom_apps = []; }, "custom_apps is empty"],
     ["an App named twice", (d) => { Object.values(d.environments)[0].custom_apps = [TRUST31_GATE_APP, TRUST31_GATE_APP]; }, "more than once"],
     ["custom Apps out of order", (d) => { Object.values(d.environments)[0].custom_apps = [TRUST31_GATE_APP, "a-review-app"]; }, "not sorted"],
+    ["an App slug in capitals", (d) => { Object.values(d.environments)[0].custom_apps = ["Astra-Trust-31-Gate"]; }, "not a GitHub App slug"],
+    ["an App slug with a space", (d) => { Object.values(d.environments)[0].custom_apps = ["astra gate"]; }, "not a GitHub App slug"],
+    ["an App slug starting with a dash", (d) => { Object.values(d.environments)[0].custom_apps = ["-gate"]; }, "not a GitHub App slug"],
+    ["an App slug of 101 characters", (d) => { Object.values(d.environments)[0].custom_apps = ["a".repeat(101)]; }, "not a GitHub App slug"],
+    ["an App slug that is a path", (d) => { Object.values(d.environments)[0].custom_apps = ["../gate"]; }, "not a GitHub App slug"],
   ];
   const recorded = structuredClone(doc);
-  Object.values(recorded.environments)[0].custom_apps = ["a-review-app", TRUST31_GATE_APP];
+  Object.values(recorded.environments)[0].custom_apps = ["0_app", "a-review-app", "a".repeat(100), TRUST31_GATE_APP];
   assert.deepEqual(roll7TypeProblems(recorded), [], "a row recording its custom Apps, sorted and distinct, is B.4's record");
   for (const [how, edit, words] of breaks) {
     const d = structuredClone(doc);
