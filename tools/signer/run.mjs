@@ -298,81 +298,92 @@ export async function signRun({
       }
     };
 
-    // BOT-109, before a key is touched: the files the candidate's members
-    // name, from the generator's own read of plugins/**. A candidate that
-    // names one it cannot write as stated is carried like any other
-    // catalogue this run may not publish (D4), and the list still commits.
-    if (name === "index") {
-      const made = assetFilesFor(decided.candidate, (a) => plan.gates.index.assets?.get(a.rel) ?? null);
-      if (made.problems.length) {
-        carryOrBlock(
-          `the catalogue names asset files that cannot be written as its members state (BOT-109): ` +
-            made.problems.slice(0, 3).join("; "),
-          [CODES.assets],
-        );
-        continue;
+    // Everything below reads the candidate, which for the catalogue the
+    // prepare job shaped: any throw in it is that document's refusal, carried
+    // or blocked, and never a run that takes the other document down with it
+    // (contract 6.48.0's review: the withdrawal list always goes out).
+    const signOne = () => {
+      // BOT-109, before a key is touched: the files the candidate's members
+      // name, from the generator's own read of plugins/**. A candidate that
+      // names one it cannot write as stated is carried like any other
+      // catalogue this run may not publish (D4), and the list still commits.
+      if (name === "index") {
+        const made = assetFilesFor(decided.candidate, (a) => plan.gates.index.assets?.get(a.rel) ?? null);
+        if (made.problems.length) {
+          carryOrBlock(
+            `the catalogue names asset files that cannot be written as its members state (BOT-109): ` +
+              made.problems.slice(0, 3).join("; "),
+            [CODES.assets],
+          );
+          return;
+        }
       }
-    }
 
-    // `changed` or `resign`: this run signs it, if a key may.
-    const signers = keys[name].signers;
-    if (signers.length === 0) {
-      carryOrBlock(keys[name].refused ?? "no index key may sign this document", [CODES.noKey]);
-      continue;
-    }
-
-    if (name === "index" && capProblem) {
-      carryOrBlock(capProblem);
-      continue;
-    }
-    // Signing and its canonical bytes can refuse a value (contract 6.48.0's
-    // review, F1); that refusal is this document's, carried or blocked like
-    // any other, and never a throw that takes the other document with it.
-    // The catalogue one member per line, with no indentation (2026-11-22,
-    // policy/limits.json max_index_bytes_note): the signature is over jcs of
-    // `signed`, so whitespace is never signed, and it was 10 % of a document
-    // every client refuses over 1 MiB.
-    let signed;
-    let bytes;
-    try {
-      signed = signDocument({ name, candidate: decided.candidate, signers, now });
-      bytes = name === "index" && indexLayout !== "indented" ? catalogueStringify(signed) : stableStringify(signed);
-    } catch (e) {
-      carryOrBlock(`${file} could not be signed as built (${inertLine(e?.message ?? e)})`);
-      continue;
-    }
-
-    // SERVE-49 on the bytes a client receives (ops couplings 155). These are
-    // the bytes `writeTree` puts on `signed`, the service holds to SERVE-50's
-    // 1,048,576 and the client refuses over the same number. The plan's gate
-    // measured the generator's output, which is short of them by
-    // `issued_at`, `expires_at` and every signature (239 bytes with one signer
-    // at serial 54), so a catalogue a few hundred bytes under the cap passed
-    // it and was served past it. Measured here, after signing, it is exact
-    // for any number of signers and any key id.
-    if (name === "index") {
-      const size = indexSizeVerdict(Buffer.byteLength(bytes, "utf8"), cap, "signed");
-      if (!size.ok) {
-        carryOrBlock(size.message);
-        continue;
+      // `changed` or `resign`: this run signs it, if a key may.
+      const signers = keys[name].signers;
+      if (signers.length === 0) {
+        carryOrBlock(keys[name].refused ?? "no index key may sign this document", [CODES.noKey]);
+        return;
       }
-      // Contract 6.48.0: the catalogue was shaped by the prepare job, which
-      // is not root, so root holds the signed document to the schema before
-      // it is committed.
-      const schemaProblem = indexSchemaProblem({ doc: signed });
-      if (schemaProblem) {
-        carryOrBlock(schemaProblem);
-        continue;
-      }
-    }
 
-    documents[name] = {
-      decision: decided.decision,
-      serial: decided.serial,
-      bytes,
-      doc: signed,
-      signed_by: signers.map((s) => s.key_id),
+      if (name === "index" && capProblem) {
+        carryOrBlock(capProblem);
+        return;
+      }
+      // Signing and its canonical bytes can refuse a value (contract 6.48.0's
+      // review, F1); that refusal is this document's, carried or blocked like
+      // any other, and never a throw that takes the other document with it.
+      // The catalogue one member per line, with no indentation (2026-11-22,
+      // policy/limits.json max_index_bytes_note): the signature is over jcs of
+      // `signed`, so whitespace is never signed, and it was 10 % of a document
+      // every client refuses over 1 MiB.
+      let signed;
+      let bytes;
+      try {
+        signed = signDocument({ name, candidate: decided.candidate, signers, now });
+        bytes = name === "index" && indexLayout !== "indented" ? catalogueStringify(signed) : stableStringify(signed);
+      } catch (e) {
+        carryOrBlock(`${file} could not be signed as built (${inertLine(e?.message ?? e)})`);
+        return;
+      }
+
+      // SERVE-49 on the bytes a client receives (ops couplings 155). These are
+      // the bytes `writeTree` puts on `signed`, the service holds to SERVE-50's
+      // 1,048,576 and the client refuses over the same number. The plan's gate
+      // measured the generator's output, which is short of them by
+      // `issued_at`, `expires_at` and every signature (239 bytes with one signer
+      // at serial 54), so a catalogue a few hundred bytes under the cap passed
+      // it and was served past it. Measured here, after signing, it is exact
+      // for any number of signers and any key id.
+      if (name === "index") {
+        const size = indexSizeVerdict(Buffer.byteLength(bytes, "utf8"), cap, "signed");
+        if (!size.ok) {
+          carryOrBlock(size.message);
+          return;
+        }
+        // Contract 6.48.0: the catalogue was shaped by the prepare job, which
+        // is not root, so root holds the signed document to the schema before
+        // it is committed.
+        const schemaProblem = indexSchemaProblem({ doc: signed });
+        if (schemaProblem) {
+          carryOrBlock(schemaProblem);
+          return;
+        }
+      }
+
+      documents[name] = {
+        decision: decided.decision,
+        serial: decided.serial,
+        bytes,
+        doc: signed,
+        signed_by: signers.map((s) => s.key_id),
+      };
     };
+    try {
+      signOne();
+    } catch (e) {
+      carryOrBlock(`${file} could not be judged as built (${inertLine(e?.message ?? e)})`);
+    }
   }
 
   // D2: trust.json and root.json are byte copies from the Source-Commit's tree

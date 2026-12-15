@@ -164,7 +164,12 @@ export function contentOf(doc) {
 /** TRUST-28's comparand: the listings, with the publisher block taken off each. */
 export function pluginsWithoutPublisher(doc) {
   const signed = doc?.signed ?? doc ?? {};
-  return (signed.plugins ?? []).map(({ publisher, ...rest }) => rest);
+  const plugins = Array.isArray(signed.plugins) ? signed.plugins : [];
+  return plugins.map((p) => {
+    if (p === null || typeof p !== "object" || Array.isArray(p)) return p;
+    const { publisher, ...rest } = p;
+    return rest;
+  });
 }
 
 /**
@@ -742,6 +747,16 @@ function catalogueEnvelopeProblem(doc) {
   if (signed.schema !== INDEX_SCHEMA) return `${PREPARED_INDEX}'s schema is not ${INDEX_SCHEMA}`;
   if (!Number.isSafeInteger(signed.serial) || signed.serial < 0) return `${PREPARED_INDEX}'s serial is not a whole number`;
   if (!Array.isArray(signed.plugins)) return `${PREPARED_INDEX}'s \`plugins\` is not a list`;
+  // Every list root reads holds objects (the re-check: a null listing threw
+  // in TRUST-28's comparison and took the run down).
+  const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+  const at = signed.plugins.findIndex((x) => !isObject(x));
+  if (at >= 0) return `${PREPARED_INDEX}'s \`plugins\`[${at}] is not an object`;
+  if (signed.publishers !== undefined) {
+    if (!isObject(signed.publishers)) return `${PREPARED_INDEX}'s \`publishers\` is not an object`;
+    const bad = Object.keys(signed.publishers).find((k) => !isObject(signed.publishers[k]));
+    if (bad !== undefined) return `${PREPARED_INDEX}'s \`publishers\` holds a member that is not an object (${inertLine(bad).slice(0, 60)})`;
+  }
   return null;
 }
 
@@ -833,7 +848,7 @@ export function planSigning({
   const serials = serialsAt({ root, sha: sourceCommit });
 
   const gates = {
-    index: rootCatalogueGate({ prepared: catalogue, serial: serials.index, head }),
+    index: null,
     revocations: listGate({ root, serial: serials.revocations, head }),
   };
   // The withdrawal-only run's second check, made on the list root built.
@@ -842,17 +857,35 @@ export function planSigning({
     if (lost) gates.revocations = { ...gates.revocations, ok: false, failures: [lost], candidate: null, bytes: null };
   }
 
+  // The catalogue side, whole, in one try: everything that reads the
+  // prepared catalogue (root's gate, TRUST-28's comparison, the decision's
+  // content comparison). Any throw there is a catalogue that failed its gate,
+  // carried at `signed`'s head (D4), and the list, root's own, still commits
+  // (contract 6.48.0's review). The fallback decision reads no candidate.
+  const decideIndex = (gate) => decideDocument({
+    name: "index",
+    file: SIGNED_FILES.index,
+    gate,
+    head,
+    now,
+    resignAfterHours,
+    carryAllowed: carryCatalogueAllowed,
+    hold,
+  });
+  let indexDecision;
+  try {
+    gates.index = rootCatalogueGate({ prepared: catalogue, serial: serials.index, head });
+    indexDecision = decideIndex(gates.index);
+  } catch (e) {
+    gates.index = {
+      ok: false, failures: [`the prepared catalogue could not be judged (${inertLine(e?.message ?? e)})`],
+      notes: (catalogue?.notes ?? []).map(inertLine), candidate: null, assets: new Map(), serial: serials.index,
+    };
+    indexDecision = decideIndex(gates.index);
+  }
+
   const documents = {
-    index: decideDocument({
-      name: "index",
-      file: SIGNED_FILES.index,
-      gate: gates.index,
-      head,
-      now,
-      resignAfterHours,
-      carryAllowed: carryCatalogueAllowed,
-      hold,
-    }),
+    index: indexDecision,
     revocations: decideDocument({
       name: "revocations",
       file: SIGNED_FILES.revocations,

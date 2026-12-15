@@ -51,7 +51,8 @@ import { trailersOf } from "../served-set/provenance.mjs";
 import { headAssetFiles } from "../signer/pages.mjs";
 import { buildSignedCommit, commitMessage, pushSigned, readSignedTree, signRun as signPrepared, writeTree } from "../signer/run.mjs";
 // The catalogue is built by the prepare job and signed by root code (contract 6.48.0); the suite runs both in one process.
-import { prepareAndSign as signRun } from "../signer/prepare.mjs";
+import { prepareAndSign as signRun, writePrepared } from "../signer/prepare.mjs";
+import { readPrepared } from "../signer/signed.mjs";
 import { test, assert, assertEqual, assertCatalogueLayout, tmp } from "./harness.mjs";
 
 const KEY_A = "TEST-ONLY-DO-NOT-TRUST-index-2026a";
@@ -1656,6 +1657,51 @@ export async function run() {
     const big = bend({ plugins: gate.candidate.signed.plugins.map((p, i) => (i ? p : { ...p, description: "x".repeat(1_100_000) })) });
     const over = await carried("over SERVE-50 under a 4 MiB policy cap", big, { limit: 4 * 1024 * 1024 });
     assert(over.alerts.some((a) => a.includes("1048576")), `the carry does not name SERVE-50's cap: ${over.alerts.join(" | ").slice(0, 400)}`);
+  });
+
+  await test("6.48.0 re-check: any throw on the catalogue side is a carried catalogue, and the list commits; a null listing through the artifact too", async () => {
+    // An equal-serial run: the head's catalogue is at the Source-Commit's
+    // serial, so TRUST-28's comparison reads every listing the prepare job
+    // handed over. The Source-Commit adds an advisory, so the list changes.
+    const t = makeTree("split-catalogue-throws");
+    t.addListing("dice-roller");
+    const first = t.commit("a listing");
+    const issuedAt = new Date("2026-09-19T00:00:00Z");
+    const head = headFrom({
+      index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+      revocations: signRevocations({ signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } }, { signer: signerFor(KEY_A), issuedAt }),
+      trust: trustDelegating([KEY_A]), sha: first,
+    });
+    t.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+    const advisoryOnly = t.commit("an advisory");
+    const serial = serialsAt({ root: t.dir, sha: advisoryOnly }).index;
+    assertEqual(serial, 1, "the fixture is not an equal-serial run");
+    const opts = { root: t.dir, sourceCommit: advisoryOnly, head, now: "2026-09-19T02:00:00Z",
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) };
+    const listGoesOut = (what, r) => {
+      assertEqual(`${r.documents.index.decision} ${r.documents.revocations.decision} ${r.commit}`, "carry changed true",
+        `${what}: not the catalogue carried and the list committed`);
+    };
+
+    // A gate stubbed to throw on every read of the candidate.
+    const stub = { ok: true, failures: [], notes: [], assets: new Map(), serial, get candidate() { throw new Error("the stub throws"); } };
+    let thrown = null;
+    let r;
+    try { r = await signPrepared({ ...opts, prepared: stub }); } catch (e) { thrown = e.message; }
+    assertEqual(thrown, null, "a throw on the catalogue side took the run down");
+    listGoesOut("a throwing gate", r);
+    assert(r.alerts.some((a) => a.includes("could not be judged") && a.includes("the stub throws")), `no alert names the throw: ${r.alerts.join(" | ")}`);
+
+    // A null listing, written as the prepare job writes it and read back as root reads it.
+    const gate = await catalogueGate({ root: t.dir, serial, head, limit: 1048576 });
+    const nulled = { ...gate, candidate: { ...gate.candidate, signed: { ...gate.candidate.signed, plugins: [...gate.candidate.signed.plugins, null] } } };
+    const dir = path.join(tmp, "split-null-listing", "prepared");
+    writePrepared(dir, { sourceCommit: advisoryOnly, gate: nulled });
+    const read = readPrepared(dir, { sourceCommit: advisoryOnly });
+    assertEqual(read.ok, false, "a null listing read as a catalogue");
+    listGoesOut("a null listing through the artifact", await signPrepared({ ...opts, prepared: read }));
+    // And handed past the reader, straight to the signer: carried, never thrown.
+    listGoesOut("a null listing past the reader", await signPrepared({ ...opts, prepared: nulled }));
   });
 
   await test("TRUST-31's verdict (6.43.0): live signs, shadow signs nothing, no answer signs the withdrawal list alone", async () => {

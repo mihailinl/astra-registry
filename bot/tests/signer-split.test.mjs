@@ -45,7 +45,7 @@ const catalogue = (serial = 7, more = {}) => ({
     schema: "astra.registry.index/1",
     serial,
     plugins: [{ id: "hello", readme_file: { path: `assets/${README_SHA}.md`, sha256: README_SHA, size: README.length } }],
-    publishers: [],
+    publishers: {},
     ...more,
   },
 });
@@ -136,6 +136,11 @@ test("every way an artifact can be wrong is a refused catalogue, never a thrown 
   assert.match(refusedFor((d) => index(d, (doc) => { doc.$comment = "line one\nline two"; })), /\$comment is not one short line/);
   assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.plugins = {}; })), /`plugins` is not a list/);
   assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.plugins = []; })), /which the catalogue does not name/);
+  // Every list root reads holds objects (the re-check's null listing).
+  assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.plugins.push(null); })), /`plugins`\[1\] is not an object/);
+  assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.plugins.unshift(["x"]); })), /`plugins`\[0\] is not an object/);
+  assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.publishers = []; })), /`publishers` is not an object/);
+  assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.publishers = { 7: null }; })), /`publishers` holds a member that is not an object/);
 });
 
 test("what the prepare job wrote is printed inert: no workflow command, no second line", () => {
@@ -271,11 +276,11 @@ test("review F1: a catalogue root cannot sign is a refused catalogue: schema, nu
   const good = JSON.stringify(catalogue());
   const cases = {
     "another schema": [good.replace('"astra.registry.index/1"', '"astra.registry.trust/1"'), /schema is not astra\.registry\.index\/1/],
-    "1e400": [good.replace('"publishers":[]', '"publishers":[],"x":1e400'), /not a safe integer at \$\.signed\.x/],
-    "2**60": [good.replace('"publishers":[]', `"publishers":[],"x":${2 ** 60}`), /not a safe integer/],
-    "0.5": [good.replace('"publishers":[]', '"publishers":[],"x":0.5'), /not a safe integer/],
+    "1e400": [good.replace('"publishers":{}', '"publishers":{},"x":1e400'), /not a safe integer at \$\.signed\.x/],
+    "2**60": [good.replace('"publishers":{}', `"publishers":{},"x":${2 ** 60}`), /not a safe integer/],
+    "0.5": [good.replace('"publishers":{}', '"publishers":{},"x":0.5'), /not a safe integer/],
     "a lone surrogate": [good.replace('"hello"', '"hel\\ud800lo"'), /contract §0\.7/],
-    "deep nesting": [good.replace('"publishers":[]', `"publishers":[],"x":${"[".repeat(100000)}${"]".repeat(100000)}`), /nests deeper than 32 levels/],
+    "deep nesting": [good.replace('"publishers":{}', `"publishers":{},"x":${"[".repeat(100000)}${"]".repeat(100000)}`), /nests deeper than 32 levels/],
   };
   for (const [what, [text, why]] of Object.entries(cases)) {
     let r;
