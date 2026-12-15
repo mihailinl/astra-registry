@@ -1,7 +1,7 @@
-// The ten ways the contract review found to load or run code past the TRUST-31
+// The ways the contract review found to load or run code past the TRUST-31
 // root canary's walk (#552, item 5). Read as text by bot/tests/code-paths.test.mjs,
 // one form per `== form` block, each asserted flagged: the first five must be
-// FOLLOWED into ./b.mjs, the last five must be NAMED as code the walk cannot read.
+// FOLLOWED into ./b.mjs, every later one must be NAMED as code the walk cannot read.
 // Never imported: it is a .txt so nothing loads it.
 == form 1: an import clause with no spaces
 import{a}from"./b.mjs";
@@ -25,3 +25,9 @@ const g = execFileSync; g("node", ["b.mjs"]);
 == form 10: a launcher through Function.prototype.call
 import { execFileSync } from "node:child_process";
 execFileSync.call(null, "node", ["b.mjs"]);
+== form 11: a builtin reached without an import
+const vm = process.getBuiltinModule("node:vm"); vm.runInThisContext("1");
+== form 12: a native addon
+process.dlopen({ exports: {} }, "./b.node");
+== form 13: an internal binding
+const spawnSync = process.binding("spawn_sync");

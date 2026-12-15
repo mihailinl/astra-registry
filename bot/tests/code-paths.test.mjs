@@ -1505,13 +1505,13 @@ test("canary: root code starts git alone, and no vm, Function( or eval(; every o
   assert.deepEqual(runs('const m = RE.exec(line); // fork(, new Function(, node b.mjs\nconst s = "eval(x) process.execPath";'), []);
 });
 
-test("canary: the ten evasions the review probed are each followed or named (bot/tests/fixtures/root-canary-evasions.txt)", () => {
+test("canary: the evasions the reviews probed are each followed or named (bot/tests/fixtures/root-canary-evasions.txt)", () => {
   const text = read("bot/tests/fixtures/root-canary-evasions.txt");
   const forms = text.split(/^== form /m).slice(1).map((block) => {
     const [title, ...body] = block.split("\n");
     return { title: title.trim(), src: body.join("\n") };
   });
-  assert.equal(forms.length, 10, "the fixture does not hold the ten forms");
+  assert.equal(forms.length, 13, "the fixture does not hold the thirteen forms");
   for (const [i, { title, src }] of forms.entries()) {
     const r = walkImports(["a.mjs"], (rel) => (rel === "a.mjs" ? src : rel === "b.mjs" ? "export {};\n" : null));
     if (i < 5) assert.ok(r.modules.includes("b.mjs"), `form ${title}: the walk did not follow ./b.mjs`);

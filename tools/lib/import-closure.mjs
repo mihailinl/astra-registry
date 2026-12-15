@@ -91,7 +91,9 @@ const LAUNCHERS = "execFileSync|execFile|spawnSync|spawn|execSync|exec|fork";
  * other mention is flagged, so an alias (`const g = execFileSync`), a
  * `.call`/`.apply`, a variable command or `fork` cannot pass. Also flagged: a
  * child_process import that is a namespace, a default or a rename, any
- * reference to `process.execPath`/`process.argv0`, a `Worker`, a module
+ * reference to `process.execPath`/`process.argv0`, `process.getBuiltinModule`,
+ * `process.dlopen` or `process.binding` (a builtin, an addon or an internal
+ * binding reached without an import), a `Worker`, a module
  * loader hook (`_load`, `.register(`), and `Function(` (`new Function(`
  * included) and `eval(`. Each would run a file, or a string, where the key is
  * without that code entering the closure. Comments are not code; a string's
@@ -112,6 +114,8 @@ export function hiddenRuns(src) {
     if (!/^\s*\(\s*(['"`])git\1\s*[,)]/.test(after)) out.push(`${m[1]} ${after.trim().slice(0, 24)}…`);
   }
   if (/\bprocess\s*\.\s*(?:execPath|argv0)\b/.test(bare)) out.push("process.execPath");
+  // A builtin, a native addon or an internal binding reached without an import.
+  for (const m of bare.matchAll(/\bprocess\s*\.\s*(getBuiltinModule|dlopen|binding|_linkedBinding)\b/g)) out.push(`process.${m[1]}`);
   if (/\bWorker\b/.test(bare)) out.push("Worker");
   if (/\b_load\b/.test(bare)) out.push("_load");
   if (/\.\s*register\s*\(/.test(bare)) out.push(".register(");
