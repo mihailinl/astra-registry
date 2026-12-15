@@ -1694,13 +1694,10 @@ export async function run() {
     assertEqual(live.documents.revocations.decision, "changed", "live: a list that takes an entry back was not signed");
     // Held, it is not signed: the list at the head stays served, and the alert says why.
     const held = await signRun({ ...opts, verdict: { outcome: "hold", answers: [], message: "TRUST-31's verdict read gave no answer for abc (404)" } });
-    // The head's list is re-signed as served (never aged), and the list that drops the entry is not signed.
-    assertEqual(held.documents.revocations.decision, "resign", "held: the head's list was not re-signed as served");
-    const heldList = JSON.parse(held.files[SIGNED_FILES.revocations]);
-    assertEqual(stableStringify(heldList.signed.revocations), stableStringify(head.documents.revocations.signed.revocations),
-      "held: the re-signed list is not the head's entries");
-    assertEqual(heldList.signed.serial, head.documents.revocations.signed.serial, "held: the re-signed list is not at the head's serial");
-    assertEqual(heldList.signed.issued_at, "2026-09-19T02:00:00Z", "held: the head's list was not given fresh times");
+    // The list that drops the entry is not signed; the head's, two hours old, stays served until its re-sign is due.
+    assertEqual(held.documents.revocations.decision, "carry", "held: a list that drops a served entry was signed");
+    assertEqual(held.files[SIGNED_FILES.revocations], head.bytes.revocations, "held: the served list is not the head's bytes");
+    assert(held.alerts.some((a) => a.startsWith("RESIGNED registry/v1/revocations.json AS SERVED")), `held: no RESIGNED alert: ${held.alerts.join(" | ")}`);
     assert(held.alerts.some((a) => a.includes("drops 1 entry of the list at `signed`'s head (ASTRA-2026-0001)")),
       `the carry does not name the dropped entry: ${held.alerts.join(" | ")}`);
 
@@ -1890,11 +1887,12 @@ export async function run() {
       editJson(d, "plan.json", (p) => { p.list.verdict = "fail"; p.list.failures = ["an advisory breaks MOD-41"]; });
       fs.rmSync(path.join(d, "revocations.json"));
     });
-    assertEqual(outcome(failedList), "changed resign true", "a list whose verdict failed was not the head's re-signed");
-    assertEqual(JSON.parse(failedList.files[SIGNED_FILES.revocations]).signed.serial, 1, "the fallback is not the head's list at the head's serial");
+    // The head's list is two hours old: it stays served, on the re-sign schedule, and the run says so.
+    assertEqual(outcome(failedList), "changed carry true", "a list whose verdict failed was signed");
+    assertEqual(failedList.files[SIGNED_FILES.revocations], head.bytes.revocations, "the fallback is not the head's list as served");
     assert(failedList.alerts.some((a) => a.includes("an advisory breaks MOD-41")), `the carry does not say why: ${failedList.alerts.join(" | ")}`);
     const malformed = await through("list-shape", (d) => editJson(d, "revocations.json", (l) => { l.signed.revocations[0].kind = "url"; }));
-    assertEqual(outcome(malformed), "changed resign true", "a malformed list was signed, or the head's was not re-signed");
+    assertEqual(outcome(malformed), "changed carry true", "a malformed list was signed");
     assert(malformed.alerts.some((a) => a.includes("has the kind \"url\"")), `the carry does not name the shape: ${malformed.alerts.join(" | ")}`);
     const recount = await through("list-serial", (d) => {
       editJson(d, "revocations.json", (l) => { l.signed.serial += 5; });
@@ -1937,6 +1935,23 @@ export async function run() {
     assertEqual(r.documents.index.decision, "carry", "the catalogue was not carried");
     assert(r.alerts.some((a) => a.startsWith("RESIGNED registry/v1/revocations.json AS SERVED")), `no alert says so: ${r.alerts.join(" | ")}`);
     assertEqual(r.status, "red", "a run that publishes nothing new reported green");
+
+    // On the re-sign schedule, not every run: a head list issued an hour ago stays served as it is, with the alert.
+    const fresh = headFrom({
+      index: head.documents.index, sha: first, trust: trustDelegating([KEY_A]),
+      revocations: signRevocations({ $comment: served.$comment, signatures: [], signed: contentOf(served) },
+        { signer: signerFor(KEY_A), issuedAt: new Date("2026-09-18T22:00:00Z") }),
+    });
+    const early = await signPrepared({ root: t.dir, sourceCommit: first, head: fresh, now, prepared: missing,
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) });
+    assertEqual(`${early.documents.revocations.decision} ${early.commit}`, "carry false", "a fresh head list was re-signed before its schedule");
+    assertEqual(early.files[SIGNED_FILES.revocations], fresh.bytes.revocations, "the fresh head list is not served as it is");
+    assert(early.alerts.some((a) => a.startsWith("RESIGNED registry/v1/revocations.json AS SERVED") && a.includes("at 20 h")),
+      `the first failing run raised no RESIGNED alert: ${early.alerts.join(" | ")}`);
+    // And on a push run, the 34 h backstop holds the same way.
+    const pushed = await signPrepared({ root: t.dir, sourceCommit: first, head, now: "2026-09-12T23:00:00Z", prepared: missing,
+      resignAfterHours: 34, available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) });
+    assertEqual(pushed.documents.revocations.decision, "carry", "a 23 h old list was re-signed before the 34 h backstop");
   });
 
   await test("the prepare job runs the checks the key job dropped and records each document's verdict", async () => {

@@ -315,7 +315,7 @@ export async function signRun({
     // once, unless that is what just failed; a catalogue is carried.
     const carryOrBlock = (reason, extra = [], { resignHead = name === "revocations" && !decided.fallback } = {}) => {
       const fb = fallbackFor({
-        name, file, head, reasons: [reason], now, serial: decided.serial, resignHead,
+        name, file, head, reasons: [reason], now, serial: decided.serial, resignHead, resignAfterHours,
         carryAllowed: name === "index" ? keys.carryCatalogueAllowed : true,
       });
       if (fb.decision === "resign") {
@@ -333,7 +333,7 @@ export async function signRun({
       if (fb.decision === "carry") {
         documents[name] = { decision: "carry", serial: fb.serial, bytes: fb.bytes, doc: head.documents[name] };
         codes.push(CODES.carry[name], ...extra);
-        alerts.push(carryAlert(fb));
+        alerts.push(fb.fallback ? fallbackAlert(fb) : carryAlert(fb));
       } else {
         documents[name] = { decision: "blocked", serial: decided.serial, bytes: null, doc: null };
         codes.push(CODES.blocked, ...extra);
