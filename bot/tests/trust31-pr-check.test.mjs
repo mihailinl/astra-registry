@@ -250,7 +250,7 @@ test("untouched is exit 0 with the one line; changed is exit 1 with the branch, 
   assert.equal(red.verdict, "TRUST-31: this PR changes the bot's acknowledged tree. Merging it before the owner " +
     "acknowledges the tree puts every bot call in shadow (no release publishes).");
   assert.match(red.text, /The owner acknowledges branch `policy\/spdx` at head `a{40}` on the site's operator page \(Workshop → operator → "pre-acknowledge"\)/);
-  assert.match(red.text, /merge before the acknowledgement expires \(72 hours after the service first read this head; the page shows the time\) and without pushing again: a new head needs a new acknowledgement/);
+  assert.match(red.text, /merge before the acknowledgement expires \(the operator page shows when\) and without pushing again: a new head needs a new acknowledgement/);
   assert.ok(red.text.includes(`job_workflow_sha (candidate: the head)  ${HEAD}`));
   assert.ok(red.text.includes(`tracked_set_sha256                      ${t.head.set}`));
   assert.ok(red.text.includes(`tree_sha256                             ${t.head.tree}`));
@@ -384,7 +384,7 @@ test("the read: green only for acknowledged, the same two digests and a time sti
     ],
     "unreadable": [
       acknowledged({ expires_at: NOW + 3600_000 }), // milliseconds, read as seconds: the year 58000
-      acknowledged({ expires_at: "2026-11-13T13:00:00Z" }),     // 73 hours away
+      acknowledged({ expires_at: "2026-11-24T13:00:01Z" }),     // an hour past 14 days, beyond the 5-minute clock slack
       acknowledged({ expires_at: NOW / 1000 + 3600 }),            // Unix seconds, the first draft's spelling
       acknowledged({ expires_at: "2026-11-10T13:00:00.5Z" }),     // a fraction
       acknowledged({ expires_at: "2026-11-10T15:00:00+02:00" }),  // an offset
