@@ -255,6 +255,14 @@ export const KEY_FILES = Object.freeze([
   "tools/sign-trust.mjs",
 ]);
 
+/**
+ * Code root modules run that the closure walk does not read (`hiddenRuns`,
+ * tools/lib/import-closure.mjs), each site as the walk names it
+ * (`<file>: <what>`) with the file it runs, which must be root. Empty: no root
+ * module starts node, imports `vm` or calls `Function(` or `eval(` today.
+ */
+const ROOT_RUNS = new Map();
+
 /** Root files that may be absent from the tree, with the module that names the path and why it is absent. */
 const ROOT_NOT_ON_TREE = new Map([
   ["policy/index-key-retirements.json", {
@@ -1436,11 +1444,20 @@ function derivedRoot() {
   const pins = workflowScripts(PINS_WORKFLOW);
   assert.deepEqual(pins, ["tools/lib/passkey-pins-send.mjs", "tools/passkey-pins.mjs"],
     `${PINS_WORKFLOW} runs ${pins.join(", ") || "no node script"}; the fingerprint channel runs root code alone`);
-  const { modules, missing, unfollowable } = importClosure([...ROOT_ENTRY_POINTS]);
+  const { modules, missing, unfollowable, runs: hidden } = importClosure([...ROOT_ENTRY_POINTS]);
   assert.deepEqual(missing, [], `root code imports files that are not on the tree: ${missing.join(", ")}`);
   // A load the walk cannot follow would load a module this canary never sees (review F3).
   assert.deepEqual(unfollowable, [],
     `root code loads modules the closure walk cannot follow: ${unfollowable.join("; ")}. Use a static import or a literal import("./…")`);
+  // So would a node child, `vm`, `Function(` or `eval(`: each runs code the walk never reads, where the key is.
+  const unallowed = hidden.filter((r) => !ROOT_RUNS.has(r));
+  assert.deepEqual(unallowed, [],
+    `root code runs code the closure walk does not read: ${unallowed.join("; ")}. Load it with a static import, or ` +
+    "name the file it runs in ROOT_RUNS and root that file");
+  for (const [site, { runs: file }] of ROOT_RUNS) {
+    assert.ok(hidden.includes(site), `ROOT_RUNS allows ${site}, which root code no longer has; delete the row`);
+    assert.ok(ROOT.includes(file), `ROOT_RUNS allows ${site} to run ${file}, which is not root`);
+  }
   for (const [file, { reader }] of Object.entries(ROOT_EXTRAS)) {
     if (!reader) continue;
     assert.ok(modules.includes(reader) || Object.hasOwn(ROOT_EXTRAS, reader) || RETIRING.includes(reader),
@@ -1541,6 +1558,21 @@ test("canary (e): the five key files are declared extras, loaded by an entry poi
   // Two of them are loaded today, and the exemption is what keeps them declared.
   const { modules } = derivedRoot();
   assert.ok(modules.includes("bot/lib/roots.mjs") && modules.includes(ACT_VERIFIER), "the closure no longer loads roots.mjs and the verifier");
+});
+
+test("canary: a node child, vm, Function( and eval( in root code are named, never passed over", () => {
+  const runs = (src) => walkImports(["a.mjs"], (r) => (r === "a.mjs" ? src : null)).runs;
+  assert.deepEqual(runs('import { fork } from "node:child_process"; fork("./b.mjs");'), ["a.mjs: fork("]);
+  assert.deepEqual(runs('execFileSync(process.execPath, ["b.mjs"]);'), ["a.mjs: process.execPath"]);
+  assert.deepEqual(runs("const n = process.argv0; spawn(n, []);"), ["a.mjs: process.execPath"]);
+  assert.deepEqual(runs('spawnSync("node", ["b.mjs"]);'), ["a.mjs: a node command"]);
+  assert.deepEqual(runs("execSync(`node b.mjs`);"), ["a.mjs: a node command"]);
+  assert.deepEqual(runs('import vm from "node:vm";'), ["a.mjs: vm"]);
+  assert.deepEqual(runs("const vm = await import('vm');"), ["a.mjs: vm"]);
+  assert.deepEqual(runs('const f = new Function("return 1");'), ["a.mjs: Function("]);
+  assert.deepEqual(runs('eval("1");'), ["a.mjs: eval("]);
+  // git is not node, and prose is not code.
+  assert.deepEqual(runs('execFileSync("git", ["status"]); // node b.mjs, fork(, new Function(\nconst s = "eval(x) process.execPath";'), []);
 });
 
 // Paths a root module that imports child_process names as a quoted `.mjs`

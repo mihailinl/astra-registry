@@ -49,8 +49,35 @@ export function unfollowableLoads(src) {
   return out;
 }
 
-/** `src` with comments removed and every string literal's text replaced by `S` (template literals with no `${`, too). */
-function stripCommentsAndStrings(src) {
+/**
+ * The ways `src` can run code the walk never reads, each as a short
+ * description: a node child (`fork`, any reference to `process.execPath` or
+ * `process.argv0`, or an `exec`/`execFile`/`spawn` whose command is the literal
+ * `node`), the `vm` module, `Function(` (`new Function(` included) and
+ * `eval(`. Each would run a file, or a string, where the key is without that
+ * code ever entering the closure, so a caller that holds a closure to a list
+ * holds these to an allow-list naming what each one runs (TRUST-31's root
+ * canary, bot/tests/code-paths.test.mjs). Comments are not code; a string's
+ * text is read only where it is the command.
+ */
+export function hiddenRuns(src) {
+  const code = stripCommentsAndStrings(src, { keepStrings: true });
+  const bare = stripCommentsAndStrings(src);
+  const out = [];
+  if (/\bfork\s*\(/.test(bare)) out.push("fork(");
+  if (/\bprocess\s*\.\s*(?:execPath|argv0)\b/.test(bare)) out.push("process.execPath");
+  if (/\b(?:execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(['"`])node(?:\1|\s)/.test(code)) out.push("a node command");
+  if (/(?:from\s*|import\s*\(\s*|import\s*)(['"`])(?:node:)?vm\1/.test(code)) out.push("vm");
+  if (/\bFunction\s*\(/.test(bare)) out.push("Function(");
+  if (/\beval\s*\(/.test(bare)) out.push("eval(");
+  return out;
+}
+
+/**
+ * `src` with comments removed and every string literal's text replaced by `S`
+ * (template literals with no `${`, too), or kept as written with `keepStrings`.
+ */
+function stripCommentsAndStrings(src, { keepStrings = false } = {}) {
   let out = "";
   for (let i = 0; i < src.length;) {
     const c = src[i];
@@ -65,7 +92,7 @@ function stripCommentsAndStrings(src) {
         else if (c === "`" && src[j] === "$" && src[j + 1] === "{") dynamic = true;
         j += 1;
       }
-      out += dynamic ? `${c}\${D}${c}` : `${c}S${c}`;
+      out += keepStrings ? src.slice(i, j + 1) : dynamic ? `${c}\${D}${c}` : `${c}S${c}`;
       i = j + 1;
       continue;
     }
@@ -78,14 +105,16 @@ function stripCommentsAndStrings(src) {
 /**
  * @param {string[]} entries  repository-relative paths
  * @param {(rel: string) => string|null} read  a file's text, or null when it does not exist
- * @returns {{modules: string[], missing: string[], unfollowable: string[]}}  every
- *   file reached, entries included, sorted; those that could not be read; and
- *   every load in a reached module the walk cannot follow (`unfollowableLoads`)
+ * @returns {{modules: string[], missing: string[], unfollowable: string[], runs: string[]}}  every
+ *   file reached, entries included, sorted; those that could not be read;
+ *   every load in a reached module the walk cannot follow (`unfollowableLoads`);
+ *   and every way a reached module runs code the walk does not read (`hiddenRuns`)
  */
 export function importClosure(entries, read) {
   const seen = new Set();
   const missing = [];
   const unfollowable = [];
+  const runs = [];
   const queue = [...entries];
   while (queue.length) {
     const rel = queue.shift();
@@ -96,6 +125,7 @@ export function importClosure(entries, read) {
     if (!/\.(?:mjs|js|cjs)$/.test(rel)) continue;
     queue.push(...localImports(rel, src));
     for (const what of unfollowableLoads(src)) unfollowable.push(`${rel}: ${what}`);
+    for (const what of hiddenRuns(src)) runs.push(`${rel}: ${what}`);
   }
-  return { modules: [...seen].sort(), missing: missing.sort(), unfollowable: unfollowable.sort() };
+  return { modules: [...seen].sort(), missing: missing.sort(), unfollowable: unfollowable.sort(), runs: runs.sort() };
 }
