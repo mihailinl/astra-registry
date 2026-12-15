@@ -2660,12 +2660,31 @@ const ROLL7_FILE = "log/rollout/R0-settings.json";
 // older ones are dated history and legitimately stale.
 const ROLL7_AMENDMENT = /^R0-settings-(\d{4}-\d{2}-\d{2})(?:-(\d+))?\.json$/;
 
-/** Every ROLL-7 file on the tree, oldest first: the R0 file, then its amendments by date and number. */
+/**
+ * Every ROLL-7 file on the tree, oldest first: the R0 file, then its amendments by date and number.
+ * An unnumbered amendment is its day's first (number 1), so `<day>.json` beside `<day>-1.json` is two
+ * files with one place in the order, and a number spelled `0` or with a leading zero has no place at
+ * all: each is refused, never ordered by whatever the directory listing happens to return.
+ */
 function roll7Files(repo = REPO) {
   const dir = path.join(repo, "log", "rollout");
   if (!fs.existsSync(dir)) return [];
-  const names = fs.readdirSync(dir);
-  const amendments = names.map((n) => [n, ROLL7_AMENDMENT.exec(n)]).filter(([, m]) => m)
+  const names = fs.readdirSync(dir).sort();
+  const keyed = names.map((n) => [n, ROLL7_AMENDMENT.exec(n)]).filter(([, m]) => m);
+  const seen = new Map();
+  for (const [n, m] of keyed) {
+    if (m[2] !== undefined && !/^[1-9][0-9]*$/.test(m[2])) {
+      throw new Error(`log/rollout/${n} numbers its amendment ${JSON.stringify(m[2])}: a day's later amendments are -2, -3, ... ` +
+        "(the unnumbered file is the first), never 0 or a leading zero");
+    }
+    const key = `${m[1]}#${m[2] ?? "1"}`;
+    if (seen.has(key)) {
+      throw new Error(`log/rollout/${seen.get(key)} and log/rollout/${n} are both ROLL-7's amendment ${m[2] ?? "1"} of ${m[1]} ` +
+        "(an unnumbered file is the day's first), so which one is newer is not decided by anything");
+    }
+    seen.set(key, n);
+  }
+  const amendments = keyed
     .sort(([, a], [, b]) => a[1].localeCompare(b[1]) || Number(a[2] ?? 1) - Number(b[2] ?? 1))
     .map(([n]) => `log/rollout/${n}`);
   return [...(names.includes("R0-settings.json") ? [ROLL7_FILE] : []), ...amendments];
@@ -2723,6 +2742,24 @@ test("repo-settings: ROLL-7's files are read oldest first, and a dated amendment
     "log/rollout/R0-settings-2026-09-24-2.json",
     "log/rollout/R0-settings-2026-10-02.json",
   ], "the newest ROLL-7 file is not the last one read, so the file held to the expectation is a stale one");
+  // Same day, numbered past 9: by number, not by spelling.
+  for (const n of ["R0-settings-2026-10-02-10.json", "R0-settings-2026-10-02-2.json"]) fs.writeFileSync(path.join(dir, "log", "rollout", n), "{}\n");
+  assert.deepEqual(roll7Files(dir).slice(-3), ["log/rollout/R0-settings-2026-10-02.json",
+    "log/rollout/R0-settings-2026-10-02-2.json", "log/rollout/R0-settings-2026-10-02-10.json"], "a day's amendments are not read by number");
+  // Two files with one place in the order, and numbers with no place, are refused.
+  for (const [n, words] of [
+    ["R0-settings-2026-10-02-1.json", "both ROLL-7's amendment 1 of 2026-10-02"],
+    ["R0-settings-2026-10-02-02.json", "\"02\""],
+    ["R0-settings-2026-10-02-0.json", "\"0\""],
+    ["R0-settings-2026-09-24-00.json", "\"00\""],
+  ]) {
+    const at = path.join(dir, "log", "rollout", n);
+    fs.writeFileSync(at, "{}\n");
+    assert.throws(() => roll7Files(dir), (e) => e.message.includes(words) && e.message.includes(n),
+      `${n} beside the others was ordered, not refused`);
+    fs.rmSync(at);
+  }
+  assert.equal(roll7Files(dir).length, 6, "the refusals' fixtures were not removed");
   // Every ROLL-7 file on the real tree is the settings kind to PRIV-2's scan,
   // and clean: an amendment the scan did not recognise would be an undeclared
   // document, and one it did not scan would be a place a login could land.
