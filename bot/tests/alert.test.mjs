@@ -1730,5 +1730,26 @@ await test("the kept pairs are bounded, and this verdict's pairs are always amon
   assert.ok(saved.includes("A_RUN_STALE|7"));
 });
 
+await test("at the verdict's maximum size (40 codes x (40 ids + 40 hexes)) every current pair is saved, and the next run is quiet", async () => {
+  const codes = Array.from({ length: 40 }, (_, i) => `A_CODE_${i}`);
+  const ids = Array.from({ length: 40 }, (_, i) => String(49413588100 + i));
+  const hexes = Array.from({ length: 40 }, (_, i) => i.toString(16).padStart(2, "0").repeat(20));
+  const big = { ...STALE, codes, ids, hexes };
+  assert.deepEqual(verdictProblems(big), [], "the largest verdict the channel carries");
+  const prior = Array.from({ length: 300 }, (_, i) => `A_CODE_0|${1000 + i}`);
+  const state = { schema: "astra.registry.alert-state/1", checks: { "run-watchdog": { pairs: prior, first_red: "2026-12-15T00:00:00Z", last_sent: "2026-12-15T00:00:00Z" } } };
+  const first = alertDecision(big, state, { now: new Date("2026-12-15T01:00:00Z") });
+  assert.equal(first.act, "page");
+  const saved = first.state.checks["run-watchdog"].pairs;
+  assert.equal(first.fresh.length, 40 * 80);
+  for (const p of first.fresh) assert.ok(saved.includes(p), `${p} was paged and not saved`);
+  assert.equal(saved.length, 40 * 80, "no room is left for earlier pairs, and none is taken from the current ones");
+  const second = alertDecision(big, first.state, { now: new Date("2026-12-15T01:10:00Z") });
+  assert.equal(second.act, "quiet", "the same verdict ten minutes later pages nothing");
+  // Beside a small verdict the earlier pairs fill up to the cap.
+  const small = alertDecision({ ...STALE, codes: ["A_CODE_0"], ids: ["7"] }, state, { now: new Date("2026-12-15T01:00:00Z") });
+  assert.equal(small.state.checks["run-watchdog"].pairs.length, 200);
+});
+
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"}  bot/tests/alert.test.mjs, ${failures} failed`);
 if (failures) process.exit(1);
