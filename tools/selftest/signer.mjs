@@ -75,7 +75,7 @@ function headFrom({ index, revocations, trust = trustDelegating([KEY_A]), root =
     bytes[name] = stableStringify(doc);
     documents[name] = JSON.parse(bytes[name]);
   }
-  return { present: true, reason: null, sha, bytes, documents, parseErrors: [] };
+  return { present: true, reason: null, sha, bytes, documents, parseErrors: [], verified: true };
 }
 
 const listing = (id, extra = {}) => ({

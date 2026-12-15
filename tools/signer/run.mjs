@@ -82,7 +82,7 @@ import {
 } from "./key-window.mjs";
 import {
   SIGNED_BRANCH, SIGNED_FILES, assetNameProblem, carryAlert, copiesAt, fallbackAlert, fallbackFor, fetchSignedHead, headAssetFiles,
-  indexSizeVerdict, maxIndexBytes,
+  indexSizeVerdict, maxIndexBytes, trustedHead, withHeadVerdict,
   planSigning, inertLine, readPrepared, readTree, recordStringProblems, resignAfterHoursFor,
 } from "./signed.mjs";
 import { askVerdicts, fetchVerdict, verdictHold } from "./verdict-read.mjs";
@@ -216,8 +216,23 @@ export async function signRun({
   // is kept at `signed`'s head like the rest, so the keys are planned, and the
   // documents verified, against the trust.json this commit will actually hold.
   let hold = verdictHold(verdict);
-  const keptTrust = hold !== null && copiesAt({ root, sourceCommit, head, hold }).trust.decision === "held";
-  const headTrust = head?.present ? head.documents.trust : null;
+  // `signed`'s head, verified once against the root keys (signed.mjs,
+  // `withHeadVerdict`): any writer can fast-forward `signed`, so every floor,
+  // comparison, trust.json and key history below is read from `trusted`, and
+  // a head that does not verify is only ever carried as it is.
+  head = withHeadVerdict(head, { rootKeys });
+  const trusted = trustedHead(head);
+  const unverifiedAlerts = head?.present && !head.verified
+    ? [`UNVERIFIED \`signed\` HEAD ${String(head.sha).slice(0, 12)}: ${(head.verify_problems ?? []).map(inertLine).join("; ")}. ` +
+      "Nothing at it is a floor, a trust.json or a list root plans from or re-signs; a document that cannot be " +
+      "signed this run carries its bytes as they are, and the service refuses them."]
+    : [];
+  // The key history (`delegatedAt`) is still read from an unverified head:
+  // all it decides is SERVE-30's seven hours, and without it no key but the
+  // bootstrap one could sign the catalogue again until `signed` is reset, so
+  // withdrawals would stop with it.
+  const keptTrust = hold !== null && copiesAt({ root, sourceCommit, head: trusted, hold }).trust.decision === "held";
+  const headTrust = trusted.present ? trusted.documents.trust : null;
   let candidateTrust = keptTrust ? headTrust : trustAtCommit({ root, sha: sourceCommit });
   if (candidateTrust === null) {
     throw new Error(
@@ -236,10 +251,12 @@ export async function signRun({
   // verdict cannot be read does, so the list still goes out.
   const problem = trustProblem(candidateTrust, {
     rootKeys, headTrust: keptTrust ? null : headTrust, now,
-    bytes: keptTrust ? null : blobAt({ root, ref: sourceCommit, path: SIGNED_FILES.trust }), headBytes: head?.bytes?.trust ?? null,
+    bytes: keptTrust ? null : blobAt({ root, ref: sourceCommit, path: SIGNED_FILES.trust }), headBytes: trusted.present ? trusted.bytes.trust ?? null : null,
   });
   if (problem) {
-    const fallbackProblem = headTrust ? trustProblem(headTrust, { rootKeys, headTrust: null, now }) : "`signed` has no trust.json";
+    const fallbackProblem = headTrust
+      ? trustProblem(headTrust, { rootKeys, headTrust: null, now })
+      : head?.present ? "`signed`'s head is not verified" : "`signed` has no trust.json";
     if (keptTrust || fallbackProblem) {
       throw new Error(
         `the ${SIGNED_FILES.trust} this commit would hold (${keptTrust ? `\`signed\`'s head, kept` : `main@${sourceCommit.slice(0, 12)}`}) ` +
@@ -283,7 +300,7 @@ export async function signRun({
     hold,
   });
 
-  const alerts = [...plan.alerts];
+  const alerts = [...unverifiedAlerts, ...plan.alerts];
   const refusals = [...plan.refusals];
   const codes = [];
   const notes = [...plan.notes, ...keys.notes];
@@ -513,8 +530,8 @@ export async function signRun({
     notes.push(budget.note);
     if (budget.near) {
       warnings.push(budget.warning);
-      const headBytes = head?.present && typeof head.bytes?.index === "string"
-        ? Buffer.byteLength(head.bytes.index, "utf8")
+      const headBytes = trusted.present && typeof trusted.bytes?.index === "string"
+        ? Buffer.byteLength(trusted.bytes.index, "utf8")
         : null;
       if (headBytes === null || bytes > headBytes) {
         codes.push(CODES.nearCap);
@@ -575,8 +592,9 @@ export async function signRun({
   // from `signed`'s Index-Source-Commit is refused here, not left to the
   // caller: sign.yml passes main's head, which always does, and a shell, a
   // rehearsal generator or a later edit of the workflow might not. A head with
-  // no such trailer has nothing to descend from, and neither has the first run.
-  if (head?.present && head.sha) {
+  // no such trailer has nothing to descend from, and neither has the first run;
+  // nor has a head that does not verify, whose trailer anyone could write.
+  if (trusted.present && trusted.sha) {
     const message = gitMaybe(["log", "-1", "--format=%B", head.sha], { root });
     const served = message.ok ? trailersOf(message.out)["Index-Source-Commit"] : null;
     if (/^[0-9a-f]{40}$/.test(String(served ?? "")) &&
@@ -948,7 +966,7 @@ async function stepSign(args) {
     console.error(`FAIL  ${e.message}`);
     return 2;
   }
-  const head = fetchSignedHead({ root });
+  const head = fetchSignedHead({ root, rootKeys: args.testKeys.length ? testRootKeys() : compiledRootKeys().keys });
   const delegatedAt = head.present ? readDelegationTimes({ root, ref: head.ref }) : new Map();
   try {
     available = args.testKeys.length

@@ -315,7 +315,10 @@ export async function catalogueGate({ root, serial, head, limit }) {
   const size = indexSizeVerdict(Buffer.byteLength(bytes, "utf8"), limit);
   if (!size.ok) failures.push(size.message);
 
-  const headDoc = head?.present ? head.documents.index : null;
+  // A head is compared against only once it is verified (signed.mjs,
+  // `withHeadVerdict`): a forged one would raise the floor, or, at an equal
+  // serial, hand its own members to the withholding below.
+  const headDoc = head?.present && head.verified === true ? head.documents.index : null;
   if (headDoc) {
     const headSerial = headDoc?.signed?.serial;
     if (Number.isSafeInteger(headSerial)) {
@@ -456,7 +459,7 @@ export function listGate({ root, serial, head }) {
   const shape = revocationsShapeProblem(candidate);
   if (shape) failures.push(shape);
 
-  const headDoc = head?.present ? head.documents.revocations : null;
+  const headDoc = head?.present && head.verified === true ? head.documents.revocations : null;
   const headSerial = headDoc?.signed?.serial;
   if (Number.isSafeInteger(headSerial) && serial < headSerial) {
     failures.push(

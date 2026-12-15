@@ -59,8 +59,9 @@ import {
   REVOCATIONS_BANNER, REVOCATIONS_SOURCE_DIR, SERIAL_FLAGS,
   SERIAL_PATHSPEC, revocationsShapeProblem,
 } from "../lib/signed-shape.mjs";
-import { INDEX_SCHEMA, REVOCATIONS_SCHEMA } from "../../bot/lib/sign.mjs";
+import { INDEX_SCHEMA, REVOCATIONS_SCHEMA, TRUST_SCHEMA, verifyEnvelope } from "../../bot/lib/sign.mjs";
 import { blobAt, blobRawAt, gitMaybe, revCount } from "./git.mjs";
+import { DOCUMENT_DOMAINS, refusesDroppedKey } from "./key-window.mjs";
 
 /** This checkout: where the signer's own rules are read from, never the tree it signs. */
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -244,7 +245,11 @@ export function indexSizeVerdict(byteLength, limit, what = "generated") {
  * the branch it is about to push is a job whose next `git push` has an opinion
  * it did not form itself.
  *
- * @param {{root: string, remote?: string, branch?: string, fetch?: boolean, ref?: string}} opts
+ * With `rootKeys` the head is also verified, once (`withHeadVerdict`), and
+ * comes back with `verified` and `verify_problems`; root code reads a head
+ * for its decisions only through `trustedHead`.
+ *
+ * @param {{root: string, remote?: string, branch?: string, fetch?: boolean, ref?: string, rootKeys?: object[]|null}} opts
  */
 export function fetchSignedHead({
   root,
@@ -252,6 +257,7 @@ export function fetchSignedHead({
   branch = SIGNED_BRANCH,
   fetch = true,
   ref = `refs/astra-signer/${branch}`,
+  rootKeys = null,
 }) {
   if (fetch) {
     const fetched = gitMaybe(
@@ -285,7 +291,61 @@ export function fetchSignedHead({
       parseErrors.push(`${rel} at ${branch}@${sha.slice(0, 12)} is not readable JSON (${e.message})`);
     }
   }
-  return { present: true, reason: null, sha, ref, bytes, documents, parseErrors };
+  const head = { present: true, reason: null, sha, ref, bytes, documents, parseErrors };
+  return rootKeys ? withHeadVerdict(head, { rootKeys }) : head;
+}
+
+/**
+ * Why `signed`'s head is not what a signer made, or nothing: its trust.json
+ * signed by a root key, and its catalogue and withdrawal list verifying
+ * against that trust.json. Nothing else stops a writer from fast-forwarding
+ * `signed` to a commit of their own (delta review of #552, N1), and root
+ * reads the head for its floors, its comparisons, its carries and its
+ * re-signs. An unverified head never raises or lowers a floor, never supplies
+ * a trust.json, a key history or a list to plan from, and is never re-signed:
+ * its bytes can only be carried as they are, which the service refuses, with
+ * an alert.
+ *
+ * @returns {string[]} empty when it verifies
+ */
+export function headProblems(head, { rootKeys }) {
+  if (!head?.present) return ["there is no head"];
+  if (head.parseErrors?.length) return head.parseErrors.map(inertLine);
+  const trust = head.documents?.trust;
+  const anchored = verifyEnvelope(trust, TRUST_SCHEMA, rootKeys);
+  if (!anchored.ok) return [`its ${SIGNED_FILES.trust} is not signed by a root key (${inertLine(anchored.reason)})`];
+  try {
+    return refusesDroppedKey({
+      trust,
+      documents: ["index", "revocations"].map((n) => ({ name: SIGNED_FILES[n], domain: DOCUMENT_DOMAINS[n], doc: head.documents[n] })),
+    }).map(inertLine);
+  } catch (e) {
+    return [`its documents could not be verified (${inertLine(e?.message ?? e)})`];
+  }
+}
+
+/**
+ * The head with `verified` and `verify_problems`. A head that already has a
+ * verdict is returned as it is: the verdict is only ever set here, in root
+ * code, and never read from the branch.
+ */
+export function withHeadVerdict(head, { rootKeys }) {
+  if (!head || typeof head.verified === "boolean") return head;
+  if (!head.present) return { ...head, verified: false, verify_problems: [] };
+  const problems = headProblems(head, { rootKeys });
+  return { ...head, verified: problems.length === 0, verify_problems: problems };
+}
+
+/** The head as root's decisions may read it: itself when verified, no head otherwise. */
+export function trustedHead(head) {
+  return head?.present && head.verified === true
+    ? head
+    : { present: false, reason: "`signed`'s head is not verified", sha: null, bytes: {}, documents: {}, verified: false };
+}
+
+/** One document of a verified head, or null. */
+function trustedDoc(head, name) {
+  return head?.present && head.verified === true ? head.documents?.[name] ?? null : null;
 }
 
 /**
@@ -377,7 +437,7 @@ export function rootListGate({ root, sourceCommit, prepared, serial, head }) {
     try { same = stableStringify(prepared.candidate) === bytes; } catch { same = false; }
     if (!same) notes.push("the prepare job's withdrawal list is not root's build at the Source-Commit; root's own build is what is signed");
   }
-  const headDoc = head?.present ? head.documents.revocations : null;
+  const headDoc = trustedDoc(head, "revocations");
   const headSerial = headDoc?.signed?.serial;
   if (Number.isSafeInteger(headSerial) && serial < headSerial) {
     return refused(
@@ -405,8 +465,12 @@ export function rootListGate({ root, sourceCommit, prepared, serial, head }) {
  * and a failure that lasts does not commit every hour. Both ways it is
  * `fallback`, and the run raises the RESIGNED alert. Carrying the head's bytes
  * past their schedule would let a prepare job that fails for seven days block
- * every install (§5.5). Otherwise, and for the catalogue, the head's exact
- * bytes (`carry`), or `blocked` when there is nothing to carry or D10 forbids it.
+ * every install (§5.5). The head is re-signed only when it is verified
+ * (`withHeadVerdict`), its list is of the shape root signs, and its serial is
+ * not above root's own count at the Source-Commit: a key must never lift a
+ * forged head into a real signature. Otherwise, and for the catalogue, the
+ * head's exact bytes (`carry`, an unverified head's named in the reasons),
+ * or `blocked` when there is nothing to carry or D10 forbids it.
  *
  * @param {{name: string, file: string, head: object, reasons: string[], now: string,
  *          carryAllowed?: boolean, resignHead?: boolean, serial?: number|null, resignAfterHours?: number}} o
@@ -418,8 +482,12 @@ export function fallbackFor({
   const headDoc = head?.present ? head.documents?.[name] ?? null : null;
   const headBytes = head?.present ? head.bytes?.[name] ?? null : null;
   const signed = headDoc?.signed;
-  if (resignHead && signed && typeof signed === "object" && Number.isSafeInteger(signed.serial)) {
-    const { issued_at, expires_at, ...content } = signed;
+  const content = signed && typeof signed === "object" ? (({ issued_at, expires_at, ...c }) => c)(signed) : null;
+  const resignable = resignHead && head?.verified === true && content !== null &&
+    Number.isSafeInteger(signed.serial) && Number.isSafeInteger(serial) && signed.serial <= serial &&
+    revocationsShapeProblem({ signatures: [], signed: content }) === null;
+  if (resignable) {
+    const { issued_at, expires_at } = signed;
     const age = hoursBetween(issued_at, now);
     if (Number.isFinite(age) && age < resignAfterHours && typeof headBytes === "string") {
       return {
@@ -433,8 +501,11 @@ export function fallbackFor({
     };
   }
   if (carryAllowed && headDoc !== null && typeof headBytes === "string") {
+    const why = head?.verified === false
+      ? [`\`signed\`'s head is not verified (${(head.verify_problems ?? []).slice(0, 2).join("; ") || "no reason given"}), so its bytes are carried as they are and never re-signed`]
+      : [];
     return {
-      document: name, file, decision: "carry", reasons, serial: signed?.serial ?? null, bytes: headBytes,
+      document: name, file, decision: "carry", reasons: [...reasons, ...why], serial: signed?.serial ?? null, bytes: headBytes,
       issued_at: signed?.issued_at ?? null, expires_at: signed?.expires_at ?? null,
     };
   }
@@ -471,8 +542,12 @@ export function fallbackAlert(result) {
  * keeps a catalogue change unpublished (`verdictHold`, below). A re-sign of
  * identical content is not held, because it serves nothing the head did not.
  *
+ * `head` is what the decision compares against (`trustedHead`); a carry and
+ * a re-sign come from `fallbackHead`, the head as fetched, whose own verdict
+ * `fallbackFor` reads.
+ *
  * @param {{name: string, file: string, gate: object, head: object, now: string,
- *          resignAfterHours?: number, carryAllowed?: boolean, hold?: string|null}} opts
+ *          resignAfterHours?: number, carryAllowed?: boolean, hold?: string|null, fallbackHead?: object}} opts
  */
 export function decideDocument({
   name,
@@ -483,18 +558,20 @@ export function decideDocument({
   resignAfterHours = RESIGN_AFTER_HOURS,
   carryAllowed = true,
   hold = null,
+  fallbackHead = head,
 }) {
-  const headDoc = head?.present ? head.documents[name] : null;
-  const headBytes = head?.present ? head.bytes[name] : null;
-  const canCarry = carryAllowed && headDoc !== null && typeof headBytes === "string";
+  const headDoc = trustedDoc(head, name);
+  const headBytes = headDoc ? head.bytes[name] : null;
+  const canCarry = carryAllowed && fallbackHead?.present && (fallbackHead.documents?.[name] ?? null) !== null &&
+    typeof fallbackHead.bytes?.[name] === "string";
 
   // A carry here keeps the head's exact bytes on purpose: the held change and
   // SERVE-89's clock are about publishing NEW content, and re-signing the
   // head would not help either (`resignHead: false`).
-  const carry = (reasons) => fallbackFor({ name, file, head, reasons, now, carryAllowed, resignHead: false, serial: gate.serial });
+  const carry = (reasons) => fallbackFor({ name, file, head: fallbackHead, reasons, now, carryAllowed, resignHead: false, serial: gate.serial });
   const blocked = (reasons, why) => ({ ...fallbackFor({ name, file, head: null, reasons, now, serial: gate.serial }), blocked_because: why });
 
-  if (!gate.ok) return fallbackFor({ name, file, head, reasons: gate.failures, now, carryAllowed, serial: gate.serial, resignAfterHours });
+  if (!gate.ok) return fallbackFor({ name, file, head: fallbackHead, reasons: gate.failures, now, carryAllowed, serial: gate.serial, resignAfterHours });
 
   const candidateContent = stableStringify(contentOf(gate.candidate));
   const headContent = headDoc ? stableStringify(contentOf(headDoc)) : null;
@@ -607,7 +684,7 @@ export function copiesAt({ root, sourceCommit, head, hold = null }) {
       name, file: SIGNED_FILES[name], bytes: blobAt({ root, ref: sourceCommit, path: SIGNED_FILES[name] }), head,
     });
     if (!hold || decided.decision !== "changed") return [name, decided];
-    const kept = head?.present && typeof head.bytes?.[name] === "string";
+    const kept = head?.present && head.verified === true && typeof head.bytes?.[name] === "string";
     return [name, kept
       ? { ...decided, decision: "held", reason: `${decided.reason}; kept at \`signed\`'s head: ${hold}` }
       : { ...decided, decision: "blocked", reason: `${decided.reason}, and \`signed\` has no copy to keep: ${hold}` }];
@@ -1026,7 +1103,7 @@ export function rootCatalogueGate({ prepared, serial, head }) {
     return fail(`the prepared catalogue states serial ${prepared.serial}, and D3's count at the Source-Commit is ${serial} ` +
       "(DEC-9); the serial is recounted where the key is, never taken from the artifact");
   }
-  const headDoc = head?.present ? head.documents.index : null;
+  const headDoc = trustedDoc(head, "index");
   const headSerial = headDoc?.signed?.serial;
   if (Number.isSafeInteger(headSerial) && serial < headSerial) {
     return fail(`the catalogue's serial at the Source-Commit is ${serial} and \`signed\`'s head is ${headSerial} (SERVE-36)`);
@@ -1044,7 +1121,7 @@ export function rootCatalogueGate({ prepared, serial, head }) {
  * not signed. Null when it does, or when there is no head list to keep.
  */
 export function supersetProblem(candidate, head) {
-  const headEntries = head?.present ? head.documents.revocations?.signed?.revocations : null;
+  const headEntries = trustedDoc(head, "revocations")?.signed?.revocations ?? null;
   if (!Array.isArray(headEntries)) return null;
   const now = new Set((candidate?.signed?.revocations ?? []).map((e) => stableStringify(e)));
   const lost = headEntries.filter((e) => !now.has(stableStringify(e)));
@@ -1117,6 +1194,10 @@ export function planSigning({
   hold = null,
 }) {
   const serials = serialsAt({ root, sha: sourceCommit });
+  // `head` comes with its verdict (`withHeadVerdict`); every comparison below
+  // reads `trusted`, and only a carry or a re-sign reads the head as fetched.
+  const fetched = head;
+  head = trustedHead(fetched);
 
   let revocations;
   try {
@@ -1141,6 +1222,7 @@ export function planSigning({
     file: SIGNED_FILES.index,
     gate,
     head,
+    fallbackHead: fetched,
     now,
     resignAfterHours,
     carryAllowed: carryCatalogueAllowed,
@@ -1165,6 +1247,7 @@ export function planSigning({
       file: SIGNED_FILES.revocations,
       gate: gates.revocations,
       head,
+      fallbackHead: fetched,
       now,
       resignAfterHours,
     }),
@@ -1205,7 +1288,8 @@ export function planSigning({
 
   return {
     source_commit: sourceCommit,
-    head_sha: head?.sha ?? null,
+    head_sha: fetched?.sha ?? null,
+    head_verified: fetched?.present ? fetched.verified === true : null,
     serials,
     gates,
     documents,

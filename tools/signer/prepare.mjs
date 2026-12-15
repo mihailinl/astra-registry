@@ -38,10 +38,11 @@ import { PAGES_BASE, fetchServed } from "../served-set/served-vs-signed.mjs";
 import { gitText } from "./git.mjs";
 import { armingState, pagesRegistryFiles, pagesTree } from "./pages.mjs";
 import { catalogueGate, listGate } from "./plan.mjs";
-import { CODES, signRun } from "./run.mjs";
+import { CODES, signRun, testRootKeys } from "./run.mjs";
+import { compiledRootKeys } from "../../bot/lib/roots.mjs";
 import {
   PREPARED_ASSETS, PREPARED_FAIL, PREPARED_INDEX, PREPARED_LIST, PREPARED_PASS, PREPARED_PLAN, PREPARED_SCHEMA,
-  SIGNED_BRANCH, SIGNED_FILES, fetchSignedHead, maxIndexBytes, readTree, serialsAt,
+  SIGNED_BRANCH, SIGNED_FILES, fetchSignedHead, maxIndexBytes, readTree, serialsAt, withHeadVerdict,
 } from "./signed.mjs";
 
 /**
@@ -63,9 +64,11 @@ export function prepareList({ root, sourceCommit, head }) {
  * Both documents the prepare job builds, in the shape `signRun` takes: the
  * catalogue gate, with the list's as its `list`. What the suites hand root
  * code in one process; a signer run writes them (`writePrepared`) and root
- * reads them back (`readPrepared`).
+ * reads them back (`readPrepared`). With `rootKeys`, a head without a
+ * verdict is verified first; the gates compare only against a verified head.
  */
-export async function prepareDocuments({ root, sourceCommit, head, limit }) {
+export async function prepareDocuments({ root, sourceCommit, head, limit, rootKeys = null }) {
+  if (rootKeys) head = withHeadVerdict(head, { rootKeys });
   const catalogue = await prepareCatalogue({ root, sourceCommit, head, limit });
   return { ...catalogue, list: prepareList({ root, sourceCommit, head }) };
 }
@@ -123,12 +126,12 @@ export function writePrepared(dir, { sourceCommit, gate, list }) {
  * @param {object} o  as `signRun` (run.mjs) takes them, less `prepared`
  */
 export async function prepareAndSign(o) {
-  const prepared = o.prepared ?? await prepareDocuments({ root: o.root, sourceCommit: o.sourceCommit, head: o.head, limit: o.limit });
+  const prepared = o.prepared ?? await prepareDocuments({ root: o.root, sourceCommit: o.sourceCommit, head: o.head, limit: o.limit, rootKeys: o.rootKeys });
   return signRun({ ...o, prepared });
 }
 
 function parseArgs(argv) {
-  const args = { step: null, root: REPO_ROOT, out: null, record: null, site: null, sourceCommit: null };
+  const args = { step: null, root: REPO_ROOT, out: null, record: null, site: null, sourceCommit: null, testRoots: false };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (flag === "--step") args.step = argv[++i];
@@ -137,6 +140,8 @@ function parseArgs(argv) {
     else if (flag === "--record") args.record = argv[++i];
     else if (flag === "--site") args.site = argv[++i];
     else if (flag === "--source-commit") args.sourceCommit = argv[++i];
+    // A rehearsal's `signed` is anchored in the TEST roots, as `run.mjs --test-key` is.
+    else if (flag === "--test-roots") args.testRoots = true;
     else throw new Error(`unknown argument: ${flag}`);
   }
   return args;
@@ -159,7 +164,10 @@ async function stepPrepare(args) {
     return 2;
   }
   const sourceCommit = args.sourceCommit ?? gitText(["rev-parse", "HEAD"], { root });
-  const head = fetchSignedHead({ root });
+  const head = fetchSignedHead({ root, rootKeys: args.testRoots ? testRootKeys() : compiledRootKeys().keys });
+  if (head.present && !head.verified) {
+    console.log(`::warning::\`${SIGNED_BRANCH}\`'s head ${head.sha.slice(0, 12)} does not verify (${head.verify_problems.join("; ")}); nothing is compared against it`);
+  }
   // Apart, so that a throw on one side is that document's failure and never the other's (D4).
   let gate;
   try { gate = await prepareCatalogue({ root, sourceCommit, head }); } catch (e) { gate = { ok: false, failures: [`the catalogue could not be built (${e.message})`], notes: [], serial: 0 }; }

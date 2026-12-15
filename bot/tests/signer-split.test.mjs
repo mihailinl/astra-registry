@@ -254,7 +254,7 @@ test("the list's content is root's own build from tools/revocations/* at the Sou
   assert.match(gate({ ...read, ok: false, failures: ["MOD-41: the reason carries a link"], candidate: null }).failures[0], /MOD-41/);
   assert.match(gate(undefined).failures[0], /handed over no withdrawal list/);
   // SERVE-36's floor, against root's own count.
-  assert.match(gate(read, { head: { present: true, documents: { revocations: { signed: { serial: 4 } } } } }).failures[0], /SERVE-36/);
+  assert.match(gate(read, { head: { present: true, verified: true, documents: { revocations: { signed: { serial: 4 } } } } }).failures[0], /SERVE-36/);
   assert.equal(gate(read, { serial: 5 }).candidate.signed.serial, 5, "root's build is not at root's serial");
 
   // An entry disappears only with its file; a file root cannot read is a refused list, never a guess.
@@ -360,7 +360,7 @@ test("what the prepare job wrote is printed inert: no workflow command, no secon
 });
 
 test("the serial is recounted where the key is: the artifact's is refused when it is not D3's", () => {
-  const head = (serial, plugins = catalogue().signed.plugins) => ({ present: true, documents: { index: { signed: { serial, plugins } } } });
+  const head = (serial, plugins = catalogue().signed.plugins) => ({ present: true, verified: true, documents: { index: { signed: { serial, plugins } } } });
   const prepared = readPrepared(artifact(), { sourceCommit: SHA });
   assert.equal(rootCatalogueGate({ prepared, serial: 7, head: { present: false } }).ok, true);
   const counted = rootCatalogueGate({ prepared, serial: 9, head: { present: false } });
@@ -377,7 +377,7 @@ test("the serial is recounted where the key is: the artifact's is refused when i
 test("the withdrawal-only run signs a list that keeps every entry at `signed`'s head", () => {
   const entry = (id) => ({ id, kind: "digest", action: "disable", value: id.repeat(64).slice(0, 64) });
   const list = (...ids) => ({ signed: { revocations: ids.map(entry) } });
-  const head = (...ids) => ({ present: true, documents: { revocations: list(...ids) } });
+  const head = (...ids) => ({ present: true, verified: true, documents: { revocations: list(...ids) } });
   assert.equal(supersetProblem(list("a", "b"), head("a")), null);
   assert.equal(supersetProblem(list("a"), head("a")), null);
   assert.equal(supersetProblem(list("a"), { present: false }), null);
