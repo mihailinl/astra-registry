@@ -149,6 +149,7 @@
     "tools/lib/semver.mjs",
     "tools/lib/sources.mjs",
     "tools/lib/tags.mjs",
+    "tools/lib/test-keys.mjs",
     "tools/lib/time.mjs",
     "tools/lib/tree-modes.mjs",
     "tools/lib/trust31-lists.json",

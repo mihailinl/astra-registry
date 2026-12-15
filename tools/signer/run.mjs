@@ -59,7 +59,7 @@ import { cleanEnv } from "../lib/git-env.mjs";
 import { pathToFileURL } from "node:url";
 
 import { indexSignersFromEnv } from "../../bot/lib/sign.mjs";
-import { loadTestRoot } from "../testkeys/regenerate.mjs";
+import { loadTestRoot } from "../lib/test-keys.mjs";
 import { signIndex } from "../../bot/sign-index.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
 import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";

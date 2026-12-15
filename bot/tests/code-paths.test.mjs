@@ -236,6 +236,7 @@ export const RETIRING = Object.freeze([
   "tools/served-set/served-vs-signed.mjs",
   "tools/signer/pages.mjs",
   "tools/signer/plan.mjs",
+  "tools/testkeys/regenerate.mjs",
   "tools/validate.mjs",
 ]);
 
@@ -1497,6 +1498,24 @@ test("canary (e): the key-holding job imports nothing the act verifier and the c
   // The verifier is the act verifier's whole closure: it imports only leaves.
   assert.deepEqual(importClosure([ACT_VERIFIER]).modules,
     ["bot/lib/operator-act-verify.mjs", "tools/lib/ids.mjs", "tools/lib/time.mjs"]);
+});
+
+test("canary (e): the signers load the TEST keys from their own module, never the vector regenerator", async () => {
+  // tools/testkeys/regenerate.mjs writes the signed-set vectors and is not
+  // signing code; the three signers need only `loadTestRoot` for `--test-key`.
+  // Loaded through regenerate.mjs, every edit to the vectors' generator was a
+  // root change that waited for an operator.
+  for (const signer of ["tools/signer/run.mjs", "bot/sign-index.mjs", "tools/sign-revocations.mjs"]) {
+    const { modules } = importClosure([signer]);
+    assert.ok(modules.includes("tools/lib/test-keys.mjs"), `${signer} no longer loads the TEST keys from tools/lib/test-keys.mjs`);
+    assert.ok(!modules.includes("tools/testkeys/regenerate.mjs"), `${signer} loads the vector regenerator`);
+  }
+  // The regenerator re-exports the same functions, for its readers (Astra's moved rehearsal among them).
+  const keys = await import("../../tools/lib/test-keys.mjs");
+  const regen = await import("../../tools/testkeys/regenerate.mjs");
+  for (const name of ["TEST_KEYS", "TEST_OTHER_KEYS", "TEST_ROOTS", "deriveTestRoot", "loadTestRoot"]) {
+    assert.equal(regen[name], keys[name], `regenerate.mjs's ${name} is not tools/lib/test-keys.mjs's`);
+  }
 });
 
 // Paths a root module that imports child_process names as a quoted `.mjs`

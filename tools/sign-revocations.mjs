@@ -61,7 +61,7 @@ import {
   signerList,
   verifyEnvelope,
 } from "../bot/lib/sign.mjs";
-import { loadTestRoot } from "./testkeys/regenerate.mjs";
+import { loadTestRoot } from "./lib/test-keys.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..");
