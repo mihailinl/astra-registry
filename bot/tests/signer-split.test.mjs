@@ -19,7 +19,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { CATALOGUE_PATHSPEC as BUILD_PATHSPEC } from "../../tools/build-index.mjs";
-import { fixtureEnv } from "../../tools/lib/git-env.mjs";
+import { cleanEnv, fixtureEnv } from "../../tools/lib/git-env.mjs";
 import { stableStringify } from "../../tools/lib/canonical.mjs";
 import {
   CATALOGUE_PATHSPEC, PREPARED_SCHEMA, inertLine, readPrepared, rootCatalogueGate, rootListGate, supersetProblem,
@@ -346,7 +346,7 @@ test("root's list build and tools/lib/revocations.mjs's are byte-identical over 
   assert.equal(ours, stableStringify(buildRevocations({ root: co.dir, serial: 9 })), "root's build differs from buildRevocations over the fixtures");
   assert.equal(JSON.parse(ours).signed.revocations.length, 8);
   // And over this repository's own advisories.
-  const here = execFileSync("git", ["-C", REPO, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const here = execFileSync("git", ["-C", REPO, "rev-parse", "HEAD"], { encoding: "utf8", env: cleanEnv() }).trim();
   assert.equal(stableStringify(rootListAt({ root: REPO, sha: here, serial: 3 })), stableStringify(buildRevocations({ root: REPO, serial: 3 })));
 });
 
