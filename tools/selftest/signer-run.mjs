@@ -286,6 +286,44 @@ export async function run() {
     assert(compiled !== null && compiled.includes("is not signed by a root key"), "the default root keys accepted a TEST root");
   });
 
+  await test("a trust.json that fails root's check is not published, and the withdrawal list still goes out against the head's", async () => {
+    // Root's trust.json check: a root key signed it, its serial is not below
+    // the head's, and it has not expired. One that fails is held at the head,
+    // the keys are planned from the head's, and the list is signed alone.
+    const signedBy = (keyId, signed) => signEnvelope({ domain: TRUST_SCHEMA, signed, signers: [{ key_id: keyId, privateKey: loadTestRoot(keyId).privateKey }] });
+    const atHead = trustDelegating([KEY_A], 5);
+    const cases = [
+      ["a serial below the head's", signedBy(TEST_ROOT, { ...atHead.signed, serial: 4 }), "below the 5"],
+      ["expired", signedBy(TEST_ROOT, { ...atHead.signed, serial: 6, expires_at: "2026-09-18T00:00:00Z" }), "expires at 2026-09-18"],
+      ["unsigned", { ...atHead, signed: { ...atHead.signed, serial: 6 }, signatures: [] }, "not signed by a root key"],
+    ];
+    for (const [what, trust, says] of cases) {
+      const t = makeTree(`trust-held-${what.split(" ")[0]}`);
+      t.write(SIGNED_FILES.trust, atHead);
+      t.addListing("dice-roller");
+      const first = t.commit("a listing");
+      const issuedAt = new Date("2026-09-19T00:00:00Z");
+      const head = headFrom({
+        index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+        revocations: signRevocations({ signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } }, { signer: signerFor(KEY_A), issuedAt }),
+        trust: atHead, sha: first,
+      });
+      t.write(SIGNED_FILES.trust, trust);
+      t.addListing("second-plugin");
+      t.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+      const sourceCommit = t.commit(`a trust.json ${what}, a listing and an advisory`);
+      let r = null;
+      try {
+        r = await signRun({ root: t.dir, sourceCommit, head, now: "2026-09-19T02:00:00Z",
+          available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) });
+      } catch (e) { assert(false, `${what}: the run threw instead of signing the list (${e.message})`); }
+      assertEqual(`${r.documents.index.decision} ${r.documents.revocations.decision} ${r.commit}`, "carry changed true",
+        `${what}: not the catalogue held and the list signed`);
+      assertEqual(r.files[SIGNED_FILES.trust], head.bytes.trust, `${what}: the trust.json root refused was published`);
+      assert(r.warnings.some((w) => w.includes(says)), `${what}: no warning names the reason: ${r.warnings.join(" | ")}`);
+    }
+  });
+
   await test("a commit holds all four documents, and trust.json and root.json are the Source-Commit's bytes", async () => {
     // D2 and TRUST-3. The two documents the signer does NOT produce are copied
     // out of the tree it signed over, never regenerated and never re-signed:

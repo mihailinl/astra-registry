@@ -136,6 +136,31 @@ function signDocument({ name, candidate, signers, now }) {
 }
 
 /**
+ * Why a trust.json is not one the key job may plan keys from, or null: a
+ * compiled root key signed it (TRUST-3), its serial is a whole number not
+ * below the head trust.json's (a replayed older delegation), and its
+ * `expires_at` is after `now` (an expired delegation every client refuses).
+ *
+ * @param {object} doc
+ * @param {{rootKeys: object[], headTrust: object|null, now: string}} o
+ */
+export function trustProblem(doc, { rootKeys, headTrust, now }) {
+  const anchored = verifyEnvelope(doc, TRUST_SCHEMA, rootKeys);
+  if (!anchored.ok) {
+    return `it is not signed by a root key (${anchored.reason}; it offers ${anchored.offered.map(inertLine).join(", ") || "no signature"})`;
+  }
+  const serial = doc.signed?.serial;
+  if (!Number.isSafeInteger(serial) || serial < 0) return `its serial ${inertLine(JSON.stringify(serial))} is not a whole number`;
+  const headSerial = headTrust?.signed?.serial;
+  if (Number.isSafeInteger(headSerial) && serial < headSerial) {
+    return `its serial ${serial} is below the ${headSerial} of the trust.json \`signed\` serves`;
+  }
+  const expires = Date.parse(doc.signed?.expires_at);
+  if (!(expires > Date.parse(now))) return `it expires at ${inertLine(String(doc.signed?.expires_at))}, not after ${now}`;
+  return null;
+}
+
+/**
  * The whole of `--step sign`, as a value.
  *
  * Takes its signers as an argument rather than reading the environment, so the
@@ -185,31 +210,41 @@ export async function signRun({
   // TRUST-31 (contract 6.43.0): with no verdict to read, a changed trust.json
   // is kept at `signed`'s head like the rest, so the keys are planned, and the
   // documents verified, against the trust.json this commit will actually hold.
-  const hold = verdictHold(verdict);
+  let hold = verdictHold(verdict);
   const keptTrust = hold !== null && copiesAt({ root, sourceCommit, head, hold }).trust.decision === "held";
-  const candidateTrust = keptTrust ? head.documents.trust : trustAtCommit({ root, sha: sourceCommit });
+  const headTrust = head?.present ? head.documents.trust : null;
+  let candidateTrust = keptTrust ? headTrust : trustAtCommit({ root, sha: sourceCommit });
   if (candidateTrust === null) {
     throw new Error(
       `main@${sourceCommit.slice(0, 12)} has no ${SIGNED_FILES.trust}. Every document in a \`signed\` commit is ` +
       `verified against the trust.json committed beside it (SERVE-95), so there is nothing to sign against.`,
     );
   }
-  // The keys below are planned from this trust.json, so it is held to the
-  // compiled root keys first (bot/lib/roots.mjs, TRUST-3). Until this check a
-  // trust.json was only ever verified by clients: the signer planned its keys,
-  // and SERVE-95 verified every document, against whatever main held, so a
-  // trust.json no root signed could steer which index key signs and would be
-  // committed beside the documents, for every client to refuse (SERVE-91).
-  const anchored = verifyEnvelope(candidateTrust, TRUST_SCHEMA, rootKeys);
-  if (!anchored.ok) {
-    throw new Error(
-      `the ${SIGNED_FILES.trust} this commit would hold (${keptTrust ? `\`signed\`'s head, kept` : `main@${sourceCommit.slice(0, 12)}`}) ` +
-      `is not signed by a root key (${anchored.reason}; it offers ${anchored.offered.map(inertLine).join(", ") || "no signature"}). ` +
-      "No key is planned from it and nothing is signed: every client refuses a `signed` commit whose trust.json " +
-      "no root signed (SERVE-91).",
-    );
+  // The keys below are planned from this trust.json, so it is held to root's
+  // checks first (`trustProblem`): a compiled root key signed it, its serial
+  // does not go below the head's, and it has not expired. Until these checks
+  // a trust.json was only ever verified by clients, so one no root signed
+  // could steer which index key signs and be committed beside the documents
+  // for every client to refuse (SERVE-91). One that fails is not published:
+  // the run plans from `signed`'s own trust.json, which passed when it was
+  // committed, and signs the withdrawal list alone, as a run whose TRUST-31
+  // verdict cannot be read does, so the list still goes out.
+  const problem = trustProblem(candidateTrust, { rootKeys, headTrust: keptTrust ? null : headTrust, now });
+  if (problem) {
+    const fallbackProblem = headTrust ? trustProblem(headTrust, { rootKeys, headTrust: null, now }) : "`signed` has no trust.json";
+    if (keptTrust || fallbackProblem) {
+      throw new Error(
+        `the ${SIGNED_FILES.trust} this commit would hold (${keptTrust ? `\`signed\`'s head, kept` : `main@${sourceCommit.slice(0, 12)}`}) ` +
+        `fails root's check: ${problem}${keptTrust ? "" : `, and \`signed\`'s own cannot stand in for it (${fallbackProblem})`}. ` +
+        "No key is planned from it and nothing is signed: every client refuses a `signed` commit whose trust.json " +
+        "no root signed (SERVE-91).",
+      );
+    }
+    hold = `the ${SIGNED_FILES.trust} at main@${sourceCommit.slice(0, 12)} fails root's check (${problem}); it is not ` +
+      `published, the keys are planned from \`signed\`'s trust.json, and only the withdrawal list may be signed` +
+      `${hold ? `; and ${hold}` : ""}`;
+    candidateTrust = headTrust;
   }
-  const headTrust = head?.present ? head.documents.trust : null;
 
   // D10, decided: a dropped key is a planned retirement only when the
   // Source-Commit's own record names it (key-window.mjs); read at the same
