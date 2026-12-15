@@ -168,6 +168,8 @@ export const ROOT_EXTRAS = Object.freeze({
   "tools/sign-trust.mjs": { why: "writes and signs trust.json in the operator's root ceremony" },
   "tools/lib/trust31-set.mjs": { why: "the reader of the two lists" },
   [LISTS_FILE]: { why: "the registry's copy of the two lists", reader: "tools/lib/trust31-set.mjs" },
+  [ACT_VERIFIER]: { why: "the verifier of the owner's acts (TRUST-48), a key file and an entry point" },
+  "bot/lib/roots.mjs": { why: "the compiled root public keys every trust.json is verified against, a key file" },
   "bot/lib/operator-passkeys.json": { why: "TRUST-48's pin", reader: ACT_VERIFIER },
   "policy/first-party.json": { why: "grants astra_team, an entitlement", reader: "tools/lib/first-party.mjs" },
   "policy/index-key-retirements.json": { why: "decides whether a dropped index key was retired or compromised", reader: "tools/signer/key-window.mjs" },
@@ -237,6 +239,20 @@ export const RETIRING = Object.freeze([
   "tools/signer/plan.mjs",
   "tools/testkeys/regenerate.mjs",
   "tools/validate.mjs",
+]);
+
+/**
+ * The key files: root whatever the closure says, so a declared extra even when
+ * an entry point loads it (the contract review's item (i)). Moving an import
+ * must never be what decides whether the compiled roots, the owner's pin, the
+ * act verifier, the retirement record or the trust ceremony are root.
+ */
+export const KEY_FILES = Object.freeze([
+  "bot/lib/operator-act-verify.mjs",
+  "bot/lib/operator-passkeys.json",
+  "bot/lib/roots.mjs",
+  "policy/index-key-retirements.json",
+  "tools/sign-trust.mjs",
 ]);
 
 /** Root files that may be absent from the tree, with the module that names the path and why it is absent. */
@@ -1476,7 +1492,7 @@ test("canary (e): what the root entry points load is root, and the root is that,
     "service's automatic acknowledgement, without the owner. Root it: a contract MINOR adds it to TRUST-31's root " +
     `fence, then ${LISTS_FILE}`);
   const loaded = new Set(modules);
-  const extras = Object.keys(ROOT_EXTRAS).filter((f) => loaded.has(f));
+  const extras = Object.keys(ROOT_EXTRAS).filter((f) => loaded.has(f) && !KEY_FILES.includes(f));
   assert.deepEqual(extras, [], `ROOT_EXTRAS names files an entry point loads, so their reason is the closure: ${extras.join(", ")}`);
   const rest = sortEntries(ROOT.filter((f) => !loaded.has(f) && !Object.hasOwn(ROOT_EXTRAS, f)));
   assert.deepEqual(rest, [...RETIRING],
@@ -1515,6 +1531,16 @@ test("canary (e): the signers load the TEST keys from their own module, never th
   for (const name of ["TEST_KEYS", "TEST_OTHER_KEYS", "TEST_ROOTS", "deriveTestRoot", "loadTestRoot"]) {
     assert.equal(regen[name], keys[name], `regenerate.mjs's ${name} is not tools/lib/test-keys.mjs's`);
   }
+});
+
+test("canary (e): the five key files are declared extras, loaded by an entry point or not", () => {
+  for (const f of KEY_FILES) {
+    assert.ok(Object.hasOwn(ROOT_EXTRAS, f) && ROOT_EXTRAS[f].why, `${f} is a key file and not a declared extra with a reason`);
+    assert.ok(ROOT.includes(f), `${f} is a key file and not root`);
+  }
+  // Two of them are loaded today, and the exemption is what keeps them declared.
+  const { modules } = derivedRoot();
+  assert.ok(modules.includes("bot/lib/roots.mjs") && modules.includes(ACT_VERIFIER), "the closure no longer loads roots.mjs and the verifier");
 });
 
 // Paths a root module that imports child_process names as a quoted `.mjs`
