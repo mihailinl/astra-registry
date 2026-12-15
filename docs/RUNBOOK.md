@@ -1040,16 +1040,19 @@ Signer run at a commit whose root is not the acknowledged one waits on
 `publish` for ever and holds the Signer's group: Signer run 49413588128
 (1b0bbe01) waited from 2026-12-14 22:53Z after the owner acknowledged a later
 root (#546 with #539), 99 later Signer runs were cancelled before starting,
-and nothing was signed for 17 hours. The watchdog names such a run after 20
-minutes (`gate_held_minutes`): which run, its commit, that commit's verdict and
+and nothing was signed for 17 hours. The watchdog names such a run once its
+`publish` job has waited 20 minutes (`gate_held_minutes`; time spent queued
+behind another Signer run does not count): which run, its commit, that commit's verdict and
 main's head verdict as read, and what was done. It is reported under this code
 only, not also as stale. Its `cancel-held` job then cancels the run itself, and
 only when everything holds when checked again just before the cancel: the run
-still waits on `publish`, it is a sign.yml run older than 20 minutes, its
+still waits on `publish`, it is a sign.yml run whose `publish` job has waited
+more than 20 minutes, its
 commit's verdict is `root_acknowledged: false`, and main's head is another
 commit whose verdict is `root_acknowledged: true`. That is safe because the
 held run can never receive the key, and the next Signer run, at main, will be
-approved. When a read fails or any condition is false, it only alarms, and the
+approved. If no other Signer run is on its way after the cancel, the job
+dispatches sign.yml on main itself. When a read fails or any condition is false, it only alarms, and the
 summary says why it did not cancel. Then the owner either acknowledges the
 held commit's root on the site, which lets the gate approve the run, or ends
 it with `gh run cancel <id>`, so the next Signer run takes main.

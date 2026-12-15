@@ -281,7 +281,9 @@ jobs:
   # `publish`, a sign.yml run, older than `gate_held_minutes`, its commit's
   # verdict `root_acknowledged: false`, main's head another commit whose
   # verdict is `root_acknowledged: true`. The held run can never receive the
-  # key, and the replacement at main will be approved. It is the only job that
+  # key, and the replacement at main will be approved. After a cancel, when no
+  # other Signer run is on its way, it dispatches sign.yml on main, so signing
+  # resumes now and not at the next cron. It is the only job that
   # may write to actions, it takes from the watchdog job no more than the candidate
   # ids (digits, checked here), and it reads everything else again itself.
   cancel-held:

@@ -277,6 +277,9 @@ function world(over = {}) {
     postFails: false,
     jobCreated: undefined, // the `publish` job's created_at; the run's created_at when unset
     jobsFail: false,
+    signerRuns: [], // other sign.yml runs, as {id, status}
+    signerReadFails: false,
+    dispatchFails: false,
     ...over,
   };
   w.calls = [];
@@ -285,7 +288,8 @@ function world(over = {}) {
   w.exec = (_gh, args) => {
     if (args[1] === "-X") {
       w.posts.push(args.slice(1));
-      if (w.postFails) throw new Error("HTTP 409: Cannot cancel");
+      if (args[3].endsWith("/dispatches") && w.dispatchFails) throw new Error("HTTP 422");
+      if (args[3].endsWith("/cancel") && w.postFails) throw new Error("HTTP 409: Cannot cancel");
       return "";
     }
     const url = args[1];
@@ -297,6 +301,11 @@ function world(over = {}) {
     if (/\/actions\/runs\/[0-9]+\/jobs\?per_page=100$/.test(url)) {
       if (w.jobsFail) throw new Error("HTTP 502");
       return JSON.stringify({ total_count: 2, jobs: [{ name: "alert-state", created_at: w.run.created_at }, { name: "publish", status: "waiting", created_at: w.jobCreated ?? w.run.created_at }] });
+    }
+    if (/\/actions\/workflows\/sign\.yml\/runs\?status=(pending|queued|requested|waiting|in_progress)&/.test(url)) {
+      if (w.signerReadFails) throw new Error("HTTP 500");
+      const status = /status=([a-z_]+)/.exec(url)[1];
+      return JSON.stringify({ total_count: 0, workflow_runs: w.signerRuns.filter((r) => r.status === status) });
     }
     if (url.endsWith("/commits/main")) {
       if (w.mainFails) throw new Error("HTTP 500");
@@ -397,7 +406,7 @@ test("cancel-held: every condition true, exactly one POST, to that run's cancel 
   const w = world();
   const { code, text } = await cancel(w);
   assert.equal(code, 0);
-  assert.deepEqual(w.posts, [["-X", "POST", `repos/o/r/actions/runs/${HELD_ID}/cancel`]]);
+  assert.deepEqual(w.posts.filter((p) => p[2].endsWith("/cancel")), [["-X", "POST", `repos/o/r/actions/runs/${HELD_ID}/cancel`]]);
   assert.match(text, new RegExp(`#${HELD_ID}: CANCELLED`));
   assert.ok(w.calls.filter((u) => u === `repos/o/r/actions/runs/${HELD_ID}`).length >= 2, "the run is read again before the cancel");
 });
@@ -521,4 +530,38 @@ test("jobs that cannot be read: the alarm falls back to the run's age, and nothi
   assert.equal(out.codes, "A_SIGNER_GATE_HELD");
   assert.equal(out.held, "", "no candidate");
   assert.match(text, /not cancelled: how long its `publish` job has waited could not be read/);
+});
+
+// ── review of 0bd7de6c, 3: after a cancel, a Signer runs now ────────────────
+
+const DISPATCH = ["-X", "POST", "repos/o/r/actions/workflows/sign.yml/dispatches", "-f", "ref=main"];
+
+test("after a cancel with no Signer on its way, sign.yml is dispatched on main, once", async () => {
+  const w = world({ signerRuns: [{ id: HELD_ID, status: "waiting" }] }); // the cancelled run, still listed
+  const { code, text } = await cancel(w);
+  assert.equal(code, 0);
+  assert.deepEqual(w.posts, [["-X", "POST", `repos/o/r/actions/runs/${HELD_ID}/cancel`], DISPATCH], "the cancel, then the dispatch");
+  assert.match(text, /sign\.yml dispatched on main/);
+});
+
+test("after a cancel, a Signer already pending (or otherwise on its way) is left to run: no dispatch", async () => {
+  for (const status of ["pending", "queued", "waiting", "in_progress"]) {
+    const w = world({ signerRuns: [{ id: 49589743366, status }] });
+    const { text } = await cancel(w);
+    assert.equal(w.posts.filter((p) => p[2].endsWith("/dispatches")).length, 0, status);
+    assert.ok(text.includes(`already ${status} (#49589743366)`));
+  }
+});
+
+test("no cancel, no dispatch; an unreadable run list dispatches nothing; a failed dispatch is red", async () => {
+  const none = world({ verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } });
+  await cancel(none);
+  assert.deepEqual(none.posts, []);
+  const blind = world({ signerReadFails: true });
+  const b = await cancel(blind);
+  assert.equal(blind.posts.filter((p) => p[2].endsWith("/dispatches")).length, 0);
+  assert.match(b.text, /nothing dispatched, the hourly schedule runs it/);
+  const refused = await cancel(world({ dispatchFails: true }));
+  assert.equal(refused.code, 1);
+  assert.match(refused.text, /gh workflow run sign\.yml --ref main/);
 });

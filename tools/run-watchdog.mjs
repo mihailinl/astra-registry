@@ -413,7 +413,44 @@ export async function cancelHeld(repo, idsText, { exec, fetch, now, gateHeldMinu
       lines.push(`- #${id}: the cancel failed (${String(e?.message ?? e).split("\n")[0].slice(0, 120)}); the owner runs \`gh run cancel ${id}\`.`);
     }
   }
-  return { text: `${lines.join("\n")}\n`, code: failed ? 1 : 0, cancelled };
+  let dispatched = false;
+  if (cancelled.length > 0) {
+    const next = signerAfterCancel(repo, cancelled, { exec });
+    lines.push("", next.line);
+    dispatched = next.dispatched;
+    if (next.failed) failed = true;
+  }
+  return { text: `${lines.join("\n")}\n`, code: failed ? 1 : 0, cancelled, dispatched };
+}
+
+/** The Signer run statuses that mean one is already on its way (`pending`: queued in the concurrency group). */
+const SIGNER_ON_ITS_WAY = ["pending", "queued", "requested", "waiting", "in_progress"];
+
+/**
+ * After a cancel: is a Signer run already on its way? If none is, dispatch
+ * sign.yml on main, so signing resumes now and not at the next hourly cron or
+ * the next ingest (review of 0bd7de6c). The runs just cancelled are not
+ * counted (GitHub may still list them as waiting for a moment). A read that
+ * fails dispatches nothing: a second Signer run is harmless, but a guess is
+ * not needed when the cron comes within the hour anyway.
+ */
+export function signerAfterCancel(repo, cancelledIds, { exec }) {
+  const gone = new Set(cancelledIds.map(String));
+  try {
+    for (const status of SIGNER_ON_ITS_WAY) {
+      const page = ghJson([`repos/${repo}/actions/workflows/sign.yml/runs?status=${status}&per_page=20`], { exec });
+      const other = (page.workflow_runs ?? []).find((r) => !gone.has(String(r.id)));
+      if (other) return { dispatched: false, line: `A Signer run is already ${status} (#${other.id}); nothing dispatched.` };
+    }
+  } catch (e) {
+    return { dispatched: false, line: `Whether a Signer run is on its way could not be read (${String(e?.message ?? e).split("\n")[0].slice(0, 120)}); nothing dispatched, the hourly schedule runs it.` };
+  }
+  try {
+    exec("gh", ["api", "-X", "POST", `repos/${repo}/actions/workflows/sign.yml/dispatches`, "-f", "ref=main"], { encoding: "utf8", maxBuffer: 1 << 20 });
+    return { dispatched: true, line: "No Signer run was on its way: sign.yml dispatched on main." };
+  } catch (e) {
+    return { dispatched: false, failed: true, line: `No Signer run was on its way, and dispatching sign.yml failed (${String(e?.message ?? e).split("\n")[0].slice(0, 120)}); the hourly schedule runs it, or \`gh workflow run sign.yml --ref main\`.` };
+  }
 }
 
 export async function main(argv = process.argv.slice(2), env = process.env, { exec = execFileSync, fetch = globalThis.fetch, now = new Date(), write = (s) => process.stdout.write(s) } = {}) {
