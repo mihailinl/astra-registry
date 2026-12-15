@@ -138,13 +138,15 @@ function signDocument({ name, candidate, signers, now }) {
 /**
  * Why a trust.json is not one the key job may plan keys from, or null: a
  * compiled root key signed it (TRUST-3), its serial is a whole number not
- * below the head trust.json's (a replayed older delegation), and its
- * `expires_at` is after `now` (an expired delegation every client refuses).
+ * below the head trust.json's (a replayed older delegation), at the head's
+ * serial its bytes are the head's (two delegations under one serial, which
+ * clients cannot order), and its `expires_at` is after `now` (an expired
+ * delegation every client refuses).
  *
  * @param {object} doc
- * @param {{rootKeys: object[], headTrust: object|null, now: string}} o
+ * @param {{rootKeys: object[], headTrust: object|null, now: string, bytes?: string|null, headBytes?: string|null}} o
  */
-export function trustProblem(doc, { rootKeys, headTrust, now }) {
+export function trustProblem(doc, { rootKeys, headTrust, now, bytes = null, headBytes = null }) {
   const anchored = verifyEnvelope(doc, TRUST_SCHEMA, rootKeys);
   if (!anchored.ok) {
     return `it is not signed by a root key (${anchored.reason}; it offers ${anchored.offered.map(inertLine).join(", ") || "no signature"})`;
@@ -154,6 +156,9 @@ export function trustProblem(doc, { rootKeys, headTrust, now }) {
   const headSerial = headTrust?.signed?.serial;
   if (Number.isSafeInteger(headSerial) && serial < headSerial) {
     return `its serial ${serial} is below the ${headSerial} of the trust.json \`signed\` serves`;
+  }
+  if (Number.isSafeInteger(headSerial) && serial === headSerial && typeof bytes === "string" && typeof headBytes === "string" && bytes !== headBytes) {
+    return `it states the serial ${serial} of the trust.json \`signed\` serves, with other bytes`;
   }
   const expires = Date.parse(doc.signed?.expires_at);
   if (!(expires > Date.parse(now))) return `it expires at ${inertLine(String(doc.signed?.expires_at))}, not after ${now}`;
@@ -229,7 +234,10 @@ export async function signRun({
   // the run plans from `signed`'s own trust.json, which passed when it was
   // committed, and signs the withdrawal list alone, as a run whose TRUST-31
   // verdict cannot be read does, so the list still goes out.
-  const problem = trustProblem(candidateTrust, { rootKeys, headTrust: keptTrust ? null : headTrust, now });
+  const problem = trustProblem(candidateTrust, {
+    rootKeys, headTrust: keptTrust ? null : headTrust, now,
+    bytes: keptTrust ? null : blobAt({ root, ref: sourceCommit, path: SIGNED_FILES.trust }), headBytes: head?.bytes?.trust ?? null,
+  });
   if (problem) {
     const fallbackProblem = headTrust ? trustProblem(headTrust, { rootKeys, headTrust: null, now }) : "`signed` has no trust.json";
     if (keptTrust || fallbackProblem) {

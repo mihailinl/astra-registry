@@ -296,6 +296,7 @@ export async function run() {
       ["a serial below the head's", signedBy(TEST_ROOT, { ...atHead.signed, serial: 4 }), "below the 5"],
       ["expired", signedBy(TEST_ROOT, { ...atHead.signed, serial: 6, expires_at: "2026-09-18T00:00:00Z" }), "expires at 2026-09-18"],
       ["unsigned", { ...atHead, signed: { ...atHead.signed, serial: 6 }, signatures: [] }, "not signed by a root key"],
+      ["another trust.json at the head's serial", signedBy(TEST_ROOT, { ...atHead.signed, reusable_workflow_shas: ["f".repeat(40)] }), "with other bytes"],
     ];
     for (const [what, trust, says] of cases) {
       const t = makeTree(`trust-held-${what.split(" ")[0]}`);
