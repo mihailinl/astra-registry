@@ -931,6 +931,50 @@ function catalogueEnvelopeProblem(doc) {
   return null;
 }
 
+/** The members of a listing that name an asset file (TRUST-49), each `{path, sha256, size}`. */
+const ASSET_MEMBERS = Object.freeze(["icon", "readme_file"]);
+
+/**
+ * Why the prepared catalogue's asset files are not exactly the files its
+ * `icon` and `readme_file` members name, or null: each member's path in
+ * TRUST-49's grammar with its `sha256` as the name and a whole `size`, one
+ * size per name, and the files handed over exactly that set, each its
+ * member's size and its name's sha256. Root code alone: what SERVE-115
+ * refuses a whole `signed` commit for, refused here for the catalogue only,
+ * so the list and trust.json still go out. Caps and totals stay the prepare
+ * job's (tools/lib/catalogue-assets.mjs).
+ *
+ * @param {object} candidate  the unsigned catalogue
+ * @param {Map<string, Buffer>} assets  `registry/v1/assets/<name>` → bytes
+ */
+export function catalogueAssetProblem(candidate, assets) {
+  const named = new Map();
+  for (const [i, listing] of (candidate?.signed?.plugins ?? []).entries()) {
+    for (const member of ASSET_MEMBERS) {
+      if (listing === null || typeof listing !== "object" || !Object.hasOwn(listing, member)) continue;
+      const m = listing[member];
+      const hit = typeof m?.path === "string" ? ASSET_PATH_RE.exec(m.path) : null;
+      if (!hit || m.sha256 !== hit[1] || !Number.isSafeInteger(m.size) || m.size < 1) {
+        return `plugins[${i}].${member} is not {path: assets/<sha256>.<ext>, sha256: that name, size: a whole number} (TRUST-49)`;
+      }
+      const rel = `${ASSETS_DIR}/${m.path.slice("assets/".length)}`;
+      if (named.has(rel) && named.get(rel) !== m.size) return `${inertLine(rel)} is named with two sizes`;
+      named.set(rel, m.size);
+    }
+  }
+  const held = assets instanceof Map ? assets : new Map();
+  for (const [rel, size] of named) {
+    const bytes = held.get(rel);
+    if (!bytes) return `the catalogue names ${inertLine(rel)}, and the prepare job handed over no such file (SERVE-115)`;
+    if (bytes.length !== size) return `${inertLine(rel)} is ${bytes.length} bytes, and its member says ${size} (SERVE-115)`;
+    const why = assetNameProblem(rel, bytes);
+    if (why) return why;
+  }
+  const extra = [...held.keys()].filter((rel) => !named.has(rel));
+  if (extra.length) return `the prepare job handed over ${inertLine(extra[0])}, which the catalogue does not name (SERVE-115)`;
+  return null;
+}
+
 /**
  * The catalogue gate as root holds it, over what `readPrepared` returned:
  * D3's serial recounted from git at the Source-Commit, never the artifact's
@@ -947,6 +991,8 @@ export function rootCatalogueGate({ prepared, serial, head }) {
   const unsignable = catalogueValueProblem(prepared.candidate);
   if (unsignable) return fail(unsignable);
   try { stableStringify(prepared.candidate); } catch (e) { return fail(`the prepared catalogue has no canonical bytes (${inertLine(e?.message ?? e)})`); }
+  const assetProblem = catalogueAssetProblem(prepared.candidate, prepared.assets);
+  if (assetProblem) return fail(assetProblem);
   if (prepared.serial !== serial) {
     return fail(`the prepared catalogue states serial ${prepared.serial}, and D3's count at the Source-Commit is ${serial} ` +
       "(DEC-9); the serial is recounted where the key is, never taken from the artifact");

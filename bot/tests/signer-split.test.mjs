@@ -269,6 +269,34 @@ test("the list's content is root's own build from tools/revocations/* at the Sou
   assert.match(rootListGate({ root: badKind.dir, sourceCommit: badKind.sha, prepared: read, serial: 3, head: { present: false } }).failures[0], /has the kind "url"/);
 });
 
+test("root holds the catalogue's asset files to exactly the members it names, and refuses the catalogue alone", async () => {
+  const { createHash } = await import("node:crypto");
+  const prepared = readPrepared(artifact(), { sourceCommit: SHA });
+  assert.equal(rootCatalogueGate({ prepared, serial: 7, head: { present: false } }).ok, true);
+  const refused = (over) => {
+    const r = rootCatalogueGate({ prepared: { ...prepared, ...over }, serial: 7, head: { present: false } });
+    assert.deepEqual([r.ok, r.candidate], [false, null]);
+    return r.failures[0];
+  };
+  // A file nobody names, well named by its own sha256.
+  const stray = Buffer.from("stray");
+  const strayRel = `registry/v1/assets/${createHash("sha256").update(stray).digest("hex")}.md`;
+  assert.match(refused({ assets: new Map([...prepared.assets, [strayRel, stray]]) }), /does not name/);
+  // A named file missing.
+  assert.match(refused({ assets: new Map() }), /handed over no such file/);
+  // A member whose size is not its file's length.
+  const resized = catalogue();
+  resized.signed.plugins[0].readme_file.size += 1;
+  assert.match(refused({ candidate: resized }), /is 8 bytes, and its member says 9/);
+  // A member that is not the grammar.
+  const bent = catalogue();
+  bent.signed.plugins[0].readme_file.sha256 = "c".repeat(64);
+  assert.match(refused({ candidate: bent }), /not \{path: assets\/<sha256>/);
+  const twice = catalogue();
+  twice.signed.plugins.push({ id: "again", readme_file: { ...twice.signed.plugins[0].readme_file, size: 3 } });
+  assert.match(refused({ candidate: twice }), /named with two sizes/);
+});
+
 test("what the prepare job wrote is printed inert: no workflow command, no second line", () => {
   assert.equal(inertLine("::add-mask::x\n::error::y"), ": :add-mask: :x : :error: :y");
   assert.equal(inertLine("a b\u0000c"), "a b c");

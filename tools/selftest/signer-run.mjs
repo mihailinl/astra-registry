@@ -1840,6 +1840,13 @@ export async function run() {
       });
       assertEqual(outcome(r), "carry changed true", `a catalogue whose verdict is ${what} was signed, or took the list down`);
     }
+    // An asset file the catalogue does not name refuses the catalogue alone (SERVE-115's rule, in root).
+    const stray = await through("asset-stray", (d) => {
+      const bytes = Buffer.from("a file nobody names");
+      fs.mkdirSync(path.join(d, "assets"), { recursive: true });
+      fs.writeFileSync(path.join(d, "assets", `${sha256Hex(bytes)}.md`), bytes);
+    });
+    assertEqual(outcome(stray), "carry changed true", "a catalogue with a stray asset file was signed, or took the list down");
     // The list's verdict, and its shape: the list is carried, and the catalogue still commits.
     const failedList = await through("list-fail", (d) => {
       editJson(d, "plan.json", (p) => { p.list.verdict = "fail"; p.list.failures = ["an advisory breaks MOD-41"]; });
