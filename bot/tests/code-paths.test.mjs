@@ -40,7 +40,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cleanEnv, fixtureEnv } from "../../tools/lib/git-env.mjs";
 import { ROLLOUT_MARKER_RE } from "../../tools/priv-scan.mjs";
-import { importClosure as walkImports } from "../../tools/lib/import-closure.mjs";
+import { ROOT_BUILTINS, importClosure as walkImports } from "../../tools/lib/import-closure.mjs";
 import { parseLists, sortEntries } from "../../tools/lib/trust31-set.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -1489,27 +1489,42 @@ test("canary (e): the five key files are declared extras, loaded by an entry poi
 
 test("canary: root code starts git alone, and no vm, Function( or eval(; every other launch is named", () => {
   const runs = (src) => walkImports(["a.mjs"], (r) => (r === "a.mjs" ? src : null)).runs;
+  const foreign = (src) => walkImports(["a.mjs"], (r) => (r === "a.mjs" ? src : null)).foreign;
   assert.deepEqual(runs('import { execFileSync, spawnSync } from "node:child_process"; execFileSync("git", ["status"]); spawnSync(`git`, []);'), []);
-  assert.deepEqual(runs('fork("./b.mjs");'), ['a.mjs: fork("./b.mjs"…)']);
-  assert.deepEqual(runs("execFileSync(process.execPath, [step]);"), ["a.mjs: execFileSync(process.execPath…)", "a.mjs: process.execPath"]);
-  assert.deepEqual(runs("const n = process.argv0;"), ["a.mjs: process.execPath"]);
-  assert.deepEqual(runs("spawn(cmd, []);"), ["a.mjs: spawn(cmd…)"]);
-  assert.deepEqual(runs('spawnSync("gh", ["api"]);'), ['a.mjs: spawnSync("gh"…)']);
-  assert.deepEqual(runs('execSync("git status");'), ['a.mjs: execSync("git status"…)']);
-  assert.deepEqual(runs('import * as cp from "node:child_process";'), ["a.mjs: child_process imported as * as cp"]);
-  assert.deepEqual(runs('import { execFileSync as run } from "child_process";'), ["a.mjs: child_process imported as { execFileSync as run }"]);
-  assert.deepEqual(runs('const cp = await import("node:child_process");'), ["a.mjs: child_process imported dynamically"]);
-  assert.deepEqual(runs('import vm from "node:vm";'), ["a.mjs: vm"]);
-  assert.deepEqual(runs("const vm = await import('vm');"), ["a.mjs: vm"]);
-  assert.deepEqual(runs('const f = new Function("return 1");'), ["a.mjs: Function("]);
-  assert.deepEqual(runs('eval("1");'), ["a.mjs: eval("]);
+  for (const src of [
+    'fork("./b.mjs");', "execFileSync(process.execPath, [step]);", "spawn(cmd, []);", 'spawnSync("gh", ["api"]);',
+    'execSync("git status");', "const run = execFileSync;", 'import * as cp from "node:child_process";',
+    'import { execFileSync as run } from "node:child_process";', 'const cp = await import("node:child_process");',
+    "const n = process.argv0;", 'const f = new Function("return 1");', 'eval("1");', "new Worker(x);",
+  ]) assert.ok(runs(src).length > 0, `not flagged: ${src}`);
+  // vm, module and worker_threads are not builtins a root module may import.
+  for (const src of ['import vm from "node:vm";', "const vm = await import('vm');", 'import { register } from "node:module";']) {
+    assert.ok(foreign(src).length > 0, `not flagged: ${src}`);
+  }
   // A method named exec is not a launch, and prose is not code.
   assert.deepEqual(runs('const m = RE.exec(line); // fork(, new Function(, node b.mjs\nconst s = "eval(x) process.execPath";'), []);
+});
+
+test("canary: the ten evasions the review probed are each followed or named (bot/tests/fixtures/root-canary-evasions.txt)", () => {
+  const text = read("bot/tests/fixtures/root-canary-evasions.txt");
+  const forms = text.split(/^== form /m).slice(1).map((block) => {
+    const [title, ...body] = block.split("\n");
+    return { title: title.trim(), src: body.join("\n") };
+  });
+  assert.equal(forms.length, 10, "the fixture does not hold the ten forms");
+  for (const [i, { title, src }] of forms.entries()) {
+    const r = walkImports(["a.mjs"], (rel) => (rel === "a.mjs" ? src : rel === "b.mjs" ? "export {};\n" : null));
+    if (i < 5) assert.ok(r.modules.includes("b.mjs"), `form ${title}: the walk did not follow ./b.mjs`);
+    else assert.ok(r.runs.length + r.unfollowable.length + r.foreign.length > 0, `form ${title}: nothing named it`);
+  }
 });
 
 test("canary: root code imports ./, ../ and node: specifiers only; a package, a bare builtin, a # name and a file: URL are named", () => {
   const foreign = (src) => walkImports(["a.mjs"], (r) => (r === "a.mjs" ? src : r === "b.mjs" ? "" : null)).foreign;
   assert.deepEqual(foreign('import fs from "node:fs"; import "./b.mjs"; export { x } from "./b.mjs"; await import("./b.mjs");'), []);
+  // The builtins root code uses, and no other.
+  assert.deepEqual([...ROOT_BUILTINS], ["child_process", "crypto", "fs", "path", "url"]);
+  assert.deepEqual(foreign('import os from "node:os"; import w from "node:worker_threads";'), ["a.mjs: node:os", "a.mjs: node:worker_threads"]);
   assert.deepEqual(foreign('import _ from "lodash";'), ["a.mjs: lodash"]);
   assert.deepEqual(foreign('import fs from "fs";'), ["a.mjs: fs"]);
   assert.deepEqual(foreign('import x from "#internal/x";'), ["a.mjs: #internal/x"]);

@@ -18,20 +18,29 @@
 
 import path from "node:path";
 
-/** Any import, re-export or dynamic import with a literal specifier, the specifier second. */
-const ANY_IMPORT =
-  /(?:import\s[^'"`;]*?from\s*|import\s*\(\s*|export\s[^'"`;]*?from\s*|import\s*)(['"`])([^'"`$]*)\1/g;
+/**
+ * Every literal module specifier, wherever the grammar can put one: after a
+ * `from` (any import or re-export clause, however it is spelt or spaced:
+ * `import{a}from"x"`, `export*from"x"`, `import {"a" as b} from "x"`), after a
+ * bare `import` (a side-effect import), and in `import("x")`. Run over the
+ * source with comments removed and strings kept, so a comment inside a clause
+ * (`from /* x *\/ "y"`, a `;` in one) neither hides an import nor adds one.
+ * Over-inclusive on purpose: a closure that follows one load too many is red
+ * for a file that should not be there; one that follows one too few is green
+ * over code beside the key.
+ */
+const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s*)(['"`])([^'"`$\n]*)\1/g;
 
-const LOCAL_IMPORT =
-  /(?:import\s[^'"`;]*?from\s*|import\s*\(\s*|export\s[^'"`;]*?from\s*|import\s*)(['"`])(\.{1,2}\/[^'"`$]+)\1/g;
+/** The specifiers in `src`, comments removed. */
+function specifiers(src) {
+  return [...stripCommentsAndStrings(src, { keepStrings: true }).matchAll(SPECIFIER)].map((m) => m[2]);
+}
 
 /** The repository-relative files `rel`'s source imports locally, in source order. */
 export function localImports(rel, src) {
-  const out = [];
-  for (const m of src.matchAll(LOCAL_IMPORT)) {
-    out.push(path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[2])));
-  }
-  return out;
+  return specifiers(src)
+    .filter((spec) => /^\.{1,2}\//.test(spec))
+    .map((spec) => path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec)));
 }
 
 /**
@@ -53,21 +62,22 @@ export function unfollowableLoads(src) {
   return out;
 }
 
+/** The Node builtins a root module may import: what root code uses, and nothing that loads or runs other code. */
+export const ROOT_BUILTINS = Object.freeze(["child_process", "crypto", "fs", "path", "url"]);
+
 /**
- * Every import specifier in `src` that is not a file of this repository or a
- * Node builtin: anything but `./…`, `../…` and `node:…` — a bare package
- * name, a bare builtin (`fs` for `node:fs`), a `#` imports-map name, a
- * `file:` URL. Each resolves through something other than the path the walk
- * follows, so a root module that used one could load code the closure never
- * reads (the contract review's root canary). Comments are not code.
+ * Every import specifier in `src` that is not a file of this repository or one
+ * of ROOT_BUILTINS as `node:<name>`: a bare package name, a bare builtin (`fs`
+ * for `node:fs`), a `#` imports-map name, a `file:` URL, or a builtin outside
+ * the list (`node:module`, `node:vm`, `node:worker_threads`). Each resolves
+ * through, or loads code by, something other than the path the walk follows,
+ * so a root module that used one could run code the closure never reads (the
+ * contract review's root canary). Comments are not code.
  */
 export function foreignSpecifiers(src) {
-  const code = stripCommentsAndStrings(src, { keepStrings: true });
-  const out = [];
-  for (const m of code.matchAll(ANY_IMPORT)) {
-    if (!/^(?:\.{1,2}\/|node:)/.test(m[2])) out.push(m[2].slice(0, 60));
-  }
-  return out;
+  return specifiers(src)
+    .filter((spec) => !/^\.{1,2}\//.test(spec) && !ROOT_BUILTINS.some((b) => spec === `node:${b}`))
+    .map((spec) => spec.slice(0, 60));
 }
 
 /** The child_process functions, each of which starts a process. */
@@ -75,29 +85,36 @@ const LAUNCHERS = "execFileSync|execFile|spawnSync|spawn|execSync|exec|fork";
 
 /**
  * The ways `src` can run code the walk never reads, each as a short
- * description. A root module may start `git` and nothing else, called by name
- * with the literal `"git"` first: any other launch (a variable command,
- * `process.execPath`, `fork`, a shell string), a child_process import that is
- * a namespace, a default or a rename (which would hide a launch from that
- * rule), any reference to `process.execPath`/`process.argv0`, the `vm`
- * module, `Function(` (`new Function(` included) and `eval(`. Each would run
- * a file, or a string, where the key is without that code entering the
- * closure (the contract review's root canary). Comments are not code; a
- * string's text is read only where it is the command or the module name.
+ * description. A root module may start `git` and nothing else: every mention
+ * of a launcher name (LAUNCHERS) must be a direct call with the literal
+ * `"git"` first, or a name in a `{ … } from "node:child_process"` import; any
+ * other mention is flagged, so an alias (`const g = execFileSync`), a
+ * `.call`/`.apply`, a variable command or `fork` cannot pass. Also flagged: a
+ * child_process import that is a namespace, a default or a rename, any
+ * reference to `process.execPath`/`process.argv0`, a `Worker`, a module
+ * loader hook (`_load`, `.register(`), and `Function(` (`new Function(`
+ * included) and `eval(`. Each would run a file, or a string, where the key is
+ * without that code entering the closure. Comments are not code; a string's
+ * text is read only where it is the command or the module name.
  */
 export function hiddenRuns(src) {
   const code = stripCommentsAndStrings(src, { keepStrings: true });
   const bare = stripCommentsAndStrings(src);
   const out = [];
-  for (const m of code.matchAll(new RegExp(`(?<![.\\w$])(${LAUNCHERS})\\s*\\(\\s*([^,)]{0,40})`, "g"))) {
-    if (!/^(['"`])git\1\s*$/.test(m[2].trim())) out.push(`${m[1]}(${m[2].trim().slice(0, 30)}…)`);
-  }
-  for (const m of code.matchAll(/import\s+([^'"`;]*?)\s+from\s*(['"`])(?:node:)?child_process\2/g)) {
+  const importClause = /import\s*\{([^}]*)\}\s*from\s*(['"`])(?:node:)?child_process\2/g;
+  for (const m of code.matchAll(/import\s*([^'"`;]*?)\s*from\s*(['"`])(?:node:)?child_process\2/g)) {
     if (!/^\{[^}]*\}$/.test(m[1].trim()) || /\bas\b/.test(m[1])) out.push(`child_process imported as ${m[1].trim().slice(0, 40)}`);
   }
   if (/import\s*\(\s*(['"`])(?:node:)?child_process\1/.test(code)) out.push("child_process imported dynamically");
+  const calls = code.replace(importClause, (m) => " ".repeat(m.length));
+  for (const m of calls.matchAll(new RegExp(`(?<![.\\w$])(${LAUNCHERS})(?![\\w$])`, "g"))) {
+    const after = calls.slice(m.index + m[1].length, m.index + m[1].length + 40);
+    if (!/^\s*\(\s*(['"`])git\1\s*[,)]/.test(after)) out.push(`${m[1]} ${after.trim().slice(0, 24)}…`);
+  }
   if (/\bprocess\s*\.\s*(?:execPath|argv0)\b/.test(bare)) out.push("process.execPath");
-  if (/(?:from\s*|import\s*\(\s*|import\s*)(['"`])(?:node:)?vm\1/.test(code)) out.push("vm");
+  if (/\bWorker\b/.test(bare)) out.push("Worker");
+  if (/\b_load\b/.test(bare)) out.push("_load");
+  if (/\.\s*register\s*\(/.test(bare)) out.push(".register(");
   if (/\bFunction\s*\(/.test(bare)) out.push("Function(");
   if (/\beval\s*\(/.test(bare)) out.push("eval(");
   return out;
