@@ -311,7 +311,7 @@ export async function run() {
       ["a serial below the head's", signedBy(TEST_ROOT, { ...atHead.signed, serial: 4 }), "below the 5"],
       ["expired", signedBy(TEST_ROOT, { ...atHead.signed, serial: 6, expires_at: "2026-09-18T00:00:00Z" }), "expires at 2026-09-18"],
       ["unsigned", { ...atHead, signed: { ...atHead.signed, serial: 6 }, signatures: [] }, "not signed by a root key"],
-      ["another trust.json at the head's serial", signedBy(TEST_ROOT, { ...atHead.signed, reusable_workflow_shas: ["f".repeat(40)] }), "with other bytes"],
+      ["another trust.json at the head's serial", signedBy(TEST_ROOT, { ...atHead.signed, reusable_workflow_shas: ["f".repeat(40)] }), "with another `signed`"],
     ];
     for (const [what, trust, says] of cases) {
       const t = makeTree(`trust-held-${what.split(" ")[0]}`);
@@ -338,6 +338,24 @@ export async function run() {
       assertEqual(r.files[SIGNED_FILES.trust], head.bytes.trust, `${what}: the trust.json root refused was published`);
       assert(r.warnings.some((w) => w.includes(says)), `${what}: no warning names the reason: ${r.warnings.join(" | ")}`);
     }
+    // The root ceremony's re-sign: the head's own `signed`, at its serial, under the other root key, publishes.
+    const t = makeTree("trust-resigned-root-b");
+    t.write(SIGNED_FILES.trust, atHead);
+    t.addListing("dice-roller");
+    const first = t.commit("a listing");
+    const issuedAt = new Date("2026-09-19T00:00:00Z");
+    const head = headFrom({
+      index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+      revocations: signRevocations({ signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } }, { signer: signerFor(KEY_A), issuedAt }),
+      trust: atHead, sha: first,
+    });
+    const rotated = signedBy("TEST-ONLY-DO-NOT-TRUST-root-b", atHead.signed);
+    t.write(SIGNED_FILES.trust, rotated);
+    const sourceCommit = t.commit("trust.json re-signed by the next root, same serial");
+    const r = await signRun({ root: t.dir, sourceCommit, head, now: "2026-09-19T02:00:00Z",
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) });
+    assertEqual(`${r.documents.trust.decision} ${r.commit}`, "copied true", `the root's re-sign at the head's serial was not published: ${r.warnings.join(" | ")}`);
+    assertEqual(JSON.parse(r.files[SIGNED_FILES.trust]).signatures[0].key_id, "TEST-ONLY-DO-NOT-TRUST-root-b", "the re-signed trust.json is not the one committed");
   });
 
   await test("a commit holds all four documents, and trust.json and root.json are the Source-Commit's bytes", async () => {
