@@ -56,7 +56,7 @@ import { ijsonProblems } from "./canonical.mjs";
 import { ADVISORY_ID_GRAMMAR, ADVISORY_ID_PATTERN } from "./ids.mjs";
 import { parseSemver } from "./semver.mjs";
 import {
-  ACTIONS, ADVISORY_URL_BASE, KINDS, REVOCATIONS_SOURCE_DIR, SERIAL_FLAGS, SERIAL_PATHSPEC,
+  ACTIONS, ADVISORY_URL_BASE, KINDS, REVOCATIONS_BANNER as BANNER, REVOCATIONS_SOURCE_DIR, SERIAL_FLAGS, SERIAL_PATHSPEC,
   SEVERITIES, VALUE_GRAMMARS,
 } from "./signed-shape.mjs";
 
@@ -158,10 +158,8 @@ export const SOURCE_PATHSPEC = `${SOURCE_DIR}/*.json`;
  */
 export { REVOCATIONS_FILE as OUTPUT_FILE, SERIAL_FLAGS, SERIAL_PATHSPEC } from "./signed-shape.mjs";
 
-export const BANNER =
-  "GENERATED FILE — DO NOT EDIT. Source of truth: tools/revocations/<ADVISORY-ID>.json. " +
-  "Regenerate with `node tools/build-revocations.mjs`. Only the `signed` member is covered by " +
-  "the signatures below; nothing outside it is authenticated and nothing may be read out of it.";
+/** The list's banner; spelt in tools/lib/signed-shape.mjs, because the key job writes the list's bytes too. */
+export { REVOCATIONS_BANNER as BANNER } from "./signed-shape.mjs";
 
 // The entry vocabulary (KINDS, ACTIONS, SEVERITIES) and MOD-13's advisory page
 // base are what a client parses out of the signed list, so they live in

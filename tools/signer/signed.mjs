@@ -17,11 +17,13 @@
 //     (`readPrepared`): an artifact holding any other path, a link or an
 //     oversized file is refused whole, and a document whose verdict is
 //     missing or not `pass` is refused;
-//   * the list is held to its shape with root code alone (`rootListGate`,
-//     tools/lib/signed-shape.mjs): its schema, its members, every entry a kind
-//     the daemon reads with a value in that kind's grammar; its serial is D3's
-//     count from git, never the artifact's, and it may not go below
-//     `signed`'s (SERVE-36);
+//   * the list's content is root's own: `rootListAt` builds it from
+//     `tools/revocations/*.json` in git at the Source-Commit, a deterministic
+//     function of those files, and holds it to its shape
+//     (tools/lib/signed-shape.mjs). The prepare job's list is only its
+//     verdict: the advisories' full rules (MOD-41's reason rules among them)
+//     must have passed there, or root signs no new list. Its serial is D3's
+//     count from git, and it may not go below `signed`'s (SERVE-36);
 //   * the catalogue's Source-Commit is the run's own, its serial is D3's count
 //     from git (`serialsAt`), it may not go below `signed`'s (SERVE-36) and
 //     at an equal serial its listings equal the head's (TRUST-28); otherwise
@@ -53,9 +55,10 @@ import { fileURLToPath } from "node:url";
 
 import { ijsonProblems, stableStringify } from "../lib/canonical.mjs";
 import {
-  ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE, SERIAL_FLAGS, SERIAL_PATHSPEC, revocationsShapeProblem,
+  ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE, REVOCATIONS_BANNER, REVOCATIONS_SOURCE_DIR, SERIAL_FLAGS,
+  SERIAL_PATHSPEC, revocationsShapeProblem,
 } from "../lib/signed-shape.mjs";
-import { INDEX_SCHEMA } from "../../bot/lib/sign.mjs";
+import { INDEX_SCHEMA, REVOCATIONS_SCHEMA } from "../../bot/lib/sign.mjs";
 import { blobAt, blobRawAt, gitMaybe, revCount } from "./git.mjs";
 
 /** This checkout: where the signer's own rules are read from, never the tree it signs. */
@@ -297,32 +300,82 @@ export function serialsAt({ root, sha }) {
 }
 
 /**
- * The list's gate as root holds it, over what `readPrepared` returned for the
- * list: D3's serial recounted from git at the Source-Commit, never the
- * artifact's (a serial the artifact chose could lock clients out of later
- * lists, or hold a withdrawal under an equal serial); SERVE-36's floor; and
- * canonical bytes that can be written. The shape was held when the artifact
- * was read (`revocationsShapeProblem`); the content is the prepare job's
- * (tools/signer/plan.mjs, `listGate`), built from `tools/revocations/**` at
- * the Source-Commit, and nothing here reads `registry/v1/revocations.json` on
- * `main`, which is an unsigned regeneration compared by content (ROLL-12).
+ * The withdrawal list at a commit, built by root from `tools/revocations/*.json`
+ * as git holds them there: one entry per key each advisory names, carrying the
+ * advisory's id, severity, action, trimmed reason, MOD-13 URL and versions
+ * window, sorted by (kind, value). The same construction as
+ * tools/lib/revocations.mjs's `buildRevocations`, which the prepare job runs
+ * with every rule on top (a suite holds the two byte-equal); root's copy is
+ * the one whose bytes are signed, so the content cannot be anything but a
+ * function of those files. Throws on a file it cannot read as an advisory.
  *
- * @param {{prepared: object|undefined, serial: number, head: object}} opts
+ * @param {{root: string, sha: string, serial: number}} o
  */
-export function rootListGate({ prepared, serial, head }) {
+export function rootListAt({ root, sha, serial }) {
+  const listed = gitMaybe(["ls-tree", sha, "--", `${REVOCATIONS_SOURCE_DIR}/`], { root });
+  if (!listed.ok) throw new Error(`cannot list ${REVOCATIONS_SOURCE_DIR}/ at ${String(sha).slice(0, 12)}: ${listed.error}`);
+  const files = [];
+  for (const line of listed.out.split("\n").filter(Boolean)) {
+    const [meta, rel] = line.split("\t");
+    const name = rel.slice(REVOCATIONS_SOURCE_DIR.length + 1);
+    if (!name.endsWith(".json")) continue;
+    if (meta.split(/\s+/)[1] !== "blob") throw new Error(`${rel} is not a file`);
+    files.push(name);
+  }
+  const revocations = [];
+  for (const name of files.sort()) {
+    const rel = `${REVOCATIONS_SOURCE_DIR}/${name}`;
+    const advisory = JSON.parse(blobAt({ root, ref: sha, path: rel }));
+    if (advisory === null || typeof advisory !== "object" || advisory.id !== name.slice(0, -".json".length) ||
+        typeof advisory.reason !== "string" || !Array.isArray(advisory.entries)) {
+      throw new Error(`${rel} is not an advisory named for its id with a reason and entries`);
+    }
+    for (const entry of advisory.entries) {
+      const out = {
+        kind: entry?.kind, value: entry?.value, id: advisory.id, severity: advisory.severity, action: advisory.action,
+        reason: advisory.reason.trim(),
+      };
+      if (advisory.advisory_url) out.advisory_url = advisory.advisory_url;
+      if (entry?.versions) out.versions = { ...entry.versions };
+      revocations.push(out);
+    }
+  }
+  revocations.sort((a, b) => (a.kind === b.kind ? (a.value < b.value ? -1 : a.value > b.value ? 1 : 0) : a.kind < b.kind ? -1 : 1));
+  return { $comment: REVOCATIONS_BANNER, signatures: [], signed: { schema: REVOCATIONS_SCHEMA, serial, revocations } };
+}
+
+/**
+ * The list's gate as root holds it. The prepare job's verdict gates: unless
+ * its list passed every check there (`readPrepared`'s `list`), root signs no
+ * new list. Root's own build decides the bytes (`rootListAt`, at D3's serial
+ * counted from git), held to its shape, to contract §0.7 and to SERVE-36's
+ * floor. Nothing here reads `registry/v1/revocations.json` on `main`, an
+ * unsigned regeneration compared by content (ROLL-12).
+ *
+ * @param {{root: string, sourceCommit: string, prepared: object|undefined, serial: number, head: object}} opts
+ */
+export function rootListGate({ root, sourceCommit, prepared, serial, head }) {
   const refused = (why, notes = []) => ({ ok: false, failures: [why], notes, candidate: null, bytes: null, serial });
   if (!prepared || typeof prepared.ok !== "boolean") {
-    return refused("the prepare job handed over no withdrawal list, so root has none to sign");
+    return refused("the prepare job handed over no withdrawal list and no verdict on its checks, so root signs no new list");
   }
   if (!prepared.ok) return { ...prepared, candidate: null, bytes: null, serial };
-  const shape = revocationsShapeProblem(prepared.candidate);
-  if (shape) return refused(shape, prepared.notes);
-  if (prepared.candidate.signed.serial !== serial) {
-    return refused(`the prepared withdrawal list states serial ${prepared.candidate.signed.serial}, and D3's count at the ` +
-      `Source-Commit is ${serial} (DEC-9); the serial is recounted where the key is, never taken from the artifact`, prepared.notes);
+  const notes = [...(prepared.notes ?? [])];
+  let candidate;
+  try { candidate = rootListAt({ root, sha: sourceCommit, serial }); } catch (e) {
+    return refused(`root cannot build the withdrawal list at the Source-Commit (${inertLine(e?.message ?? e)})`, notes);
   }
+  const shape = revocationsShapeProblem(candidate);
+  if (shape) return refused(inertLine(shape), notes);
+  const unholdable = ijsonProblems(candidate);
+  if (unholdable.length) return refused(`the withdrawal list ${inertLine(`${unholdable[0].path} carries ${unholdable[0].problem}`)} (contract §0.7)`, notes);
   let bytes;
-  try { bytes = stableStringify(prepared.candidate); } catch (e) { return refused(`the prepared withdrawal list has no canonical bytes (${inertLine(e?.message ?? e)})`, prepared.notes); }
+  try { bytes = stableStringify(candidate); } catch (e) { return refused(`the withdrawal list has no canonical bytes (${inertLine(e?.message ?? e)})`, notes); }
+  if (prepared.candidate) {
+    let same = false;
+    try { same = stableStringify(prepared.candidate) === bytes; } catch { same = false; }
+    if (!same) notes.push("the prepare job's withdrawal list is not root's build at the Source-Commit; root's own build is what is signed");
+  }
   const headDoc = head?.present ? head.documents.revocations : null;
   const headSerial = headDoc?.signed?.serial;
   if (Number.isSafeInteger(headSerial) && serial < headSerial) {
@@ -330,10 +383,10 @@ export function rootListGate({ prepared, serial, head }) {
       `the list's serial at the Source-Commit is ${serial} and \`signed\`'s head is ${headSerial} ` +
       `(SERVE-36). The daemon replaces its set on a strictly greater serial and may only add on an ` +
       `equal one, so a list that goes backwards is a list every armed client refuses.`,
-      prepared.notes,
+      notes,
     );
   }
-  return { ok: true, failures: [], notes: prepared.notes ?? [], candidate: prepared.candidate, bytes, serial };
+  return { ok: true, failures: [], notes, candidate, bytes, serial };
 }
 
 /**
@@ -967,7 +1020,7 @@ export function planSigning({
 
   let revocations;
   try {
-    revocations = rootListGate({ prepared: list, serial: serials.revocations, head });
+    revocations = rootListGate({ root, sourceCommit, prepared: list, serial: serials.revocations, head });
   } catch (e) {
     revocations = { ok: false, failures: [`the prepared withdrawal list could not be judged (${inertLine(e?.message ?? e)})`], notes: [], candidate: null, bytes: null, serial: serials.revocations };
   }

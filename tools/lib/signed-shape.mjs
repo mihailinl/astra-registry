@@ -108,6 +108,15 @@ const SEMVER_RE = new RegExp(SEMVER_PATTERN);
 /** Where advisories are written, one JSON file per advisory (tools/lib/revocations.mjs). */
 export const REVOCATIONS_SOURCE_DIR = "tools/revocations";
 
+/**
+ * The list's banner: outside `signed`, unauthenticated, and part of the bytes
+ * committed, so the key job that builds the list writes it too.
+ */
+export const REVOCATIONS_BANNER =
+  "GENERATED FILE — DO NOT EDIT. Source of truth: tools/revocations/<ADVISORY-ID>.json. " +
+  "Regenerate with `node tools/build-revocations.mjs`. Only the `signed` member is covered by " +
+  "the signatures below; nothing outside it is authenticated and nothing may be read out of it.";
+
 /** Where the generated, deployable list lands, on `main` unsigned and on `signed` signed. */
 export const REVOCATIONS_FILE = "registry/v1/revocations.json";
 

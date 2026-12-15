@@ -1849,7 +1849,11 @@ export async function run() {
       editJson(d, "revocations.json", (l) => { l.signed.serial += 5; });
       editJson(d, "plan.json", (p) => { p.list.serial += 5; });
     });
-    assertEqual(outcome(recount), "changed carry true", "a list at a serial root did not count was signed");
+    // The serial is root's count and the content root's build: a list the prepare job wrote at another serial changes neither.
+    assertEqual(outcome(recount), "changed changed true", "root did not sign its own build");
+    assertEqual(JSON.parse(recount.files[SIGNED_FILES.revocations]).signed.serial, serialsAt({ root: t.dir, sha: both }).revocations,
+      "the signed list is not at root's count");
+    assertEqual(recount.files[SIGNED_FILES.revocations], passed.files[SIGNED_FILES.revocations], "the prepare job's serial reached the signed bytes");
 
     // The withdrawal-only run (no verdict to read) signs the list from the artifact, and nothing else new.
     const hold = { outcome: "hold", answers: [], message: "TRUST-31's verdict read gave no answer for abc (404)" };

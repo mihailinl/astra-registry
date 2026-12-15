@@ -212,16 +212,61 @@ test("the withdrawal list is data from the prepare job: its verdict, its shape a
     Object.assign(l.signed.revocations[0], { kind: "version_range", value: "hello", versions: { introduced: "1.0.0", fixed: "1.2.0-rc.1" } });
   })).ok, true);
 
-  // Root's gate over it: D3's serial recounted, SERVE-36's floor, and a list that is not there.
+  // Root's gate is exercised over real git in the next test: it builds the
+  // list itself, and takes from the prepare job only its verdict.
+});
+
+/** A git tree holding the advisory ENTRY was built from, and what else a test writes. */
+function advisoryTree(extra = {}) {
+  const co = checkout();
+  const advisory = {
+    id: ENTRY.id, published: "2026-12-01", severity: ENTRY.severity, action: ENTRY.action, reason: `  ${ENTRY.reason}  `,
+    advisory_url: ENTRY.advisory_url, entries: [{ kind: ENTRY.kind, value: ENTRY.value }],
+  };
+  fs.mkdirSync(path.join(co.dir, "tools/revocations"), { recursive: true });
+  fs.writeFileSync(path.join(co.dir, `tools/revocations/${ENTRY.id}.json`), JSON.stringify(advisory));
+  fs.writeFileSync(path.join(co.dir, "tools/revocations/README.md"), "not an advisory\n");
+  for (const [rel, text] of Object.entries(extra)) fs.writeFileSync(path.join(co.dir, rel), text);
+  co.git("add", "-A");
+  co.git("commit", "-q", "-m", "an advisory");
+  return { ...co, sha: co.git("rev-parse", "HEAD").trim() };
+}
+
+test("the list's content is root's own build from tools/revocations/* at the Source-Commit; the prepare job's list is only its verdict", () => {
+  const t = advisoryTree();
   const read = readPrepared(artifact(), { sourceCommit: SHA }).list;
-  const gated = rootListGate({ prepared: read, serial: 3, head: { present: false } });
-  assert.equal(gated.ok, true, gated.failures.join("; "));
-  assert.equal(gated.bytes, stableStringify(unsignedList()), "the bytes root signs are the canonical bytes of what the prepare job built");
-  assert.match(rootListGate({ prepared: read, serial: 5, head: { present: false } }).failures[0], /states serial 3, and D3's count at the Source-Commit is 5/);
-  assert.match(rootListGate({ prepared: read, serial: 3, head: { present: true, documents: { revocations: { signed: { serial: 4 } } } } }).failures[0], /SERVE-36/);
-  assert.match(rootListGate({ prepared: undefined, serial: 3, head: { present: false } }).failures[0], /handed over no withdrawal list/);
-  // Handed past the reader with a bad shape, root's gate still refuses it.
-  assert.match(rootListGate({ prepared: { ...read, candidate: unsignedList(3, [{ ...ENTRY, kind: "x" }]) }, serial: 3, head: { present: false } }).failures[0], /has the kind "x"/);
+  const gate = (prepared, over = {}) => rootListGate({ root: t.dir, sourceCommit: t.sha, prepared, serial: 3, head: { present: false }, ...over });
+  const ok = gate(read);
+  assert.equal(ok.ok, true, ok.failures.join("; "));
+  // The banner and the trimmed reason are buildRevocations' bytes.
+  assert.equal(ok.bytes, stableStringify({ ...unsignedList(), $comment: ok.candidate.$comment }));
+  assert.match(ok.candidate.$comment, /^GENERATED FILE/);
+
+  // A prepare job that ADDS an entry (a publisher disabled with no advisory file) or DROPS one changes nothing root signs.
+  const added = { ...read, candidate: unsignedList(3, [ENTRY, { ...ENTRY, kind: "publisher_key", value: "someone-else" }]) };
+  const dropped = { ...read, candidate: unsignedList(3, []) };
+  for (const [what, prepared] of [["added", added], ["dropped", dropped]]) {
+    const r = gate(prepared);
+    assert.equal(r.bytes, ok.bytes, `an entry the prepare job ${what} reached the signed bytes`);
+    assert.ok(r.notes.some((n) => n.includes("is not root's build")), `the difference is not noted when the prepare job ${what} an entry`);
+  }
+  // The verdict gates: a list the prepare job's checks failed, or none at all, is no new list.
+  assert.match(gate({ ...read, ok: false, failures: ["MOD-41: the reason carries a link"], candidate: null }).failures[0], /MOD-41/);
+  assert.match(gate(undefined).failures[0], /handed over no withdrawal list/);
+  // SERVE-36's floor, against root's own count.
+  assert.match(gate(read, { head: { present: true, documents: { revocations: { signed: { serial: 4 } } } } }).failures[0], /SERVE-36/);
+  assert.equal(gate(read, { serial: 5 }).candidate.signed.serial, 5, "root's build is not at root's serial");
+
+  // An entry disappears only with its file; a file root cannot read is a refused list, never a guess.
+  const gone = advisoryTree();
+  gone.git("rm", "-q", `tools/revocations/${ENTRY.id}.json`);
+  gone.git("commit", "-q", "-m", "taken back");
+  const back = rootListGate({ root: gone.dir, sourceCommit: gone.git("rev-parse", "HEAD").trim(), prepared: read, serial: 4, head: { present: false } });
+  assert.deepEqual(back.candidate.signed.revocations, []);
+  const broken = advisoryTree({ "tools/revocations/ASTRA-2026-0003.json": "{ not json" });
+  assert.match(rootListGate({ root: broken.dir, sourceCommit: broken.sha, prepared: read, serial: 3, head: { present: false } }).failures[0], /cannot build the withdrawal list/);
+  const badKind = advisoryTree({ "tools/revocations/ASTRA-2026-0003.json": JSON.stringify({ id: "ASTRA-2026-0003", severity: "low", action: "warn", reason: "A fixture reason.", entries: [{ kind: "url", value: "x" }] }) });
+  assert.match(rootListGate({ root: badKind.dir, sourceCommit: badKind.sha, prepared: read, serial: 3, head: { present: false } }).failures[0], /has the kind "url"/);
 });
 
 test("what the prepare job wrote is printed inert: no workflow command, no second line", () => {

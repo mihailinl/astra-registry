@@ -11,8 +11,9 @@
 // unsigned withdrawal list, and the verdict of the checks on each, which
 // tools/signer/prepare.mjs built and ran in a job that holds no secret. It is
 // read as data (`readPrepared`, tools/signer/signed.mjs): a document is signed
-// only on its `pass`, the list is held to its shape and the catalogue to
-// SERVE-50's ceiling with root code alone, and the serials, trust.json and
+// only on its `pass`; the list's content is root's own build from
+// tools/revocations/* at the Source-Commit (`rootListAt`), held to its shape,
+// and the catalogue is held to SERVE-50's ceiling, with root code alone; and the serials, trust.json and
 // root.json come from git at the Source-Commit, trust.json held to the
 // compiled root keys. This file loads no check of its own beyond those
 // (contract 6.48.0's TRUST-31: the trust root is what this job loads). Pages

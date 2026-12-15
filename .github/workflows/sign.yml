@@ -137,8 +137,9 @@ jobs:
   # hands the `publish` job one artifact: the unsigned catalogue, the asset
   # files it names, the unsigned list, and a plan with each document's verdict.
   # Root code reads that as data (tools/signer/signed.mjs, `readPrepared`):
-  # it signs a document only on `pass`, holds the list to its shape, recounts
-  # the serials and stamps the times; trust.json and root.json never come from
+  # it signs a document only on `pass`, builds the list's content itself from
+  # tools/revocations/* at the run's commit (the prepare job's list is only its
+  # verdict), recounts the serials and stamps the times; trust.json and root.json never come from
   # it. A document that fails its checks is written as a plan that says so,
   # and this job still succeeds; the two are built apart, so each goes out
   # whatever the other does (D4).

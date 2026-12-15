@@ -427,7 +427,9 @@ function throwawaySigned(candidate) {
  * `build-index` run — must not be able to hold a withdrawal back.
  *
  * Built apart from the catalogue, so a catalogue that fails never takes the
- * list with it (D4); root recounts the serial and checks the shape again.
+ * list with it (D4). This gate's verdict is what the key job takes from it:
+ * the bytes it signs are its own build from the same files (`rootListAt`,
+ * tools/signer/signed.mjs), which a suite holds byte-equal to this one.
  *
  * @param {{root: string, serial: number, head: object}} opts
  */
