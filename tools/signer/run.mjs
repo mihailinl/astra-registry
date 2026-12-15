@@ -7,10 +7,15 @@
 //     node tools/signer/run.mjs --step commit --record record.json --tree dist/signed
 //
 // `--prepared` is the directory the `prepare` job's artifact was downloaded
-// into, outside the checkout: the unsigned catalogue and its assets, which
-// tools/signer/prepare.mjs built in a job that holds no secret. It is read as
-// data (`readPrepared`, tools/signer/signed.mjs); the withdrawal list, the
-// serials, trust.json and root.json come from git at the Source-Commit. Pages
+// into, outside the checkout: the unsigned catalogue and its assets, the
+// unsigned withdrawal list, and the verdict of the checks on each, which
+// tools/signer/prepare.mjs built and ran in a job that holds no secret. It is
+// read as data (`readPrepared`, tools/signer/signed.mjs): a document is signed
+// only on its `pass`, the list is held to its shape and the catalogue to
+// SERVE-50's ceiling with root code alone, and the serials, trust.json and
+// root.json come from git at the Source-Commit, trust.json held to the
+// compiled root keys. This file loads no check of its own beyond those
+// (contract 6.48.0's TRUST-31: the trust root is what this job loads). Pages
 // is assembled by tools/signer/prepare.mjs's `--step pages`, in the `pages`
 // job, which holds no key either.
 //
@@ -56,7 +61,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { cleanEnv } from "../lib/git-env.mjs";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { TRUST_SCHEMA, indexSignersFromEnv, publicKeyFromBase64, verifyEnvelope } from "../../bot/lib/sign.mjs";
 import { compiledRootKeys } from "../../bot/lib/roots.mjs";
@@ -64,8 +69,9 @@ import { TEST_ROOTS, loadTestRoot } from "../lib/test-keys.mjs";
 import { signIndex } from "../../bot/sign-index.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
 import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
-import { validate as validateSchema } from "../lib/jsonschema.mjs";
-import { REPO_ROOT } from "../lib/sources.mjs";
+import {
+  ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, SERVE_50_MAX_INDEX_BYTES, indexBudgetText,
+} from "../lib/signed-shape.mjs";
 // One spelling of the trailer grammar and of the receipt's name, shared with
 // SERVE-90's check (tools/served-set/provenance.mjs) through trailers.mjs.
 import { receiptName, trailersOf } from "./trailers.mjs";
@@ -74,18 +80,16 @@ import {
   DOCUMENT_DOMAINS, keyPlan, readDelegationTimes, refusesDroppedKey, retirementRecordAt, trustAtCommit,
 } from "./key-window.mjs";
 import {
-  SIGNED_BRANCH, SIGNED_FILES, carryAlert, copiesAt, fetchSignedHead, indexSizeVerdict, maxIndexBytes, planSigning,
-  inertLine, readPrepared, readTree, recordStringProblems, resignAfterHoursFor,
+  SIGNED_BRANCH, SIGNED_FILES, assetNameProblem, carryAlert, copiesAt, fetchSignedHead, headAssetFiles, indexSizeVerdict, maxIndexBytes,
+  planSigning, inertLine, readPrepared, readTree, recordStringProblems, resignAfterHoursFor,
 } from "./signed.mjs";
 import { askVerdicts, fetchVerdict, verdictHold } from "./verdict-read.mjs";
-import { budgetLine, budgetWarning, indexBudget } from "../lib/index-budget.mjs";
-import { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, assetFilesFor } from "../lib/catalogue-assets.mjs";
 
-/** SERVE-50: the service and every client refuse a catalogue over this many bytes. Root's own bound on the cap. */
-export const SERVE_50_MAX_INDEX_BYTES = 1_048_576;
+/** This checkout, the one the deployment rule approved: where the signer runs from, never the tree it signs. */
+const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
-/** The catalogue's schema, which the signed catalogue is checked against (`indexSchemaProblem`). */
-export const INDEX_SCHEMA_PATH = "schema/index-v1.json";
+/** SERVE-50's number, root's own bound on the cap; spelt in tools/lib/signed-shape.mjs. */
+export { SERVE_50_MAX_INDEX_BYTES };
 
 /** D2's four trailers, in the order they are written. */
 export const SIGNER_TRAILER = "sign.yml";
@@ -100,14 +104,15 @@ export const CODES = {
   pushRace: "SIGNER_PUSH_RACE",
   siteRender: "SIGNER_SITE_RENDER_FAILED",
   // The catalogue this run published GREW and is past 75% of max_index_bytes
-  // (tools/lib/index-budget.mjs). A page, because from contract 3.0.0 no
+  // (tools/lib/signed-shape.mjs's line; tools/lib/index-budget.mjs says why). A page, because from contract 3.0.0 no
   // moderator reads a listing before it is signed, and SERVE-49's carry is the
   // next thing anybody would otherwise hear.
   nearCap: "SIGNER_INDEX_NEAR_CAP",
-  // BOT-109 (contract 6.28.0/6.29.0): a catalogue whose `icon`/`readme_file`
-  // members name files this run cannot write as stated — over a cap, over the
-  // 32 MiB total, or bytes that are not the member's. SERVE-115 would refuse
-  // the whole `signed` commit, so the catalogue is carried or nothing commits.
+  // BOT-109 and TRUST-49: an asset file this run would commit whose bytes are
+  // not the sha256 its name is, or a head whose asset files cannot be read.
+  // SERVE-115 would refuse the whole `signed` commit, so nothing commits. (A
+  // catalogue naming files over a cap or missing is the prepare job's check,
+  // and its catalogue is carried.)
   assets: "SIGNER_ASSET_REFUSED",
 };
 
@@ -126,29 +131,6 @@ function signDocument({ name, candidate, signers, now }) {
   return name === "index"
     ? signIndex(candidate, { signers, issuedAt })
     : signRevocations(candidate, { signers, issuedAt });
-}
-
-/**
- * Why a signed catalogue does not validate against `schema/index-v1.json`
- * (tools/lib/jsonschema.mjs), or null.
- *
- * The schema is read from beside this module, by literal path, never from the
- * tree under test, as every schema a gate holds a record to is (`loadSchemas`,
- * tools/lib/sources.mjs): the tree a catalogue comes from does not get to
- * supply the rule it is judged by. In the `publish` job that file IS the
- * Source-Commit's: the job checks out `github.sha` and refuses to sign from a
- * checkout holding anything else (`git status --porcelain --ignored`).
- */
-export function indexSchemaProblem({ doc, schemaFile = path.join(REPO_ROOT, INDEX_SCHEMA_PATH) }) {
-  let schema;
-  try { schema = JSON.parse(fs.readFileSync(schemaFile, "utf8")); } catch { schema = null; }
-  if (!schema || typeof schema !== "object") {
-    return `${INDEX_SCHEMA_PATH} is not readable JSON, so the catalogue cannot be checked against it`;
-  }
-  const errors = validateSchema(schema, doc);
-  if (!errors.length) return null;
-  return `the signed catalogue does not validate against ${INDEX_SCHEMA_PATH} (${errors.length} problem(s); first: ` +
-    `${errors.slice(0, 3).map((e) => `${e.path} ${e.message}`).join("; ")})`;
 }
 
 /**
@@ -173,9 +155,10 @@ export function indexSchemaProblem({ doc, schemaFile = path.join(REPO_ROOT, INDE
  * @param {object|null} [o.verdict]  `askVerdicts`' answer (verdict-read.mjs). Null or
  *   `live` signs as before; `hold` signs the withdrawal list alone and keeps
  *   everything else at `signed`'s head; `refuse` is never planned
- * @param {object} o.prepared  the prepare job's catalogue: `readPrepared`'s
- *   answer (signed.mjs), or plan.mjs's `catalogueGate` in a suite. Read as
- *   data; never the withdrawal list, a serial root does not recount, or a time
+ * @param {object} o.prepared  the prepare job's catalogue and, as its `list`,
+ *   its withdrawal list: `readPrepared`'s answer (signed.mjs), or
+ *   prepare.mjs's `prepareDocuments` in a suite. Read as data; never a serial
+ *   root does not recount, or a time
  * @param {{key_id: string, publicKey: import("node:crypto").KeyObject}[]} [o.rootKeys]  what the
  *   trust.json must be signed by: the compiled roots (bot/lib/roots.mjs); a `--test-key` run and
  *   the suites pass the TEST roots (`testRootKeys`)
@@ -249,6 +232,7 @@ export async function signRun({
     head,
     now,
     catalogue: prepared,
+    list: prepared.list,
     resignAfterHours,
     carryCatalogueAllowed: keys.carryCatalogueAllowed,
     hold,
@@ -323,23 +307,9 @@ export async function signRun({
     // or blocked, and never a run that takes the other document down with it
     // (contract 6.48.0's review: the withdrawal list always goes out).
     const signOne = () => {
-      // BOT-109, before a key is touched: the files the candidate's members
-      // name, from the generator's own read of plugins/**. A candidate that
-      // names one it cannot write as stated is carried like any other
-      // catalogue this run may not publish (D4), and the list still commits.
-      if (name === "index") {
-        const made = assetFilesFor(decided.candidate, (a) => plan.gates.index.assets?.get(a.rel) ?? null);
-        if (made.problems.length) {
-          carryOrBlock(
-            `the catalogue names asset files that cannot be written as its members state (BOT-109): ` +
-              made.problems.slice(0, 3).join("; "),
-            [CODES.assets],
-          );
-          return;
-        }
-      }
-
-      // `changed` or `resign`: this run signs it, if a key may.
+      // `changed` or `resign`: this run signs it, if a key may. Whether the
+      // asset files its members name are there, within their caps, is the
+      // prepare job's check (BOT-109), in the verdict `readPrepared` read.
       const signers = keys[name].signers;
       if (signers.length === 0) {
         carryOrBlock(keys[name].refused ?? "no index key may sign this document", [CODES.noKey]);
@@ -381,14 +351,10 @@ export async function signRun({
           carryOrBlock(size.message);
           return;
         }
-        // Contract 6.48.0: the catalogue was shaped by the prepare job, which
-        // is not root, so root holds the signed document to the schema before
-        // it is committed.
-        const schemaProblem = indexSchemaProblem({ doc: signed });
-        if (schemaProblem) {
-          carryOrBlock(schemaProblem);
-          return;
-        }
+        // The schema is the prepare job's check, on the catalogue signed with
+        // a throwaway key (tools/signer/prepare.mjs): its verdict was `pass`,
+        // and `readPrepared` held the envelope, the serial and every value to
+        // what root can sign. The size ceiling above is root's own.
       }
 
       documents[name] = {
@@ -436,54 +402,69 @@ export async function signRun({
   // BOT-109: the asset files of the catalogue this commit carries, whatever
   // its decision, because a `signed` commit is a fresh tree of exactly what is
   // listed here (`buildSignedCommit`) and SERVE-115 refuses a commit whose
-  // catalogue names a file it does not hold. A signed candidate's files come
-  // from the generator's read (checked above); a carried or unchanged
-  // catalogue's from the `signed` head it was published in. Exactly the named
-  // set, each held to its member, and the total to 6.29.0's cap.
+  // catalogue names a file it does not hold. A signed candidate's files are
+  // the prepare job's (checked there against the members, and here against
+  // their names by `readPrepared`); a carried or unchanged catalogue's are the
+  // `signed` head's own directory, the files it was published with. Every
+  // file is held once more to its name, its sha256, as it is committed.
   let assetFiles = {};
   if (documents.index?.doc) {
-    const fromHead = (a) => (head?.present && head.sha ? blobRawAt({ root, ref: head.sha, path: a.rel }) : null);
-    const made = assetFilesFor(documents.index.doc, (a) => plan.gates.index.assets?.get(a.rel) ?? fromHead(a));
-    if (made.problems.length) {
+    const fromArtifact = documents.index.decision === "changed" || documents.index.decision === "resign";
+    try {
+      assetFiles = fromArtifact
+        ? Object.fromEntries(plan.gates.index.assets ?? [])
+        : (head?.present && head.sha ? headAssetFiles({ root, sha: head.sha }) : {});
+    } catch (e) {
+      assetFiles = null;
       codes.push(CODES.assets);
-      for (const problem of made.problems.slice(0, 8)) {
-        refusals.push(
-          `BLOCKED ${ASSETS_DIR}/: ${problem} (BOT-109). SERVE-115 refuses a \`signed\` commit whose catalogue names ` +
-          "a file it does not hold as stated, so the run commits nothing.",
-        );
-      }
-    } else {
-      assetFiles = made.files;
-      if (made.count) {
-        notes.push(
-          `${made.count} asset file(s) beside the catalogue, ${made.total} of the ${ASSETS_TOTAL_MAX_BYTES} bytes ` +
-            "one catalogue may name (BOT-109, contract 6.29.0)",
-        );
-      }
+      refusals.push(`BLOCKED ${ASSETS_DIR}/: ${inertLine(e?.message ?? e)} (BOT-109), so the run commits nothing.`);
     }
+    const misnamed = Object.entries(assetFiles ?? {}).filter(([rel, bytes]) => assetNameProblem(rel, bytes)).map(([rel]) => rel);
+    if (misnamed.length) {
+      codes.push(CODES.assets);
+      for (const rel of misnamed.slice(0, 8)) {
+        refusals.push(`BLOCKED ${rel}: its bytes are not the sha256 its name is (TRUST-49). SERVE-115 refuses a \`signed\` ` +
+          "commit holding such a file, so the run commits nothing.");
+      }
+      assetFiles = null;
+    }
+    const held = Object.values(assetFiles ?? {});
+    if (held.length) {
+      notes.push(
+        `${held.length} asset file(s) beside the catalogue, ${held.reduce((n, b) => n + b.length, 0)} of the ` +
+          `${ASSETS_TOTAL_MAX_BYTES} bytes one catalogue may name (BOT-109, contract 6.29.0)`,
+      );
+    }
+    assetFiles ??= {};
   }
 
-  // The early word before SERVE-49 (tools/lib/index-budget.mjs), over the
-  // catalogue this run leaves served, whatever its decision: signed now,
-  // carried, or unchanged. A note every run, so the number is in every log; a
-  // warning every run while it is past the line; and a page only when the
-  // served catalogue GREW against `signed`'s head, in signed bytes. That one
-  // comparison is the whole rule: a carry and an `unchanged` re-commit are the
-  // head's own bytes and can never page, and a release that shrinks a listing
-  // is the fix working — paging for any of them, every hour, would teach the
-  // reader that the page means nothing.
+  // The early word before SERVE-49, over the catalogue this run leaves
+  // served, whatever its decision: signed now, carried, or unchanged. A note
+  // every run, so the number is in every log; a warning every run while it is
+  // past the line; and a page only when the served catalogue GREW against
+  // `signed`'s head, in signed bytes. That one comparison is the whole rule: a
+  // carry and an `unchanged` re-commit are the head's own bytes and can never
+  // page, and a release that shrinks a listing is the fix working — paging for
+  // any of them, every hour, would teach the reader that the page means
+  // nothing. The line is root's arithmetic (tools/lib/signed-shape.mjs); which
+  // listings weigh most is the prepare job's reading, quoted when this run
+  // signs the catalogue it prepared.
   const warnings = [];
   for (const h of plan.held) warnings.push(`held, not published: ${h}. ${hold}`);
   const served = documents.index;
   if (typeof served?.bytes === "string" && served.doc) {
-    const budget = indexBudget({ bytes: Buffer.byteLength(served.bytes, "utf8"), cap, doc: served.doc });
-    notes.push(budgetLine(budget, "the signed catalogue"));
+    const bytes = Buffer.byteLength(served.bytes, "utf8");
+    const fromArtifact = served.decision === "changed" || served.decision === "resign";
+    const budget = indexBudgetText({
+      bytes, cap, what: "the signed catalogue", largest: fromArtifact ? plan.gates.index.largest ?? null : null,
+    });
+    notes.push(budget.note);
     if (budget.near) {
-      warnings.push(budgetWarning(budget, "the signed catalogue"));
+      warnings.push(budget.warning);
       const headBytes = head?.present && typeof head.bytes?.index === "string"
         ? Buffer.byteLength(head.bytes.index, "utf8")
         : null;
-      if (headBytes === null || budget.bytes > headBytes) {
+      if (headBytes === null || bytes > headBytes) {
         codes.push(CODES.nearCap);
       }
     }
@@ -1032,15 +1013,18 @@ export function readSignedTree(tree) {
     files[rel] = fs.readFileSync(file, "utf8");
   }
   if (problems.length) return { files: {}, problems };
+  // The asset files the signing step wrote, each held once more to its name
+  // (TRUST-49), with root code alone: which files the catalogue names is the
+  // prepare job's check, and the signing step wrote exactly the set it chose.
   const written = readTree(path.join(tree, ASSETS_DIR));
-  const assets = assetFilesFor(JSON.parse(files[SIGNED_FILES.index]), (a) => written[a.rel.slice(ASSETS_DIR.length + 1)] ?? null);
-  problems.push(...assets.problems.map((p) => `${p} (BOT-109)`));
-  for (const n of Object.keys(written)) {
-    if (!Object.hasOwn(assets.files, `${ASSETS_DIR}/${n}`)) {
-      problems.push(`${ASSETS_DIR}/${n} is in the signed tree and the catalogue names no such file`);
-    }
+  const assets = {};
+  for (const [n, bytes] of Object.entries(written)) {
+    const rel = `${ASSETS_DIR}/${n}`;
+    const why = assetNameProblem(rel, bytes);
+    if (why) problems.push(`${why} (BOT-109)`);
+    else assets[rel] = bytes;
   }
-  return problems.length ? { files: {}, problems } : { files: { ...files, ...assets.files }, problems };
+  return problems.length ? { files: {}, problems } : { files: { ...files, ...assets }, problems };
 }
 
 function stepCommit(args) {

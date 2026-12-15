@@ -147,6 +147,7 @@
     "tools/lib/revocations.mjs",
     "tools/lib/schema-patterns.mjs",
     "tools/lib/semver.mjs",
+    "tools/lib/signed-shape.mjs",
     "tools/lib/sources.mjs",
     "tools/lib/tags.mjs",
     "tools/lib/test-keys.mjs",

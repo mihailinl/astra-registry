@@ -49,7 +49,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { stableStringify } from "./lib/canonical.mjs";
-import { OUTPUT_FILE } from "./lib/revocations.mjs";
+import { REVOCATIONS_FILE as OUTPUT_FILE } from "./lib/signed-shape.mjs";
 import {
   REVOCATIONS_SCHEMA,
   REVOCATION_TTL_DAYS,

@@ -38,8 +38,13 @@
 // function of the bytes it is handed, so both readers and the suite get the same
 // answer from the same catalogue.
 
+// The early-warning percentage and its line are the key-holding job's too (it
+// pages when the catalogue it publishes grew past it), so they live in
+// tools/lib/signed-shape.mjs, which that job loads (contract 6.48.0's TRUST-31).
+import { INDEX_WARN_PERCENT, indexBudgetText, indexWarnLine } from "./signed-shape.mjs";
+
 /** Percent of `max_index_bytes` at which the catalogue is called near its cap. */
-export const WARN_PERCENT = 75;
+export const WARN_PERCENT = INDEX_WARN_PERCENT;
 
 /**
  * Percent of `max_index_bytes` at which the generator stops inlining READMEs
@@ -59,16 +64,8 @@ export const NAMED_LISTINGS = 3;
 
 const DATA_URI = /^data:([^;,]+);base64,([A-Za-z0-9+/]*={0,2})$/;
 
-/**
- * The first byte count the warning fires at: WARN_PERCENT of the cap, rounded
- * UP, so a catalogue one byte under three quarters is under the line on any cap.
- *
- * @param {number} cap
- */
-export function warnLine(cap) {
-  if (!Number.isSafeInteger(cap) || cap <= 0) throw new Error(`the cap is ${JSON.stringify(cap)}, not a positive integer`);
-  return Math.ceil((cap * WARN_PERCENT) / 100);
-}
+/** The first byte count the warning fires at: WARN_PERCENT of the cap, rounded UP (`indexWarnLine`). */
+export const warnLine = indexWarnLine;
 
 /**
  * The byte count at which READMEs leave the catalogue: OMIT_README_PERCENT of
@@ -167,10 +164,19 @@ export function indexBudget({ bytes, cap, doc }) {
 
 const n = (x) => String(x).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
-/** One line for every run: where the catalogue stands. */
+/** One line for every run: where the catalogue stands (the wording is `indexBudgetText`'s). */
 export function budgetLine(b, what = "the catalogue") {
-  return `${what} is ${n(b.bytes)} of ${n(b.cap)} bytes (${b.percent}%); ` +
-    `the early warning is at ${n(b.line)} (${WARN_PERCENT}%) and SERVE-49 refuses over ${n(b.cap)}`;
+  return indexBudgetText({ bytes: b.bytes, cap: b.cap, what }).note;
+}
+
+/** The three heaviest listings and their icons, as the warning names them, heaviest first. */
+export function largestLine(b) {
+  return b.largest.map((l) => {
+    const icon = l.icon_media
+      ? `icon ${n(l.icon_bytes)} bytes ${l.icon_media}, ${n(l.icon_inlined)} inlined`
+      : "no inlined icon";
+    return `${l.id} ${n(l.bytes)} bytes (${icon}; README ${n(l.readme_bytes)})`;
+  }).join("; ");
 }
 
 /**
@@ -178,19 +184,5 @@ export function budgetLine(b, what = "the catalogue") {
  * do — in that order, because the reader who acts on it needs the names first.
  */
 export function budgetWarning(b, what = "the catalogue") {
-  const named = b.largest.map((l) => {
-    const icon = l.icon_media
-      ? `icon ${n(l.icon_bytes)} bytes ${l.icon_media}, ${n(l.icon_inlined)} inlined`
-      : "no inlined icon";
-    return `${l.id} ${n(l.bytes)} bytes (${icon}; README ${n(l.readme_bytes)})`;
-  });
-  return (
-    `INDEX BUDGET: ${what} is ${n(b.bytes)} bytes, ${b.percent}% of the ${n(b.cap)} max_index_bytes in ` +
-    `policy/limits.json, past the ${WARN_PERCENT}% early warning at ${n(b.line)}. Over the cap the signer ` +
-    `carries the served catalogue and nothing new publishes (SERVE-49). Largest listings: ` +
-    `${named.join("; ") || "none"}. The fix is icons and READMEs out of the catalogue as URL + SHA-256 ` +
-    `pairs (ops notes/coordinator/index-budget.md); until then, an author re-exporting an icon at ` +
-    `128x128 WebP is what moves this number. Raising the cap is not a fix: SERVE-50 and every new ` +
-    `client hold the same number.`
-  );
+  return indexBudgetText({ bytes: b.bytes, cap: b.cap, what, largest: largestLine(b) }).warning;
 }

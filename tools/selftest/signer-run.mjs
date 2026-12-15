@@ -42,16 +42,17 @@ import { REPO_ROOT } from "../lib/sources.mjs";
 import { loadTestRoot } from "../testkeys/regenerate.mjs";
 import { signIndex } from "../../bot/sign-index.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
+import { buildRevocations } from "../lib/revocations.mjs";
 import { REVOCATIONS_SCHEMA, TRUST_SCHEMA, signEnvelope } from "../../bot/lib/sign.mjs";
 import { RETIREMENTS_PATH, RETIREMENTS_SCHEMA, WINDOW_EXEMPT_KEY_IDS } from "../signer/key-window.mjs";
 import {
-  RESIGN_AFTER_HOURS, RESIGN_HOURS_BY_EVENT, SIGNED_FILES, catalogueGate, fetchSignedHead, planRun, serialsAt, readmeLossNote, withholdGainedMembers, withholdReadmeLoss, withheldNote,
+  RESIGN_AFTER_HOURS, RESIGN_HOURS_BY_EVENT, SIGNED_FILES, catalogueGate, fetchSignedHead, indexSchemaProblem, planRun, serialsAt, readmeLossNote, withholdGainedMembers, withholdReadmeLoss, withheldNote,
 } from "../signer/plan.mjs";
 import { trailersOf } from "../served-set/provenance.mjs";
 import { headAssetFiles } from "../signer/pages.mjs";
 import { buildSignedCommit, commitMessage, pushSigned, readSignedTree, signRun as signRoot, testRootKeys, writeTree } from "../signer/run.mjs";
 // The catalogue is built by the prepare job and signed by root code (contract 6.48.0); the suite runs both in one process.
-import { prepareAndSign, writePrepared } from "../signer/prepare.mjs";
+import { prepareAndSign, prepareDocuments, prepareList, writePrepared } from "../signer/prepare.mjs";
 import { readPrepared } from "../signer/signed.mjs";
 import { test, assert, assertEqual, assertCatalogueLayout, tmp } from "./harness.mjs";
 
@@ -1402,16 +1403,16 @@ export async function run() {
     assertEqual(Object.keys(pages).sort().join(" "), named.join(" "), "Pages would not serve exactly the head's asset files");
     for (const rel of named) assertEqual(pages[rel].equals(read.files[rel]), true, `Pages would serve other bytes for ${rel}`);
 
-    // The commit step holds the tree to the catalogue once more.
+    // The commit step holds every file to its name once more, with root code
+    // alone (TRUST-49). Which files the catalogue names is the prepare job's
+    // check, before signing (`catalogueGate`, BOT-109).
     const victim = path.join(out, named[0]);
     const bytes = fs.readFileSync(victim);
-    fs.rmSync(victim);
-    assert(readSignedTree(out).problems.some((p) => p.includes("no bytes")), "a missing asset file reached the commit");
     fs.writeFileSync(victim, Buffer.concat([bytes, Buffer.from("x")]));
-    assert(readSignedTree(out).problems.some((p) => p.includes("bytes and its member says")), "an altered asset file reached the commit");
+    assert(readSignedTree(out).problems.some((p) => p.includes("not the sha256 its name is")), "an altered asset file reached the commit");
     fs.writeFileSync(victim, bytes);
-    fs.writeFileSync(path.join(out, ASSETS_DIR, `${"0".repeat(64)}.png`), bytes);
-    assert(readSignedTree(out).problems.some((p) => p.includes("names no such file")), "a file nothing names reached the commit");
+    fs.writeFileSync(path.join(out, ASSETS_DIR, "icon.png"), bytes);
+    assert(readSignedTree(out).problems.some((p) => p.includes("is not registry/v1/assets/<sha256>")), "a file under no sha256 name reached the commit");
   });
 
   await test("BOT-109: a carried catalogue's asset files come from the `signed` head it was published in, and a head without them commits nothing", async () => {
@@ -1451,12 +1452,23 @@ export async function run() {
     assertEqual(Object.keys(record.files).filter((f) => f.startsWith(`${ASSETS_DIR}/`)).sort().join(" "), named.join(" "),
       "the commit holds files the carried catalogue does not name (the new icon), or lacks one it does");
 
-    // The same carry over a head commit that does not hold the files: SERVE-115
-    // would refuse the commit, so the run makes none — the list waits too.
-    const broken = await carry(first);
-    assertEqual(broken.commit, false, "a commit whose catalogue names files it does not hold was made");
-    assert(broken.codes.includes("SIGNER_ASSET_REFUSED"), `the refusal's code: ${broken.codes.join(" ")}`);
-    assert(broken.refusals.some((r) => r.includes("BOT-109") && r.includes("SERVE-115")), broken.refusals.join(" | "));
+    // The same carry over a head commit that does not hold the files: root
+    // copies what that head holds, and no more. Whether a head's catalogue
+    // names files it lacks is not a question root code reads the catalogue
+    // for (contract 6.48.0's TRUST-31: the asset checks run in the prepare
+    // job); SERVE-115 refuses such a commit at the service, and the head the
+    // signer itself made always holds them.
+    const bare = await carry(first);
+    assertEqual(Object.keys(bare.files).filter((f) => f.startsWith(`${ASSETS_DIR}/`)).join(" "), "",
+      "root wrote asset files the head it carries from does not hold");
+    // A head whose directory holds a file under a name that is not its sha256 commits nothing.
+    const bentSha = buildSignedCommit({
+      root: t.dir, files: { ...headFiles, [`${ASSETS_DIR}/${"0".repeat(64)}.png`]: oldPng }, parent: null, message: "bent head\n",
+    });
+    const bent = await carry(bentSha);
+    assertEqual(bent.commit, false, "a commit holding a file whose bytes are not its name was made");
+    assert(bent.codes.includes("SIGNER_ASSET_REFUSED"), `the refusal's code: ${bent.codes.join(" ")}`);
+    assert(bent.refusals.some((r) => r.includes("TRUST-49") && r.includes("SERVE-115")), bent.refusals.join(" | "));
   });
 
   await test("BOT-109 and 6.29.0: a file over its cap, a total over 32 MiB and a malformed member are refused before any file is read", () => {
@@ -1615,7 +1627,7 @@ export async function run() {
       `no gain note: ${gate.notes.join(" | ")}`);
   });
 
-  await test("6.48.0: root builds the list, keeps the head's entries in a withdrawal-only run, and recounts the catalogue's serial", async () => {
+  await test("6.48.0: the prepare job builds the list, root keeps the head's entries in a withdrawal-only run, and recounts the catalogue's serial", async () => {
     // The two checks root code adds over the prepare job's artifact, through
     // the signer itself: a withdrawal-only run signs no list that drops an
     // entry the served list holds, and a catalogue whose serial is not D3's
@@ -1667,7 +1679,7 @@ export async function run() {
     // The withdrawal list must always go out. Each catalogue below reaches
     // signRun past readPrepared (as a bent prepare job's catalogueGate would
     // hand it in a suite), and each is carried at the head while the list,
-    // which root builds itself, commits.
+    // which the prepare job builds apart, commits.
     const t = makeTree("split-unsignable");
     t.addListing("dice-roller");
     const first = t.commit("a listing");
@@ -1682,7 +1694,8 @@ export async function run() {
     const both = t.commit("a second listing and an advisory");
     const opts = { root: t.dir, sourceCommit: both, head, now: "2026-09-19T02:00:00Z",
       available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) };
-    const gate = await catalogueGate({ root: t.dir, serial: serialsAt({ root: t.dir, sha: both }).index, head, limit: 1048576 });
+    const gate = { ...await catalogueGate({ root: t.dir, serial: serialsAt({ root: t.dir, sha: both }).index, head, limit: 1048576 }),
+      list: prepareList({ root: t.dir, sourceCommit: both, head }) };
     const bend = (signed) => ({ ...gate, candidate: { ...gate.candidate, signed: { ...gate.candidate.signed, ...signed } } });
     const carried = async (what, prepared, extra = {}) => {
       let r;
@@ -1728,7 +1741,8 @@ export async function run() {
     };
 
     // A gate stubbed to throw on every read of the candidate.
-    const stub = { ok: true, failures: [], notes: [], assets: new Map(), serial, get candidate() { throw new Error("the stub throws"); } };
+    const list = prepareList({ root: t.dir, sourceCommit: advisoryOnly, head });
+    const stub = { ok: true, failures: [], notes: [], assets: new Map(), serial, list, get candidate() { throw new Error("the stub throws"); } };
     let thrown = null;
     let r;
     try { r = await signPrepared({ ...opts, prepared: stub }); } catch (e) { thrown = e.message; }
@@ -1738,14 +1752,141 @@ export async function run() {
 
     // A null listing, written as the prepare job writes it and read back as root reads it.
     const gate = await catalogueGate({ root: t.dir, serial, head, limit: 1048576 });
-    const nulled = { ...gate, candidate: { ...gate.candidate, signed: { ...gate.candidate.signed, plugins: [...gate.candidate.signed.plugins, null] } } };
+    const nulled = { ...gate, list, candidate: { ...gate.candidate, signed: { ...gate.candidate.signed, plugins: [...gate.candidate.signed.plugins, null] } } };
     const dir = path.join(tmp, "split-null-listing", "prepared");
-    writePrepared(dir, { sourceCommit: advisoryOnly, gate: nulled });
+    writePrepared(dir, { sourceCommit: advisoryOnly, gate: nulled, list });
     const read = readPrepared(dir, { sourceCommit: advisoryOnly });
     assertEqual(read.ok, false, "a null listing read as a catalogue");
     listGoesOut("a null listing through the artifact", await signPrepared({ ...opts, prepared: read }));
     // And handed past the reader, straight to the signer: carried, never thrown.
     listGoesOut("a null listing past the reader", await signPrepared({ ...opts, prepared: nulled }));
+  });
+
+  await test("the split changes no signed byte: what root commits is the generators' output, signed, through the artifact or in one process", async () => {
+    // The checks and the list's build left the key job (contract 6.48.0's
+    // TRUST-31); what a client is served must not move by a byte. The
+    // catalogue and the list root commits are exactly build-index's and
+    // revocations.mjs's documents signed by bot/sign-index.mjs and
+    // tools/sign-revocations.mjs, and the artifact round trip (writePrepared,
+    // then readPrepared, as sign.yml's two jobs hand it over) changes nothing.
+    const t = presentationTree("bytes-unchanged", { trustKeys: [BOOTSTRAP] });
+    t.write("tools/revocations/ASTRA-2026-0001.json", advisory("ASTRA-2026-0001", "raster-plugin"));
+    const sourceCommit = t.commit("three listings with pictures, and an advisory");
+    const now = "2026-09-19T00:00:00Z";
+    const opts = { root: t.dir, sourceCommit, head: { present: false }, now, available: [signerFor(BOOTSTRAP)] };
+    const inProcess = await signRun(opts);
+    assertEqual(inProcess.commit, true, `the run did not commit: ${inProcess.refusals.join(" | ")}`);
+    const serials = serialsAt({ root: t.dir, sha: sourceCommit });
+    const issuedAt = new Date(now);
+    const built = buildCatalogue({ root: t.dir, serial: serials.index });
+    assertEqual(inProcess.files[SIGNED_FILES.index],
+      catalogueStringify(signIndex(built.doc, { signer: signerFor(BOOTSTRAP), issuedAt })), "the catalogue's bytes moved");
+    assertEqual(inProcess.files[SIGNED_FILES.revocations],
+      stableStringify(signRevocations(buildRevocations({ root: t.dir, serial: serials.revocations }), { signer: signerFor(BOOTSTRAP), issuedAt })),
+      "the withdrawal list's bytes moved");
+    for (const [rel, bytes] of built.assets) assertEqual(inProcess.files[rel]?.equals(bytes), true, `${rel} moved`);
+
+    const dir = path.join(tmp, "bytes-unchanged-artifact");
+    const documents = await prepareDocuments({ root: t.dir, sourceCommit, head: { present: false }, limit: 1048576 });
+    writePrepared(dir, { sourceCommit, gate: documents, list: documents.list });
+    const viaArtifact = await signPrepared({ ...opts, prepared: readPrepared(dir, { sourceCommit }) });
+    assertEqual(Object.keys(viaArtifact.files).sort().join(" "), Object.keys(inProcess.files).sort().join(" "), "the artifact changed which files commit");
+    for (const [rel, bytes] of Object.entries(inProcess.files)) {
+      assertEqual(Buffer.from(viaArtifact.files[rel]).equals(Buffer.from(bytes)), true, `${rel} differs through the artifact`);
+    }
+  });
+
+  await test("the key job signs a document only on the prepare job's pass: a verdict missing or failed, a malformed list, each refuses that document alone", async () => {
+    const t = makeTree("verdicts");
+    t.addListing("dice-roller");
+    const first = t.commit("a listing");
+    const issuedAt = new Date("2026-09-19T00:00:00Z");
+    const head = headFrom({
+      index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+      revocations: signRevocations({ signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } }, { signer: signerFor(KEY_A), issuedAt }),
+      trust: trustDelegating([KEY_A]), sha: first,
+    });
+    t.addListing("second-plugin");
+    t.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+    const both = t.commit("a second listing and an advisory");
+    const opts = { root: t.dir, sourceCommit: both, head, now: "2026-09-19T02:00:00Z",
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) };
+    const documents = await prepareDocuments({ root: t.dir, sourceCommit: both, head, limit: 1048576 });
+    const through = async (name, edit) => {
+      const dir = path.join(tmp, `verdicts-${name}`);
+      writePrepared(dir, { sourceCommit: both, gate: documents, list: documents.list });
+      edit(dir);
+      return signPrepared({ ...opts, prepared: readPrepared(dir, { sourceCommit: both }) });
+    };
+    const editJson = (dir, file, fn) => {
+      const doc = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
+      fn(doc);
+      fs.writeFileSync(path.join(dir, file), JSON.stringify(doc));
+    };
+    const outcome = (r) => `${r.documents.index.decision} ${r.documents.revocations.decision} ${r.commit}`;
+
+    const passed = await through("pass", () => {});
+    assertEqual(outcome(passed), "changed changed true", "both passed and were not both signed");
+    // The catalogue's verdict: anything but "pass" carries it, and the list still commits.
+    for (const [what, verdict] of [["failed", "fail"], ["a word that is not pass", "ok"], ["null", null]]) {
+      const r = await through(`catalogue-${what.split(" ")[0]}`, (d) => {
+        editJson(d, "plan.json", (p) => { p.catalogue.verdict = verdict; if (verdict === "fail") p.catalogue.failures = ["the schema refused it"]; });
+        if (verdict === "fail") { fs.rmSync(path.join(d, "index.json")); fs.rmSync(path.join(d, "assets"), { recursive: true, force: true }); }
+      });
+      assertEqual(outcome(r), "carry changed true", `a catalogue whose verdict is ${what} was signed, or took the list down`);
+    }
+    // The list's verdict, and its shape: the list is carried, and the catalogue still commits.
+    const failedList = await through("list-fail", (d) => {
+      editJson(d, "plan.json", (p) => { p.list.verdict = "fail"; p.list.failures = ["an advisory breaks MOD-41"]; });
+      fs.rmSync(path.join(d, "revocations.json"));
+    });
+    assertEqual(outcome(failedList), "changed carry true", "a list whose verdict failed was signed");
+    assert(failedList.alerts.some((a) => a.includes("an advisory breaks MOD-41")), `the carry does not say why: ${failedList.alerts.join(" | ")}`);
+    const malformed = await through("list-shape", (d) => editJson(d, "revocations.json", (l) => { l.signed.revocations[0].kind = "url"; }));
+    assertEqual(outcome(malformed), "changed carry true", "a malformed list was signed");
+    assert(malformed.alerts.some((a) => a.includes("has the kind \"url\"")), `the carry does not name the shape: ${malformed.alerts.join(" | ")}`);
+    const recount = await through("list-serial", (d) => {
+      editJson(d, "revocations.json", (l) => { l.signed.serial += 5; });
+      editJson(d, "plan.json", (p) => { p.list.serial += 5; });
+    });
+    assertEqual(outcome(recount), "changed carry true", "a list at a serial root did not count was signed");
+
+    // The withdrawal-only run (no verdict to read) signs the list from the artifact, and nothing else new.
+    const hold = { outcome: "hold", answers: [], message: "TRUST-31's verdict read gave no answer for abc (404)" };
+    const dir = path.join(tmp, "verdicts-hold");
+    writePrepared(dir, { sourceCommit: both, gate: documents, list: documents.list });
+    const held = await signPrepared({ ...opts, verdict: hold, prepared: readPrepared(dir, { sourceCommit: both }) });
+    assertEqual(outcome(held), "carry changed true", "the withdrawal-only run did not sign the list alone");
+  });
+
+  await test("the prepare job runs the checks the key job dropped and records each document's verdict", async () => {
+    // A catalogue the schema refuses in its signed form, a catalogue naming an
+    // asset the build has no bytes for, and an advisory MOD-41 refuses: each
+    // is a "fail" in the plan, apart from the other document.
+    const t = makeTree("prepare-checks");
+    t.addListing("dice-roller");
+    t.write("tools/revocations/ASTRA-2026-0001.json", { ...advisory(), reason: "see https://example.com" });
+    const sourceCommit = t.commit("a listing and an advisory whose reason is a link");
+    const head = { present: false };
+    const documents = await prepareDocuments({ root: t.dir, sourceCommit, head, limit: 1048576 });
+    const dir = path.join(tmp, "prepare-checks-artifact");
+    const plan = writePrepared(dir, { sourceCommit, gate: documents, list: documents.list });
+    assertEqual(`${plan.catalogue.verdict} ${plan.list.verdict}`, "pass fail", "the advisory's MOD-41 failure was not the list's verdict alone");
+    assert(plan.list.failures.some((f) => f.includes("URI scheme")), `the list's failure does not say why: ${plan.list.failures.join(" | ")}`);
+    assertEqual(fs.existsSync(path.join(dir, "revocations.json")), false, "a failed list was written");
+
+    // The schema, on the signed form: a member index-v1.json does not allow.
+    const bent = { ...documents.candidate, signed: { ...documents.candidate.signed, unexpected: true } };
+    assert(/does not validate against schema\/index-v1\.json/.test(indexSchemaProblem({ doc: signIndex(bent, { signer: signerFor(KEY_A), issuedAt: new Date() }) }) ?? ""),
+      "the schema check passed a catalogue with a member the schema does not allow");
+    // An asset the build has no bytes for fails the gate, with the build's own read.
+    const withIcon = presentationTree("prepare-checks-assets", { trustKeys: [KEY_A] });
+    const sha = withIcon.commit("three listings with pictures");
+    const good = await catalogueGate({ root: withIcon.dir, serial: serialsAt({ root: withIcon.dir, sha }).index, head, limit: 1048576 });
+    assertEqual(good.ok, true, good.failures.join(" | "));
+    assert(typeof good.largest === "string" && good.largest.length > 0, "the gate does not name the heaviest listings");
+    const missing = assetFilesFor(good.candidate, () => null);
+    assert(missing.problems.length > 0, "the asset check passes a catalogue whose files are not there");
   });
 
   await test("TRUST-31's verdict (6.43.0): live signs, shadow signs nothing, no answer signs the withdrawal list alone", async () => {

@@ -38,13 +38,14 @@ import { sha256Hex } from "../../bot/lib/assets.mjs";
 export const ICON_ASSET_MAX_BYTES = 131_072;
 /** Table 5-A: the largest README file. Equal to bot/lib/assets.mjs MAX_README_BYTES. */
 export const README_ASSET_MAX_BYTES = 16_384;
-/** 6.29.0: every distinct file one catalogue names, together. */
-export const ASSETS_TOTAL_MAX_BYTES = 33_554_432;
 
-/** Where the files go in a `signed` commit, beside index.json. */
-export const ASSETS_DIR = "registry/v1/assets";
-/** TRUST-49's grammar for a member's `path`. */
-export const ASSET_PATH_RE = /^assets\/([0-9a-f]{64})\.(png|webp|jpg|md)$/;
+// The total cap, the directory and the path grammar are what the key-holding
+// job checks the files it commits against, so they live in
+// tools/lib/signed-shape.mjs, which it loads; this module, which it does not,
+// holds every other asset rule (contract 6.48.0's TRUST-31).
+import { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE } from "./signed-shape.mjs";
+
+export { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE };
 
 /** The raster media types a pair may carry, and the extension each is written under. */
 export const ICON_ASSET_EXTENSIONS = Object.freeze({ "image/png": "png", "image/webp": "webp", "image/jpeg": "jpg" });

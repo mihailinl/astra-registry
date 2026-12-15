@@ -125,18 +125,23 @@ env:
 jobs:
   # ── prepare ───────────────────────────────────────────────────────────────
   #
-  # The catalogue build, in a job that holds no key (contract 6.48.0, TRUST-31
-  # "The key-holding job runs root code alone"; the narrowing plan's step 3).
-  # Until 6.48.0 the `publish` job planned, validated, built and signed in one
-  # process with the index signing key in its environment, so every file the
-  # build loads was code that ran beside the key, and the trust root had to be
-  # the whole build. Here it runs with no `environment`, `contents: read`, no
-  # secret and no cache, and hands the `publish` job one artifact: the unsigned
-  # catalogue, the asset files it names, and a plan of what it decided. Root
-  # code reads that as data (tools/signer/signed.mjs, `readPrepared`); the
-  # withdrawal list, the serials, the times, trust.json and root.json never
-  # come from it. A catalogue that fails its gates is written as a plan that
-  # says so, and this job still succeeds, so the list still goes out (D4).
+  # The build and its checks, in a job that holds no key (contract 6.48.0,
+  # TRUST-31 "The key-holding job runs root code alone"; the narrowing plan's
+  # step 3). Until 6.48.0 the `publish` job planned, validated, built and
+  # signed in one process with the index signing key in its environment, so
+  # every file the build loads was code that ran beside the key, and the trust
+  # root had to be the whole build. Here it runs with no `environment`,
+  # `contents: read`, no secret and no cache. It builds the catalogue and the
+  # withdrawal list, runs every check the key job does not (the catalogue's
+  # schema, size, asset files and index budget; the advisories' rules), and
+  # hands the `publish` job one artifact: the unsigned catalogue, the asset
+  # files it names, the unsigned list, and a plan with each document's verdict.
+  # Root code reads that as data (tools/signer/signed.mjs, `readPrepared`):
+  # it signs a document only on `pass`, holds the list to its shape, recounts
+  # the serials and stamps the times; trust.json and root.json never come from
+  # it. A document that fails its checks is written as a plan that says so,
+  # and this job still succeeds; the two are built apart, so each goes out
+  # whatever the other does (D4).
   #
   # It has no outputs: the `publish` job never reads `needs.prepare.outputs`,
   # because a job output interpolated into a `run:` is shell written by code
@@ -162,7 +167,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Validate and build the catalogue at the run's commit, unsigned
+      - name: Build and check the catalogue and the withdrawal list at the run's commit, unsigned
         run: node tools/signer/prepare.mjs --step prepare --source-commit "$GITHUB_SHA" --out "$RUNNER_TEMP/prepared"
 
       # One artifact of this run, read by this run's `publish` job alone. A
@@ -196,8 +201,10 @@ jobs:
   #   no read of `needs.prepare.outputs`, anywhere.
   #
   # `!cancelled()`: a `prepare` job that failed leaves no artifact, and the
-  # signer still runs, carries the served catalogue and signs the withdrawal
-  # list it builds itself; a failed build must never age the list.
+  # signer still runs: it carries both documents at `signed`'s head, still
+  # copies a changed trust.json or root.json, and reports red. A catalogue
+  # that fails its checks never costs the list, because the prepare job builds
+  # the list apart and succeeds whatever the catalogue does.
   publish:
     needs: prepare
     if: ${{ !cancelled() }}
@@ -266,10 +273,10 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "ok    Source-Commit $sha (github.sha $GITHUB_SHA${TRIGGER_HEAD_SHA:+, head_sha of the triggering run $TRIGGER_HEAD_SHA})"
 
-      # The prepare job's catalogue, into $RUNNER_TEMP: outside the checkout,
+      # The prepare job's documents, into $RUNNER_TEMP: outside the checkout,
       # so nothing in it can stand where a root file is loaded from. Missing is
-      # not fatal here; root code reads a missing or broken artifact as a
-      # catalogue to carry and still signs the list.
+      # not fatal here; root code reads a missing or broken artifact as two
+      # documents to carry at `signed`'s head.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         continue-on-error: true
         with:
@@ -295,8 +302,8 @@ jobs:
       # the environment and never on a command line: `ps` is readable by every
       # process on the runner and `set -x` would put it in the log.
       #
-      # This step reads the prepared catalogue as data, builds the withdrawal
-      # list from git, signs and verifies; it writes the four documents into
+      # This step reads the prepared catalogue and list as data, holds
+      # trust.json to the compiled root keys, signs and verifies; it writes the four documents into
       # `dist/signed/` and a record of what it decided into `record.json`. It
       # does not push, which is why the step that does needs no key.
       #

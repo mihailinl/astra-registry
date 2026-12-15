@@ -20,8 +20,9 @@ import test from "node:test";
 
 import { CATALOGUE_PATHSPEC as BUILD_PATHSPEC } from "../../tools/build-index.mjs";
 import { fixtureEnv } from "../../tools/lib/git-env.mjs";
+import { stableStringify } from "../../tools/lib/canonical.mjs";
 import {
-  CATALOGUE_PATHSPEC, PREPARED_SCHEMA, inertLine, readPrepared, rootCatalogueGate, supersetProblem,
+  CATALOGUE_PATHSPEC, PREPARED_SCHEMA, inertLine, readPrepared, rootCatalogueGate, rootListGate, supersetProblem,
 } from "../../tools/signer/signed.mjs";
 import { writePrepared } from "../../tools/signer/prepare.mjs";
 
@@ -53,10 +54,20 @@ const gate = (over = {}) => ({
   ok: true, failures: [], notes: ["a note"], candidate: catalogue(), serial: 7,
   assets: new Map([[`registry/v1/assets/${README_SHA}.md`, README]]), ...over,
 });
+/** An unsigned withdrawal list as tools/lib/revocations.mjs builds it, at serial 3. */
+const ENTRY = {
+  action: "disable", advisory_url: "https://astra.minice.ai/plugins/_/advisories/ASTRA-2026-0002", id: "ASTRA-2026-0002",
+  kind: "id_version", reason: "Sends a request every minute.", severity: "moderate", value: "hello@0.1.1",
+};
+const unsignedList = (serial = 3, revocations = [ENTRY]) => ({
+  $comment: "generated; the banner is unauthenticated", signatures: [],
+  signed: { revocations, schema: "astra.registry.revocations/1", serial },
+});
+const listGateOf = (over = {}) => ({ ok: true, failures: [], notes: ["a list note"], candidate: unsignedList(), serial: 3, ...over });
 /** An artifact directory as the prepare job writes it. */
-function artifact(over = {}, { sourceCommit = SHA } = {}) {
+function artifact(over = {}, { sourceCommit = SHA, list = {} } = {}) {
   const dir = path.join(tmp("artifact"), "prepared");
-  writePrepared(dir, { sourceCommit, gate: gate(over) });
+  writePrepared(dir, { sourceCommit, gate: gate(over), list: listGateOf(list) });
   return dir;
 }
 
@@ -66,9 +77,11 @@ test("D3's catalogue pathspec is spelt twice, in the build and in root code, and
 
 test("the prepare job's artifact reads back as the catalogue it wrote, and only the named assets", () => {
   const dir = artifact();
-  assert.deepEqual(fs.readdirSync(dir).sort(), ["assets", "index.json", "plan.json"]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["assets", "index.json", "plan.json", "revocations.json"]);
   const plan = JSON.parse(fs.readFileSync(path.join(dir, "plan.json"), "utf8"));
-  assert.deepEqual(Object.keys(plan).sort(), ["failures", "notes", "ok", "schema", "serial", "source_commit"]);
+  assert.deepEqual(Object.keys(plan).sort(), ["catalogue", "list", "schema", "source_commit"]);
+  assert.deepEqual(Object.keys(plan.catalogue).sort(), ["failures", "largest", "notes", "serial", "verdict"]);
+  assert.deepEqual([plan.catalogue.verdict, plan.list.verdict], ["pass", "pass"]);
   assert.equal(plan.schema, PREPARED_SCHEMA);
   const read = readPrepared(dir, { sourceCommit: SHA });
   assert.equal(read.ok, true, read.failures.join("; "));
@@ -77,17 +90,20 @@ test("the prepare job's artifact reads back as the catalogue it wrote, and only 
   assert.deepEqual([...read.assets.keys()], [`registry/v1/assets/${README_SHA}.md`]);
   assert.ok(read.assets.get(`registry/v1/assets/${README_SHA}.md`).equals(README));
 
-  // An asset file the build made for a member the catalogue no longer names
-  // (TRUST-28's withholding) is not written, so the artifact still reads.
-  const extra = artifact({ assets: new Map([...gate().assets, [`registry/v1/assets/${"b".repeat(64)}.png`, Buffer.from("x")]]) });
-  assert.deepEqual(fs.readdirSync(path.join(extra, "assets")), [`${README_SHA}.md`]);
-  assert.equal(readPrepared(extra, { sourceCommit: SHA }).ok, true);
+  // The list reads back too, as data apart from the catalogue.
+  assert.deepEqual([read.list.ok, read.list.serial], [true, 3]);
+  assert.deepEqual(read.list.candidate, unsignedList());
 
-  // A catalogue that failed its gates is a plan that says so, and no catalogue.
+  // Which files the catalogue names is the prepare job's check (catalogueGate
+  // keeps those alone); root holds each file to its name, its sha256.
+  const named = artifact({ assets: new Map([...gate().assets, [`registry/v1/assets/${"b".repeat(64)}.png`, Buffer.from("x")]]) });
+  assert.match(readPrepared(named, { sourceCommit: SHA }).failures[0], /bbbb.*\.png.*not the sha256 its name is/);
+
+  // A catalogue that failed its checks is a plan that says so, and no catalogue; the list still reads.
   const failed = artifact({ ok: false, failures: ["the catalogue does not generate: boom"], candidate: null, assets: new Map() });
-  assert.deepEqual(fs.readdirSync(failed), ["plan.json"]);
+  assert.deepEqual(fs.readdirSync(failed).sort(), ["plan.json", "revocations.json"]);
   const r = readPrepared(failed, { sourceCommit: SHA });
-  assert.deepEqual([r.ok, r.failures], [false, ["the catalogue does not generate: boom"]]);
+  assert.deepEqual([r.ok, r.failures, r.list.ok], [false, ["the catalogue does not generate: boom"], true]);
 });
 
 test("every way an artifact can be wrong is a refused catalogue, never a thrown error", () => {
@@ -114,7 +130,7 @@ test("every way an artifact can be wrong is a refused catalogue, never a thrown 
 
   assert.match(readPrepared(path.join(tmp("none"), "prepared"), { sourceCommit: SHA }).failures[0], /there is none/);
   assert.match(refusedFor(() => {}, { sourceCommit: "b".repeat(40) }), /prepared at a{40}, and this run signs b{40}/);
-  assert.match(refusedFor((d) => write(d, "tools/signer/run.mjs", "process.exit(0)\n")), /not the plan, the catalogue or an asset: tools\/signer\/run\.mjs/);
+  assert.match(refusedFor((d) => write(d, "tools/signer/run.mjs", "process.exit(0)\n")), /not the plan, the catalogue, the list or an asset: tools\/signer\/run\.mjs/);
   assert.match(refusedFor((d) => write(d, "node_modules/x.js", "")), /node_modules\/x\.js/);
   assert.match(refusedFor((d) => write(d, "assets/x.png", "")), /assets\/x\.png/);
   assert.match(refusedFor((d) => {
@@ -123,24 +139,89 @@ test("every way an artifact can be wrong is a refused catalogue, never a thrown 
   }), /neither a regular file nor a directory/);
   assert.match(refusedFor((d) => fs.rmSync(path.join(d, "plan.json"))), /no plan\.json/);
   assert.match(refusedFor((d) => write(d, "plan.json", "not json")), /plan\.json is not JSON/);
-  assert.match(refusedFor((d) => plan(d, (p) => { p.list = []; })), /exactly \{failures, notes, ok, schema, serial, source_commit\}/);
-  assert.match(refusedFor((d) => plan(d, (p) => { p.schema = "astra.registry.signer-prepared/2"; })), /is not astra\.registry\.signer-prepared\/1/);
-  assert.match(refusedFor((d) => plan(d, (p) => { p.serial = -1; })), /is not astra/);
-  assert.match(refusedFor((d) => plan(d, (p) => { p.notes = [5]; })), /is not astra/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.ok = true; })), /exactly \{catalogue, list, schema, source_commit\}/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.schema = "astra.registry.signer-prepared/1"; })), /is not astra\.registry\.signer-prepared\/2/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.serial = -1; })), /is not astra/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.notes = [5]; })), /is not astra/);
+  // The checks' verdict: missing, or anything but "pass", signs nothing.
+  assert.match(refusedFor((d) => plan(d, (p) => { delete p.catalogue.verdict; })), /each document exactly \{failures, largest, notes, serial, verdict\}/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.verdict = "passed"; })), /check verdict for the catalogue is "passed", not "pass"/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.verdict = null; })), /check verdict for the catalogue is null, not "pass"/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.verdict = true; })), /check verdict for the catalogue is true, not "pass"/);
   assert.match(refusedFor((d) => write(d, "plan.json", " ".repeat(1024 * 1024 + 1))), /passes/);
   assert.match(refusedFor((d) => fs.rmSync(path.join(d, "index.json"))), /has no index\.json/);
-  assert.match(refusedFor((d) => plan(d, (p) => { p.ok = false; })), /carries a catalogue anyway/);
-  assert.match(refusedFor((d) => plan(d, (p) => { p.serial = 8; })), /states serial 7 and its plan 8/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.verdict = "fail"; })), /carries a catalogue anyway/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.serial = 8; })), /states serial 7 and its plan 8/);
   assert.match(refusedFor((d) => index(d, (doc) => { doc.signatures = [{ keyid: "x", sig: "y" }]; })), /carries signatures/);
   assert.match(refusedFor((d) => index(d, (doc) => { doc.extra = 1; })), /not an unsigned catalogue/);
   assert.match(refusedFor((d) => index(d, (doc) => { doc.$comment = "line one\nline two"; })), /\$comment is not one short line/);
   assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.plugins = {}; })), /`plugins` is not a list/);
-  assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.plugins = []; })), /which the catalogue does not name/);
+  assert.match(refusedFor((d) => write(d, `assets/${README_SHA}.md`, "# not hello\n")), /not the sha256 its name is/);
   // Every list root reads holds objects (the re-check's null listing).
   assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.plugins.push(null); })), /`plugins`\[1\] is not an object/);
   assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.plugins.unshift(["x"]); })), /`plugins`\[0\] is not an object/);
   assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.publishers = []; })), /`publishers` is not an object/);
   assert.match(refusedFor((d) => index(d, (doc) => { doc.signed.publishers = { 7: null }; })), /`publishers` holds a member that is not an object/);
+});
+
+test("the withdrawal list is data from the prepare job: its verdict, its shape and its serial are root's to refuse, apart from the catalogue", () => {
+  const listOf = (mutate, { list = {} } = {}) => {
+    const dir = artifact({}, { list });
+    if (mutate) mutate(dir);
+    const r = readPrepared(dir, { sourceCommit: SHA });
+    assert.equal(r.ok, true, `the catalogue was refused with the list: ${r.failures.join("; ")}`);
+    return r.list;
+  };
+  const edit = (dir, file, fn) => {
+    const doc = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
+    fn(doc);
+    fs.writeFileSync(path.join(dir, file), JSON.stringify(doc));
+  };
+  const refused = (r) => { assert.deepEqual([r.ok, r.candidate], [false, null]); return r.failures.join("; "); };
+  assert.equal(listOf().ok, true);
+  // A list that failed its checks in the prepare job is no list, and says why.
+  assert.match(refused(listOf(null, { list: { ok: false, failures: ["the withdrawal list does not generate: boom"], candidate: null } })), /does not generate: boom/);
+  assert.equal(fs.existsSync(path.join(artifact({}, { list: { ok: false, candidate: null } }), "revocations.json")), false);
+  // The verdict: anything but "pass" refuses the list.
+  assert.match(refused(listOf((d) => edit(d, "plan.json", (p) => { p.list.verdict = "ok"; }))), /check verdict for the withdrawal list is "ok", not "pass"/);
+  assert.match(refused(listOf((d) => edit(d, "plan.json", (p) => { p.list.verdict = "fail"; }))), /carries a list anyway/);
+  assert.match(refused(listOf((d) => fs.rmSync(path.join(d, "revocations.json")))), /has no revocations\.json/);
+  assert.match(refused(listOf((d) => edit(d, "plan.json", (p) => { p.list.serial = 4; }))), /states serial 3 and its plan 4/);
+  // Its shape, with root code alone (tools/lib/signed-shape.mjs).
+  const shaped = (fn, why) => assert.match(refused(listOf((d) => edit(d, "revocations.json", fn))), why);
+  shaped((l) => { l.signed.schema = "astra.registry.index/1"; }, /schema is "astra\.registry\.index\/1"/);
+  shaped((l) => { l.signatures = [{ key_id: "x", sig: "y" }]; }, /carries signatures/);
+  shaped((l) => { l.signed.issued_at = "2026-01-01T00:00:00Z"; }, /not \{schema, serial, revocations\}/);
+  shaped((l) => { l.signed.revocations = {}; }, /`revocations` is not a list/);
+  shaped((l) => { l.signed.revocations[0].kind = "url"; }, /revocations\[0\] has the kind "url"/);
+  shaped((l) => { l.signed.revocations[0].value = "hello@one"; }, /revocations\[0\] has the value "hello@one", which is not "<id>@<semver>"/);
+  shaped((l) => { l.signed.revocations[0].value = "Hello@0.1.1"; }, /which is not "<id>@<semver>"/);
+  shaped((l) => { Object.assign(l.signed.revocations[0], { kind: "digest", value: "ABC" }); }, /which is not a sha256/);
+  shaped((l) => { l.signed.revocations[0].id = "ADV-1"; }, /advisory id "ADV-1"/);
+  shaped((l) => { l.signed.revocations[0].action = "delete"; }, /action "delete"/);
+  shaped((l) => { l.signed.revocations[0].severity = "urgent"; }, /severity "urgent"/);
+  shaped((l) => { delete l.signed.revocations[0].reason; }, /has no string reason/);
+  shaped((l) => { l.signed.revocations[0].reason = "a\u202eb"; }, /reason that contains a zero-width or bidirectional-control character/);
+  shaped((l) => { l.signed.revocations[0].advisory_url = "https://example.com/x"; }, /not MOD-13's page/);
+  shaped((l) => { l.signed.revocations[0].extra = 1; }, /carries "extra"/);
+  shaped((l) => { l.signed.revocations[0].versions = { fixed: "1.0.0" }; }, /takes no versions window/);
+  shaped((l) => { Object.assign(l.signed.revocations[0], { kind: "version_range", value: "hello", versions: { introduced: "1.0" } }); }, /versions\.introduced "1\.0", which is not semver/);
+  shaped((l) => { Object.assign(l.signed.revocations[0], { kind: "version_range", value: "hello", versions: { introduced: "1.0.0", fixed: "1.0.0" } }); }, /covers nothing/);
+  // A well-formed version window passes.
+  assert.equal(listOf((d) => edit(d, "revocations.json", (l) => {
+    Object.assign(l.signed.revocations[0], { kind: "version_range", value: "hello", versions: { introduced: "1.0.0", fixed: "1.2.0-rc.1" } });
+  })).ok, true);
+
+  // Root's gate over it: D3's serial recounted, SERVE-36's floor, and a list that is not there.
+  const read = readPrepared(artifact(), { sourceCommit: SHA }).list;
+  const gated = rootListGate({ prepared: read, serial: 3, head: { present: false } });
+  assert.equal(gated.ok, true, gated.failures.join("; "));
+  assert.equal(gated.bytes, stableStringify(unsignedList()), "the bytes root signs are the canonical bytes of what the prepare job built");
+  assert.match(rootListGate({ prepared: read, serial: 5, head: { present: false } }).failures[0], /states serial 3, and D3's count at the Source-Commit is 5/);
+  assert.match(rootListGate({ prepared: read, serial: 3, head: { present: true, documents: { revocations: { signed: { serial: 4 } } } } }).failures[0], /SERVE-36/);
+  assert.match(rootListGate({ prepared: undefined, serial: 3, head: { present: false } }).failures[0], /handed over no withdrawal list/);
+  // Handed past the reader with a bad shape, root's gate still refuses it.
+  assert.match(rootListGate({ prepared: { ...read, candidate: unsignedList(3, [{ ...ENTRY, kind: "x" }]) }, serial: 3, head: { present: false } }).failures[0], /has the kind "x"/);
 });
 
 test("what the prepare job wrote is printed inert: no workflow command, no second line", () => {
@@ -317,4 +398,19 @@ test("git children never inherit the index signing key", async () => {
     delete process.env.ASTRA_INDEX_SIGNING_KEY;
     delete process.env.ASTRA_INDEX_SIGNING_KEY_NEXT_ID;
   }
+});
+
+test("root's list shape accepts what tools/lib/revocations.mjs builds from this tree, and the two modules share one vocabulary", async () => {
+  // A shape stricter than the builder would carry every list this registry
+  // makes; one looser would let the prepare job hand root what no client reads.
+  const { buildRevocations, KINDS, ACTIONS, SEVERITIES, SOURCE_DIR, SERIAL_PATHSPEC } = await import("../../tools/lib/revocations.mjs");
+  const shape = await import("../../tools/lib/signed-shape.mjs");
+  assert.equal(shape.revocationsShapeProblem(buildRevocations({ root: REPO, serial: 1 })), null);
+  const committed = JSON.parse(fs.readFileSync(path.join(REPO, "registry/v1/revocations.json"), "utf8"));
+  assert.equal(shape.revocationsShapeProblem(committed), null);
+  assert.deepEqual([KINDS, ACTIONS, SEVERITIES], [shape.KINDS, shape.ACTIONS, shape.SEVERITIES]);
+  // The serial counts the whole advisory directory (revocations.mjs, SERIAL_PATHSPEC's note).
+  assert.equal(SERIAL_PATHSPEC, SOURCE_DIR);
+  const { SEMVER_PATTERN } = await import("../../tools/lib/semver.mjs");
+  assert.equal(SEMVER_PATTERN, shape.SEMVER_PATTERN);
 });

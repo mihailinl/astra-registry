@@ -1,51 +1,65 @@
 // What the key-holding job signs, decided from git and from the prepare
 // job's artifact read as data (contract 6.48.0; a trust-root file).
 //
-// The catalogue build left the job that holds the key (the narrowing plan's
-// step 3): `sign.yml`'s `prepare` job, with no secret and no environment,
-// runs `tools/signer/prepare.mjs`, which plans, validates and builds the
-// catalogue and uploads it unsigned with its assets. The `publish` job checks
+// The catalogue build and its checks left the job that holds the key (the
+// narrowing plan's step 3): `sign.yml`'s `prepare` job, with no secret and no
+// environment, runs `tools/signer/prepare.mjs`, which validates and builds the
+// catalogue and the withdrawal list, runs every check on them (the schema, the
+// index budget, the asset files, the advisories' rules) and uploads both
+// unsigned with the verdict of those checks. The `publish` job checks
 // out the run's own commit, downloads that artifact into $RUNNER_TEMP and
 // runs `tools/signer/run.mjs`, whose decisions are this file's. Root code
 // treats the artifact as data, never as code or authority (TRUST-31, "The key-
 // holding job runs root code alone"):
 //
-//   * it takes from it the catalogue's unsigned payload and the asset files
-//     that catalogue names, and nothing else (`readPrepared`): an artifact
-//     holding any other path, a link or an oversized file is refused whole;
-//   * the withdrawal list is never taken from it: `listGate` builds the list
-//     from the records in git at the Source-Commit, in every run;
+//   * it takes from it the catalogue's and the list's unsigned payloads, the
+//     asset files, and the checks' verdict for each, and nothing else
+//     (`readPrepared`): an artifact holding any other path, a link or an
+//     oversized file is refused whole, and a document whose verdict is
+//     missing or not `pass` is refused;
+//   * the list is held to its shape with root code alone (`rootListGate`,
+//     tools/lib/signed-shape.mjs): its schema, its members, every entry a kind
+//     the daemon reads with a value in that kind's grammar; its serial is D3's
+//     count from git, never the artifact's, and it may not go below
+//     `signed`'s (SERVE-36);
 //   * the catalogue's Source-Commit is the run's own, its serial is D3's count
 //     from git (`serialsAt`), it may not go below `signed`'s (SERVE-36) and
 //     at an equal serial its listings equal the head's (TRUST-28); otherwise
 //     it is refused and `signed`'s copy is carried, as for any catalogue the
 //     run may not publish (D4);
-//   * the times are stamped by the signers (`stampFreshness`), the schema and
-//     the size are checked again on the signed bytes, and every asset is held
-//     to the sha256 its member names (tools/signer/run.mjs);
+//   * the times are stamped by the signers (`stampFreshness`), SERVE-50's
+//     size ceiling is checked on the signed bytes (tools/signer/run.mjs), and
+//     every asset file is held to its path grammar and to the sha256 its name
+//     is (`readPrepared`);
 //   * trust.json and root.json are byte copies from git at the Source-Commit
 //     (`copiesAt`), never from the artifact;
 //   * in the withdrawal-only run the list is also held to keep every entry of
 //     the list at `signed`'s head (`supersetProblem`), or it is not signed.
 //
 // A refusal here is a refusal of that DOCUMENT, never of the run: D4's rule
-// that each document stands alone keeps a broken or missing artifact from
-// holding a withdrawal back. The list is root's own work and still commits.
+// that each document stands alone keeps a broken catalogue from holding a
+// withdrawal back. The prepare job builds the list apart from the catalogue,
+// and a list the artifact does not carry is carried at `signed`'s head.
 //
 // What a "change" is, the serial formulas, and why trust.json and root.json
 // are reasons to commit on their own, are in tools/signer/plan.mjs's header,
 // which is where the decisions below were made until this split; they moved
 // unchanged.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { SERIAL_FLAGS, SERIAL_PATHSPEC, buildRevocations } from "../lib/revocations.mjs";
 import { ijsonProblems, stableStringify } from "../lib/canonical.mjs";
-import { REPO_ROOT } from "../lib/sources.mjs";
-import { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE, namedAssets } from "../lib/catalogue-assets.mjs";
+import {
+  ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE, SERIAL_FLAGS, SERIAL_PATHSPEC, revocationsShapeProblem,
+} from "../lib/signed-shape.mjs";
 import { INDEX_SCHEMA } from "../../bot/lib/sign.mjs";
-import { blobAt, gitMaybe, revCount } from "./git.mjs";
+import { blobAt, blobRawAt, gitMaybe, revCount } from "./git.mjs";
+
+/** This checkout: where the signer's own rules are read from, never the tree it signs. */
+const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 /**
  * D3's catalogue pathspec. Spelt here and not imported from
@@ -283,47 +297,43 @@ export function serialsAt({ root, sha }) {
 }
 
 /**
- * The list's gates (D4).
+ * The list's gate as root holds it, over what `readPrepared` returned for the
+ * list: D3's serial recounted from git at the Source-Commit, never the
+ * artifact's (a serial the artifact chose could lock clients out of later
+ * lists, or hold a withdrawal under an equal serial); SERVE-36's floor; and
+ * canonical bytes that can be written. The shape was held when the artifact
+ * was read (`revocationsShapeProblem`); the content is the prepare job's
+ * (tools/signer/plan.mjs, `listGate`), built from `tools/revocations/**` at
+ * the Source-Commit, and nothing here reads `registry/v1/revocations.json` on
+ * `main`, which is an unsigned regeneration compared by content (ROLL-12).
  *
- * Built from `tools/revocations/**` alone. Nothing here reads
- * `registry/v1/revocations.json` on `main`: that file is an unsigned
- * regeneration compared by content at its own serial (ROLL-12), and a stale one
- * — which is what it is between an advisory commit and the next `build-index`
- * run — must not be able to hold a withdrawal back.
- *
- * @param {{root: string, serial: number, head: object}} opts
+ * @param {{prepared: object|undefined, serial: number, head: object}} opts
  */
-export function listGate({ root, serial, head }) {
-  const failures = [];
-  const notes = [];
-
-  let candidate = null;
-  let bytes = null;
-  try {
-    // Advisory validation, ROLL-50's host refusal included, happens inside
-    // buildRevocations: it refuses to build from invalid sources.
-    candidate = buildRevocations({ root, serial });
-    bytes = stableStringify(candidate);
-    const again = stableStringify(buildRevocations({ root, serial }));
-    if (again !== bytes) {
-      failures.push("two generations of the withdrawal list at one serial produced different bytes");
-    }
-  } catch (e) {
-    failures.push(`the withdrawal list does not generate: ${e.message}`);
-    return { ok: false, failures, notes, candidate: null, bytes: null, serial };
+export function rootListGate({ prepared, serial, head }) {
+  const refused = (why, notes = []) => ({ ok: false, failures: [why], notes, candidate: null, bytes: null, serial });
+  if (!prepared || typeof prepared.ok !== "boolean") {
+    return refused("the prepare job handed over no withdrawal list, so root has none to sign");
   }
-
+  if (!prepared.ok) return { ...prepared, candidate: null, bytes: null, serial };
+  const shape = revocationsShapeProblem(prepared.candidate);
+  if (shape) return refused(shape, prepared.notes);
+  if (prepared.candidate.signed.serial !== serial) {
+    return refused(`the prepared withdrawal list states serial ${prepared.candidate.signed.serial}, and D3's count at the ` +
+      `Source-Commit is ${serial} (DEC-9); the serial is recounted where the key is, never taken from the artifact`, prepared.notes);
+  }
+  let bytes;
+  try { bytes = stableStringify(prepared.candidate); } catch (e) { return refused(`the prepared withdrawal list has no canonical bytes (${inertLine(e?.message ?? e)})`, prepared.notes); }
   const headDoc = head?.present ? head.documents.revocations : null;
   const headSerial = headDoc?.signed?.serial;
   if (Number.isSafeInteger(headSerial) && serial < headSerial) {
-    failures.push(
+    return refused(
       `the list's serial at the Source-Commit is ${serial} and \`signed\`'s head is ${headSerial} ` +
       `(SERVE-36). The daemon replaces its set on a strictly greater serial and may only add on an ` +
       `equal one, so a list that goes backwards is a list every armed client refuses.`,
+      prepared.notes,
     );
   }
-
-  return { ok: failures.length === 0, failures, notes, candidate, bytes, serial };
+  return { ok: true, failures: [], notes: prepared.notes ?? [], candidate: prepared.candidate, bytes, serial };
 }
 
 /**
@@ -529,15 +539,30 @@ export function carryAlert(result) {
 
 // ── the prepare job's artifact ──────────────────────────────────────────────
 
-/** The prepare job's plan file: what it decided about the catalogue, and nothing else. */
-export const PREPARED_SCHEMA = "astra.registry.signer-prepared/1";
+/**
+ * The prepare job's plan file: for each of the two documents it built, the
+ * verdict of the checks it ran on it, the serial it built it at, and what it
+ * found, and nothing else.
+ *
+ * `/2` since the checks left the key job: the catalogue's schema, its index
+ * budget and its asset files, and the withdrawal list's build from the
+ * advisories, run in the prepare job, and the key job signs a document only
+ * on that job's `pass` (`readPrepared`).
+ */
+export const PREPARED_SCHEMA = "astra.registry.signer-prepared/2";
 export const PREPARED_PLAN = "plan.json";
 export const PREPARED_INDEX = "index.json";
+export const PREPARED_LIST = "revocations.json";
 export const PREPARED_ASSETS = "assets";
-const PREPARED_MEMBERS = ["failures", "notes", "ok", "schema", "serial", "source_commit"];
+/** The one verdict that lets the key job sign a document; anything else, or none, refuses it. */
+export const PREPARED_PASS = "pass";
+export const PREPARED_FAIL = "fail";
+const PREPARED_MEMBERS = ["catalogue", "list", "schema", "source_commit"];
+const PREPARED_DOCUMENT_MEMBERS = ["failures", "largest", "notes", "serial", "verdict"];
 /** Bounds on what is read at all. The catalogue's own cap is policy/limits.json's, checked on the signed bytes. */
 export const PREPARED_PLAN_MAX_BYTES = 1024 * 1024;
 export const PREPARED_INDEX_MAX_BYTES = 4 * 1024 * 1024;
+export const PREPARED_LIST_MAX_BYTES = 4 * 1024 * 1024;
 const PREPARED_LINES_MAX = 200;
 const PREPARED_LINE_MAX_CHARS = 2000;
 
@@ -615,91 +640,159 @@ export function readTree(dir, { limit = Infinity } = {}) {
 /**
  * The prepare job's artifact, read as data: a catalogue gate in the shape
  * `planSigning` takes (`ok`, `failures`, `notes`, `candidate`, `assets`,
- * `serial`).
+ * `serial`, and `largest`, the prepare job's line naming the heaviest
+ * listings), with the list's gate as its `list` member (`ok`, `failures`,
+ * `notes`, `candidate`, `serial`).
  *
  * Every way the artifact can be wrong is a failed gate, never a thrown error
- * and never a refused run: absent (the prepare job failed, or uploaded
- * nothing), a path that is not one of `plan.json`, `index.json` and
- * `assets/<sha256>.<ext>`, a link, a file past its bound, a plan of another
- * shape or for another commit, a catalogue that does not parse or does not
- * state the plan's serial, or an asset the catalogue does not name. The
- * catalogue is then carried at `signed`'s head (D4) and the withdrawal list,
- * which root builds itself, still commits.
+ * and never a refused run. Wrong as a whole — absent (the prepare job failed,
+ * or uploaded nothing), a path that is not `plan.json`, `index.json`,
+ * `revocations.json` or `assets/<sha256>.<ext>`, a link, a file past its
+ * bound, a plan of another shape or for another commit — refuses both
+ * documents; each is then carried at `signed`'s head (D4). Wrong for one
+ * document refuses that one alone: a verdict that is missing or not `pass`
+ * (the checks the key job no longer runs did not pass, or were not run), a
+ * document that does not parse, does not state its plan's serial or is not
+ * of its shape, or an asset file whose bytes are not the sha256 its name is.
  *
  * @param {string} dir  where the publish job downloaded the artifact ($RUNNER_TEMP, outside the checkout)
  * @param {{sourceCommit: string}} o  the run's own commit (`github.sha`)
  */
 export function readPrepared(dir, { sourceCommit }) {
-  const refused = (why) => ({
-    ok: false, failures: [`the prepare job's artifact is refused: ${why}`], notes: [], candidate: null,
-    assets: new Map(), serial: null,
-  });
-  if (!dir || !fs.existsSync(dir)) return refused(`there is none at ${dir} (the prepare job failed or uploaded nothing)`);
+  const failed = (why, serial = null, notes = []) => ({ ok: false, failures: [why], notes, candidate: null, serial });
+  const refusedWhole = (why) => {
+    const said = `the prepare job's artifact is refused: ${why}`;
+    return { ...failed(said), assets: new Map(), largest: null, list: failed(said) };
+  };
+  if (!dir || !fs.existsSync(dir)) return refusedWhole(`there is none at ${dir} (the prepare job failed or uploaded nothing)`);
   let files;
   try {
-    files = readTree(dir, { limit: PREPARED_PLAN_MAX_BYTES + PREPARED_INDEX_MAX_BYTES + ASSETS_TOTAL_MAX_BYTES });
+    files = readTree(dir, { limit: PREPARED_PLAN_MAX_BYTES + PREPARED_INDEX_MAX_BYTES + PREPARED_LIST_MAX_BYTES + ASSETS_TOTAL_MAX_BYTES });
   } catch (e) {
-    return refused(inertLine(e.message));
+    return refusedWhole(inertLine(e.message));
   }
   const foreign = Object.keys(files).filter((rel) =>
-    rel !== PREPARED_PLAN && rel !== PREPARED_INDEX && !ASSET_PATH_RE.test(rel)).sort();
+    rel !== PREPARED_PLAN && rel !== PREPARED_INDEX && rel !== PREPARED_LIST && !ASSET_PATH_RE.test(rel)).sort();
   if (foreign.length) {
-    return refused(`it holds ${foreign.length} path(s) that are not the plan, the catalogue or an asset: ` +
+    return refusedWhole(`it holds ${foreign.length} path(s) that are not the plan, the catalogue, the list or an asset: ` +
       `${foreign.slice(0, 5).map(inertLine).join(", ")}`);
   }
-  if (!files[PREPARED_PLAN]) return refused(`it has no ${PREPARED_PLAN}`);
-  if (files[PREPARED_PLAN].length > PREPARED_PLAN_MAX_BYTES) return refused(`${PREPARED_PLAN} passes ${PREPARED_PLAN_MAX_BYTES} bytes`);
+  if (!files[PREPARED_PLAN]) return refusedWhole(`it has no ${PREPARED_PLAN}`);
+  if (files[PREPARED_PLAN].length > PREPARED_PLAN_MAX_BYTES) return refusedWhole(`${PREPARED_PLAN} passes ${PREPARED_PLAN_MAX_BYTES} bytes`);
   let plan;
-  try { plan = JSON.parse(files[PREPARED_PLAN].toString("utf8")); } catch { return refused(`${PREPARED_PLAN} is not JSON`); }
+  try { plan = JSON.parse(files[PREPARED_PLAN].toString("utf8")); } catch { return refusedWhole(`${PREPARED_PLAN} is not JSON`); }
   const lines = (v) => Array.isArray(v) && v.length <= PREPARED_LINES_MAX && v.every((x) => typeof x === "string");
-  if (plan === null || typeof plan !== "object" || Array.isArray(plan) ||
-      JSON.stringify(Object.keys(plan).sort()) !== JSON.stringify(PREPARED_MEMBERS) ||
-      plan.schema !== PREPARED_SCHEMA || typeof plan.ok !== "boolean" || !lines(plan.failures) || !lines(plan.notes) ||
-      !(Number.isSafeInteger(plan.serial) && plan.serial >= 0) || !/^[0-9a-f]{40}$/.test(String(plan.source_commit))) {
-    return refused(`${PREPARED_PLAN} is not ${PREPARED_SCHEMA}: exactly {${PREPARED_MEMBERS.join(", ")}}`);
+  const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+  const exactly = (o, members) => isObject(o) && JSON.stringify(Object.keys(o).sort()) === JSON.stringify(members);
+  const documentShaped = (d) => exactly(d, PREPARED_DOCUMENT_MEMBERS) && lines(d.failures) && lines(d.notes) &&
+    Number.isSafeInteger(d.serial) && d.serial >= 0 && (d.largest === null || typeof d.largest === "string");
+  if (!exactly(plan, PREPARED_MEMBERS) || plan.schema !== PREPARED_SCHEMA || !/^[0-9a-f]{40}$/.test(String(plan.source_commit)) ||
+      !documentShaped(plan.catalogue) || !documentShaped(plan.list)) {
+    return refusedWhole(`${PREPARED_PLAN} is not ${PREPARED_SCHEMA}: exactly {${PREPARED_MEMBERS.join(", ")}}, each document ` +
+      `exactly {${PREPARED_DOCUMENT_MEMBERS.join(", ")}}`);
   }
   if (plan.source_commit !== sourceCommit) {
-    return refused(`it was prepared at ${plan.source_commit}, and this run signs ${sourceCommit} (the catalogue's ` +
-      "Index-Source-Commit is the run's own commit, or it is not signed)");
+    return refusedWhole(`it was prepared at ${plan.source_commit}, and this run signs ${sourceCommit} (a document's ` +
+      "Source-Commit is the run's own commit, or it is not signed)");
   }
+  const assetPaths = Object.keys(files).filter((r) => ASSET_PATH_RE.test(r));
+  return {
+    ...readPreparedCatalogue({ plan: plan.catalogue, index: files[PREPARED_INDEX], assets: assetPaths.map((r) => [r, files[r]]), failed }),
+    list: readPreparedList({ plan: plan.list, bytes: files[PREPARED_LIST], failed }),
+  };
+}
+
+/**
+ * Why an asset file is not one a `signed` commit may hold under `rel`, or
+ * null: a path under ASSETS_DIR in TRUST-49's grammar, whose bytes hash to
+ * the sha256 its name is. What root can hold of an asset with node:crypto
+ * alone; whether the catalogue names it, at that size, is the prepare job's.
+ */
+export function assetNameProblem(rel, bytes) {
+  const name = String(rel).startsWith(`${ASSETS_DIR}/`) ? `assets/${String(rel).slice(ASSETS_DIR.length + 1)}` : null;
+  const hit = name === null ? null : ASSET_PATH_RE.exec(name);
+  if (!hit) return `${inertLine(rel)} is not ${ASSETS_DIR}/<sha256>.<png|webp|jpg|md>`;
+  if (crypto.createHash("sha256").update(bytes).digest("hex") !== hit[1]) return `${inertLine(rel)}: its bytes are not the sha256 its name is`;
+  return null;
+}
+
+/** One document's verdict, as root reads it: `pass`, or the failures that refuse it. */
+function verdictOf(doc, what) {
+  if (doc.verdict === PREPARED_PASS) return null;
+  if (doc.verdict === PREPARED_FAIL) {
+    const failures = doc.failures.map(inertLine);
+    return failures.length ? failures : [`the prepare job says the ${what} failed its checks and names no reason`];
+  }
+  return [`the prepare job's check verdict for the ${what} is ${inertLine(JSON.stringify(doc.verdict) ?? "missing")}, ` +
+    `not ${JSON.stringify(PREPARED_PASS)}; the key job signs only what the checks passed`];
+}
+
+function readPreparedCatalogue({ plan, index, assets, failed }) {
   const notes = plan.notes.map(inertLine);
-  if (!plan.ok) {
-    if (files[PREPARED_INDEX] || Object.keys(files).some((r) => ASSET_PATH_RE.test(r))) {
-      return refused("its plan says the catalogue failed its gates, and it carries a catalogue anyway");
+  const largest = typeof plan.largest === "string" ? inertLine(plan.largest) : null;
+  const refused = (why) => ({ ...failed(`the prepare job's artifact is refused: ${why}`, plan.serial, notes), assets: new Map(), largest });
+  const failures = verdictOf(plan, "catalogue");
+  if (failures) {
+    if (plan.verdict === PREPARED_FAIL && (index || assets.length)) {
+      return refused("its plan says the catalogue failed its checks, and it carries a catalogue anyway");
     }
-    const failures = plan.failures.map(inertLine);
-    return { ok: false, failures: failures.length ? failures : ["the prepare job says the catalogue failed and names no reason"], notes, candidate: null, assets: new Map(), serial: plan.serial };
+    return { ok: false, failures, notes, candidate: null, assets: new Map(), serial: plan.serial, largest };
   }
-  if (!files[PREPARED_INDEX]) return refused(`its plan says the catalogue passed, and it has no ${PREPARED_INDEX}`);
-  if (files[PREPARED_INDEX].length > PREPARED_INDEX_MAX_BYTES) return refused(`${PREPARED_INDEX} passes ${PREPARED_INDEX_MAX_BYTES} bytes`);
+  if (!index) return refused(`its plan says the catalogue passed, and it has no ${PREPARED_INDEX}`);
+  if (index.length > PREPARED_INDEX_MAX_BYTES) return refused(`${PREPARED_INDEX} passes ${PREPARED_INDEX_MAX_BYTES} bytes`);
   // Every value root cannot sign is a refused catalogue here, never a throw
   // inside the signer, which would take the withdrawal list down with it: the
   // depth and the numbers first (a walk without recursion), then contract
   // §0.7 on the bytes (UTF-8, JSON, I-JSON strings: a lone surrogate, a
   // noncharacter).
   let candidate;
-  try { candidate = JSON.parse(files[PREPARED_INDEX].toString("utf8")); } catch { return refused(`${PREPARED_INDEX} is not JSON`); }
+  try { candidate = JSON.parse(index.toString("utf8")); } catch { return refused(`${PREPARED_INDEX} is not JSON`); }
   const valueProblem = catalogueValueProblem(candidate);
   if (valueProblem) return refused(valueProblem);
   let strings;
-  try { strings = recordStringProblems(files[PREPARED_INDEX]); } catch (e) { strings = [{ path: "$", problem: inertLine(e?.message ?? e) }]; }
+  try { strings = recordStringProblems(index); } catch (e) { strings = [{ path: "$", problem: inertLine(e?.message ?? e) }]; }
   if (strings.length) return refused(`${PREPARED_INDEX} ${inertLine(`${strings[0].path} carries ${strings[0].problem}`)} (contract §0.7)`);
   const envelopeProblem = catalogueEnvelopeProblem(candidate);
   if (envelopeProblem) return refused(envelopeProblem);
   if (candidate.signed.serial !== plan.serial) {
     return refused(`${PREPARED_INDEX} states serial ${JSON.stringify(candidate.signed.serial)} and its plan ${plan.serial}`);
   }
-  // Exactly the files the catalogue names; whether each holds its member's
-  // bytes is `assetFilesFor`'s question, asked where they are committed.
-  const named = new Set(namedAssets(candidate).assets.map((a) => a.rel));
-  const assets = new Map();
-  for (const [rel, bytes] of Object.entries(files)) {
-    if (!ASSET_PATH_RE.test(rel)) continue;
+  // Each file is named by its own sha256 (TRUST-49), and that much root holds
+  // with node:crypto alone. Which files the catalogue names, their sizes and
+  // the total are the prepare job's checks, in the verdict above
+  // (tools/lib/catalogue-assets.mjs); a file the service does not find as
+  // named is SERVE-115's refusal of the commit.
+  const out = new Map();
+  for (const [rel, bytes] of assets) {
     const at = `${ASSETS_DIR}/${rel.slice(PREPARED_ASSETS.length + 1)}`;
-    if (!named.has(at)) return refused(`it carries ${inertLine(rel)}, which the catalogue does not name`);
-    assets.set(at, bytes);
+    const why = assetNameProblem(at, bytes);
+    if (why) return refused(`it carries ${inertLine(rel)}, and ${why}`);
+    out.set(at, bytes);
   }
-  return { ok: true, failures: [], notes, candidate, assets, serial: plan.serial };
+  return { ok: true, failures: [], notes, candidate, assets: out, serial: plan.serial, largest };
+}
+
+function readPreparedList({ plan, bytes, failed }) {
+  const notes = plan.notes.map(inertLine);
+  const refused = (why) => failed(`the prepare job's withdrawal list is refused: ${why}`, plan.serial, notes);
+  const failures = verdictOf(plan, "withdrawal list");
+  if (failures) {
+    if (plan.verdict === PREPARED_FAIL && bytes) return refused("its plan says the list failed its checks, and it carries a list anyway");
+    return { ok: false, failures, notes, candidate: null, serial: plan.serial };
+  }
+  if (!bytes) return refused(`its plan says the list passed, and it has no ${PREPARED_LIST}`);
+  if (bytes.length > PREPARED_LIST_MAX_BYTES) return refused(`${PREPARED_LIST} passes ${PREPARED_LIST_MAX_BYTES} bytes`);
+  let strings;
+  try { strings = recordStringProblems(bytes); } catch (e) { strings = [{ path: "$", problem: inertLine(e?.message ?? e) }]; }
+  if (strings.length) return refused(`${PREPARED_LIST} ${inertLine(`${strings[0].path} carries ${strings[0].problem}`)} (contract §0.7)`);
+  const candidate = JSON.parse(bytes.toString("utf8"));
+  let shape;
+  try { shape = revocationsShapeProblem(candidate); } catch (e) { shape = `its shape could not be read (${e?.message ?? e})`; }
+  if (shape) return refused(inertLine(shape));
+  if (candidate.signed.serial !== plan.serial) {
+    return refused(`${PREPARED_LIST} states serial ${candidate.signed.serial} and its plan ${plan.serial}`);
+  }
+  return { ok: true, failures: [], notes, candidate, serial: plan.serial };
 }
 
 /** How deep a prepared catalogue may nest. The generator's deepest path is a handful of levels. */
@@ -794,8 +887,8 @@ export function rootCatalogueGate({ prepared, serial, head }) {
 
 /**
  * The withdrawal-only run's second check (contract 6.48.0): the list root
- * built keeps every entry of the list at `signed`'s head, or it is not
- * signed. Null when it does, or when there is no head list to keep.
+ * is about to sign keeps every entry of the list at `signed`'s head, or it is
+ * not signed. Null when it does, or when there is no head list to keep.
  */
 export function supersetProblem(candidate, head) {
   const headEntries = head?.present ? head.documents.revocations?.signed?.revocations : null;
@@ -808,10 +901,32 @@ export function supersetProblem(candidate, head) {
     "signs a list that keeps every one (TRUST-31, contract 6.48.0)";
 }
 
+/**
+ * Every file under `registry/v1/assets/` at a `signed` commit, path → bytes:
+ * the files a carried or unchanged catalogue is committed with. That head
+ * was a fresh tree of exactly what its catalogue names (SERVE-115 refuses
+ * any other), so its directory is that catalogue's files, read as git holds
+ * them and never re-derived from the catalogue here.
+ */
+export function headAssetFiles({ root, sha }) {
+  // A head that names no commit here holds no files (the suite's synthetic
+  // heads); a real head always resolves, because `fetchSignedHead` resolved it.
+  if (!gitMaybe(["rev-parse", "--verify", "--quiet", `${sha}^{commit}`], { root }).ok) return {};
+  const listed = gitMaybe(["ls-tree", "-r", "--name-only", sha, "--", `${ASSETS_DIR}/`], { root });
+  if (!listed.ok) throw new Error(`cannot list ${ASSETS_DIR}/ at \`signed\`@${String(sha).slice(0, 12)}: ${listed.error}`);
+  const files = {};
+  for (const rel of listed.out.split("\n").filter(Boolean)) {
+    const bytes = blobRawAt({ root, ref: sha, path: rel });
+    if (bytes === null) throw new Error(`\`signed\`@${String(sha).slice(0, 12)} lists ${rel} and has no blob for it`);
+    files[rel] = bytes;
+  }
+  return files;
+}
+
 // ── the signing plan ────────────────────────────────────────────────────────
 
 /**
- * The whole run's plan, from git and the prepared catalogue.
+ * The whole run's plan, from git and the prepared catalogue and list.
  *
  * Holds no key and signs nothing — `carryCatalogueAllowed` is how D10's
  * compromise mode reaches here, as a boolean from
@@ -829,6 +944,8 @@ export function supersetProblem(candidate, head) {
  * @param {object} opts.head          from fetchSignedHead
  * @param {string} opts.now           RFC 3339
  * @param {object} opts.catalogue     the prepared catalogue gate (`readPrepared`, or plan.mjs's `catalogueGate`)
+ * @param {object} [opts.list]        the prepared list (`readPrepared`'s `list`, or plan.mjs's `listGate`);
+ *   absent, the list is refused and carried at `signed`'s head
  * @param {number} [opts.resignAfterHours]
  * @param {boolean} [opts.carryCatalogueAllowed]
  * @param {string|null} [opts.hold]   `verdictHold`'s sentence: the catalogue
@@ -841,17 +958,21 @@ export function planSigning({
   head,
   now,
   catalogue,
+  list,
   resignAfterHours = RESIGN_AFTER_HOURS,
   carryCatalogueAllowed = true,
   hold = null,
 }) {
   const serials = serialsAt({ root, sha: sourceCommit });
 
-  const gates = {
-    index: null,
-    revocations: listGate({ root, serial: serials.revocations, head }),
-  };
-  // The withdrawal-only run's second check, made on the list root built.
+  let revocations;
+  try {
+    revocations = rootListGate({ prepared: list, serial: serials.revocations, head });
+  } catch (e) {
+    revocations = { ok: false, failures: [`the prepared withdrawal list could not be judged (${inertLine(e?.message ?? e)})`], notes: [], candidate: null, bytes: null, serial: serials.revocations };
+  }
+  const gates = { index: null, revocations };
+  // The withdrawal-only run's second check, made on the list root holds.
   if (hold && gates.revocations.ok) {
     const lost = supersetProblem(gates.revocations.candidate, head);
     if (lost) gates.revocations = { ...gates.revocations, ok: false, failures: [lost], candidate: null, bytes: null };
