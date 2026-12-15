@@ -474,3 +474,22 @@ test("the cancel lives in its own job: only it may write to actions, and it take
   assert.match(watchdogJob, /held: \$\{\{ steps\.verdict\.outputs\.held \}\}/);
   for (const m of src.matchAll(/uses: ([^\s]+)/g)) assert.match(m[1], /^(\.\/|[^@]+@[0-9a-f]{40}$)/, `${m[1]} is pinned by SHA`);
 });
+
+// ── the 2026-12-15 storm: only runs that can save the alarm state survive ───
+
+test("no waker is itself woken by workflow_run, so no surviving watchdog run has a read-only cache", () => {
+  const src = workflowFile("run-watchdog.yml");
+  const watched = /workflows: \[([^\]]*)\]/.exec(src)[1].split(",").map((s) => s.trim().replace(/^'|'$/g, ""));
+  assert.ok(!watched.includes("Signer"), "every cancelled Signer run woke the watchdog");
+  for (const name of watched) {
+    const file = fs.readdirSync(path.join(ROOT, ".github", "workflows")).find((f) => new RegExp(`^name: ${name.replace(/[()]/g, "\\$&")}\\s*$`, "m").test(workflowFile(f)));
+    const on = /^on:\n([\s\S]*?)\n\S/m.exec(workflowFile(file))[1];
+    assert.doesNotMatch(on, /^\s+workflow_run:/m, `${name} (${file}) is woken by workflow_run: the watchdog runs it wakes get "Cache mode: read" and cannot save the alarm state`);
+  }
+});
+
+test("the alert step says when the run cannot save its state", () => {
+  const src = workflowFile("run-watchdog.yml");
+  const alertJob = /\n  alert:\n([\s\S]*?)\n  alert-save:/.exec(src)[1];
+  assert.match(alertJob, /state-saves: \$\{\{ !\(github\.event_name == 'workflow_run' && github\.event\.workflow_run\.event == 'workflow_run'\) \}\}/);
+});

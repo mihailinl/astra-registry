@@ -50,10 +50,23 @@ on:
   # wakers are the workflows that finish often; their completion is a free
   # wake-up. The names are display names (`name:` in each file), and this
   # workflow is deliberately not in the list: it would wake itself.
+  #
+  # **Only wakers that are never themselves woken by `workflow_run`**
+  # (bot/tests/run-watchdog.test.mjs holds it). A `workflow_run` run whose
+  # triggering run was a `workflow_run` run gets "Cache mode: read" (measured
+  # 2026-12-15: every such run-watchdog run read-only; those woken by an
+  # ingest or moderation dispatch, and Detectors woken the same way, write),
+  # so its `alert-save` cannot save the alarm state. Signer, Moderation coverage
+  # and Registry index were wakers, and they are woken by `workflow_run`. Their
+  # runs came last in each burst and cancelled (cancel-in-progress) the runs
+  # that could save. From 2026-12-15 10:31Z no run saved, so the state kept a
+  # 24-hour-old `last_sent` and the alarm repeated on every run. The
+  # 99 cancelled Signer runs each woke the watchdog too. Ingest and moderation
+  # are dispatched every few minutes, so they still wake it often.
   schedule:
     - cron: '*/10 * * * *'
   workflow_run:
-    workflows: ['Plugins ingest', 'Plugins moderation', 'Operator', 'Signer', 'Moderation coverage', 'Registry index (unsigned check)']
+    workflows: ['Plugins ingest', 'Plugins moderation', 'Operator']
     types: [completed]
   workflow_dispatch:
 
@@ -213,10 +226,15 @@ jobs:
             grep -v '"ids": \[\]' verdict.json > verdict.tmp && mv verdict.tmp verdict.json
           fi
           cat verdict.json
+      # A run woken by a run that was itself woken by `workflow_run` cannot
+      # save the state (see `on:`). The wakers above make that never happen;
+      # if it does, such a run still pages a first red or a new run id, and
+      # leaves the 24-hour repeat and "resolved" to a run that can save.
       - uses: ./.github/actions/alert
         id: alarm
         with:
           state: ${{ needs.alert-state.outputs.state }}
+          state-saves: ${{ !(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_run') }}
           verdict: verdict.json
           check: run-watchdog
 

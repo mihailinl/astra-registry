@@ -412,12 +412,28 @@ export function stepOutputs(out, stateFile = null) {
 /**
  * What to do with this verdict, given the state: `page` (with why), `resolve`,
  * or `quiet`, and the state to save after it is done.
+ *
+ * `saves: false`: this run cannot save the state it decides (its Actions
+ * cache is read-only). From 2026-12-15 10:31Z every surviving run-watchdog run
+ * was such a run, so the state kept `last_sent` of 12-14 10:26Z and EVERY run
+ * paged the 24-hour repeat again, about one page every two minutes. A run
+ * that cannot save therefore sends neither the repeat nor "resolved", which
+ * it would send again on every later run; a run that can save sends them. A
+ * first red and a new code or id still page: a page withheld is the failure
+ * this module never chooses.
  */
-export function alertDecision(verdict, state, { now = new Date() } = {}) {
+export function alertDecision(verdict, state, { now = new Date(), saves = true } = {}) {
   const prior = state.checks?.[verdict.check] ?? null;
   const next = { ...state, checks: { ...(state.checks ?? {}) } };
+  const unsaved = (what) => ({
+    act: "quiet",
+    why: `${what}, but this run cannot save the alert state, so it would be sent again on every run; a run that can save sends it`,
+    state: next,
+    changed: false,
+  });
   if (verdict.status !== "red") {
     if (!prior) return { act: "quiet", why: "green, and nothing was paged", state: next, changed: false };
+    if (!saves) return unsaved(`green again after ${prior.pairs.length} paged state(s)`);
     delete next.checks[verdict.check];
     return { act: "resolve", why: `green again after ${prior.pairs.length} paged state(s)`, prior, state: next, changed: true };
   }
@@ -447,7 +463,10 @@ export function alertDecision(verdict, state, { now = new Date() } = {}) {
       changed: false,
     };
   }
-  if (!(since < REPEAT_HOURS * 3600_000)) return page(`still red, and the last page was ${REPEAT_HOURS} hours or more ago`);
+  if (!(since < REPEAT_HOURS * 3600_000)) {
+    if (!saves) return unsaved(`still red, and the last page was ${REPEAT_HOURS} hours or more ago`);
+    return page(`still red, and the last page was ${REPEAT_HOURS} hours or more ago`);
+  }
   return {
     act: "quiet",
     why: `the same red state was paged at ${prior.last_sent}; it repeats at most once in ${REPEAT_HOURS} hours`,
@@ -484,6 +503,7 @@ export async function runAlert({
   apiBase = TELEGRAM_API,
   log = console,
   stateFile = null,
+  stateSaves = true,
   now = new Date(),
 } = {}) {
   let saved = false;
@@ -517,7 +537,7 @@ export async function runAlert({
   // saved, so every red pages — the failure is the safe one.
   const key = stateKey(env);
   if (stateFile && !key) log.error("::warning::ASTRA_ALERT_STATE_HMAC_KEY is not in this job, so the alert state is not trusted or saved and every red pages");
-  const decided = stateFile ? alertDecision(verdict, readSignedState(stateFile, key), { now }) : null;
+  const decided = stateFile ? alertDecision(verdict, readSignedState(stateFile, key), { now, saves: stateSaves }) : null;
   const save = () => {
     if (!decided?.changed || !key) return;
     fs.mkdirSync(path.dirname(path.resolve(stateFile)), { recursive: true });
@@ -658,6 +678,7 @@ function parseArgs(argv) {
     else if (a === "--if-red") args.ifRed = true;
     else if (a === "--check-credentials") args.checkCredentials = true;
     else if (a === "--state") args.state = argv[++i];
+    else if (a === "--state-unsaved") args.stateUnsaved = true;
     else if (a === "--emit-state") args.emitState = argv[++i];
     else if (a === "--save-state") args.saveState = argv[++i];
     else throw new Error(`unknown argument: ${a}`);
@@ -713,7 +734,7 @@ async function main(argv) {
     return 1;
   }
 
-  const out = await runAlert({ verdict, ack: args.ack, ifRed: args.ifRed, stateFile: args.state });
+  const out = await runAlert({ verdict, ack: args.ack, ifRed: args.ifRed, stateFile: args.state, stateSaves: !args.stateUnsaved });
   if (out.delivered_at) console.log(`delivered_at=${out.delivered_at}`);
   if (process.env.GITHUB_OUTPUT && (out.code === 0 || out.state_changed === true)) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, stepOutputs(out, args.state));

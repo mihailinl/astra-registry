@@ -1270,10 +1270,12 @@ test("the unconfigured state is derived from every channel secret bot/alert.mjs 
   const inputs = src.slice(src.indexOf("\ninputs:"), src.indexOf("\noutputs:"));
   assert.equal(
     [...inputs.matchAll(/^ {2}([a-z0-9-]+):$/gm)].map((m) => m[1]).sort().join(" "),
-    "ack-check check no-heartbeat-because state verdict",
+    "ack-check check no-heartbeat-because state state-saves verdict",
     "an input was added to the alert action; if it can turn the alarm off, the unconfigured state stopped being " +
     "derived and became declared. (`state`, R4's memory, quiets only a red state paged in the last 24 hours, and " +
-    "bot/tests/alert.test.mjs holds it to that; it says nothing about whether the channel exists.)",
+    "`state-saves: false` quiets only the repeat and the \"resolved\" of a run that cannot save that memory, never " +
+    "a first red or a new code or id; bot/tests/alert.test.mjs holds both to that, and neither says anything about " +
+    "whether the channel exists.)",
   );
 });
 

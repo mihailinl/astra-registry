@@ -968,7 +968,11 @@ a healthy running run can report `queued`, and a young one is fine.
 
 **What the watchdog says.** `.github/workflows/run-watchdog.yml` runs every ten
 minutes and after each of the frequent workflows (GitHub delivers this
-repository's crons only every few hours, so the wakers matter). Its summary
+repository's crons only every few hours, so the wakers matter). A waker
+must not itself be woken by `workflow_run`. A run woken that way gets a
+read-only Actions cache and cannot save the alarm state. On 2026-12-15 that
+made the same alarm repeat on every run from 10:31Z, so Signer, Moderation
+coverage and Registry index are no longer wakers. Its summary
 page lists each stale run with its age, each workflow with no successful run
 inside its bound (`tools/run-watchdog-data.mjs`: 16 h ingest and moderation, 12 h
 coverage, signer, detectors and the index, 36 h served-set and the daily ones),

@@ -1664,5 +1664,37 @@ await test("run-watchdog: every code tools/run-watchdog.mjs raises is owner-clas
   assert.deepEqual(routeOf("run-watchdog", ["A_SIGNER_GATE_HELD"], OWNER), { shared: false, owner: true });
 });
 
+console.log("\na run that cannot save the state (2026-12-15): no repeat, no resolved, but a first red and a new id still page\n");
+
+await test("saves: false quiets the 24-hour repeat and \"resolved\", and nothing else", async () => {
+  const stuck = { schema: "astra.registry.alert-state/1", checks: { "run-watchdog": { pairs: ["A_RUN_STALE|", "A_WORKFLOW_SILENT|"], first_red: "2026-11-23T13:18:33Z", last_sent: "2026-12-14T10:26:16Z" } } };
+  const red = { ...STALE, codes: ["A_RUN_STALE", "A_WORKFLOW_SILENT"] };
+  const now = new Date("2026-12-15T16:24:49Z");
+  assert.equal(alertDecision(red, stuck, { now }).act, "page", "a run that can save repeats after 24 hours");
+  const q = alertDecision(red, stuck, { now, saves: false });
+  assert.equal(q.act, "quiet");
+  assert.equal(q.changed, false);
+  assert.match(q.why, /cannot save the alert state/);
+  const empty = { schema: "astra.registry.alert-state/1", checks: {} };
+  assert.equal(alertDecision(red, empty, { now, saves: false }).act, "page", "a first red pages, saved or not");
+  const fresh = alertDecision({ ...red, ids: ["49413588128"] }, stuck, { now, saves: false });
+  assert.equal(fresh.act, "page", "a new id pages, saved or not");
+  const green = { ...STALE, status: "green", codes: undefined };
+  delete green.codes;
+  assert.equal(alertDecision(green, stuck, { now }).act, "resolve");
+  assert.equal(alertDecision(green, stuck, { now, saves: false }).act, "quiet", "a resolved it cannot save would be sent on every green run");
+});
+
+await test("the alert action hands --state-unsaved on only for state-saves: false, and only with a state", async () => {
+  const src = fs.readFileSync(path.join(REPO, ".github", "actions", "alert", "action.yml"), "utf8");
+  assert.match(src, /\n  state-saves:\n[\s\S]*?default: 'true'\n/);
+  assert.match(src, /ASTRA_ALERT_STATE_SAVES: \$\{\{ inputs\.state-saves \}\}/);
+  const block = /if \[ -n "\$\{ASTRA_ALERT_STATE:-\}" \]; then\n([\s\S]*?)\n {8}fi\n/.exec(src)[1];
+  assert.match(block, /if \[ "\$\{ASTRA_ALERT_STATE_SAVES:-true\}" = false \]; then state_args\+=\(--state-unsaved\); fi/);
+  const cli = fs.readFileSync(path.join(REPO, "bot", "alert.mjs"), "utf8");
+  assert.match(cli, /a === "--state-unsaved"\) args\.stateUnsaved = true/);
+  assert.match(cli, /stateSaves: !args\.stateUnsaved/);
+});
+
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"}  bot/tests/alert.test.mjs, ${failures} failed`);
 if (failures) process.exit(1);

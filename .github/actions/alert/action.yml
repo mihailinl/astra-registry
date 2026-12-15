@@ -161,6 +161,17 @@ inputs:
     required: false
     default: ''
 
+  state-saves:
+    description: >-
+      `false` when this run's `<alert job>-save` cannot save the state (its
+      Actions cache is read-only). Then the 24-hour repeat and "resolved" are
+      not sent, since they would be sent again on every run; a first red and a
+      new code or id still page. Anything but `false` is the default `true`.
+      From 2026-12-15 10:31Z run-watchdog paged the same repeat on every run
+      because no run could save it.
+    required: false
+    default: 'true'
+
 outputs:
   next-state:
     description: The state to save after this run, as one line, when it moved; empty otherwise.
@@ -273,6 +284,7 @@ runs:
         ASTRA_ALERT_VERDICT: ${{ inputs.verdict }}
         ASTRA_ALERT_ACK_CHECK: ${{ inputs.ack-check }}
         ASTRA_ALERT_STATE: ${{ inputs.state }}
+        ASTRA_ALERT_STATE_SAVES: ${{ inputs.state-saves }}
       run: |
         set -euo pipefail
         # R4: the state arrives as a string and is re-read against its schema
@@ -287,6 +299,7 @@ runs:
           state_file="${RUNNER_TEMP:-/tmp}/astra-alert-state.json"
           printf '%s' "$ASTRA_ALERT_STATE" > "$state_file"
           state_args=(--state "$state_file")
+          if [ "${ASTRA_ALERT_STATE_SAVES:-true}" = false ]; then state_args+=(--state-unsaved); fi
         fi
         if [ -n "$ASTRA_ALERT_ACK_CHECK" ]; then
           node bot/alert.mjs --verdict "$ASTRA_ALERT_VERDICT" --if-red --ack
