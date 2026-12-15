@@ -1696,5 +1696,39 @@ await test("the alert action hands --state-unsaved on only for state-saves: fals
   assert.match(cli, /stateSaves: !args\.stateUnsaved/);
 });
 
+console.log("\nreview of 0bd7de6c, 2: while a code stays red its pairs are kept, so an id that comes and goes pages once\n");
+
+await test("a pair that flips between `CODE|` and `CODE|<id>` pages once per red stretch, not at every flip", async () => {
+  let state = { schema: "astra.registry.alert-state/1", checks: {} };
+  let t = new Date("2026-12-15T12:00:00Z").getTime();
+  const step = (verdict) => {
+    const d = alertDecision(verdict, state, { now: new Date((t += 600_000)) });
+    if (d.changed) state = d.state;
+    return d.act;
+  };
+  const withId = { ...STALE, ids: ["49413588128"] };
+  assert.equal(step(withId), "page", "first red");
+  assert.equal(step(STALE), "page", "the id-less pair is new once");
+  assert.equal(step(withId), "quiet", "the id came back: kept, so not new");
+  assert.equal(step(STALE), "quiet", "and the id-less one again: kept too");
+  assert.deepEqual(state.checks["run-watchdog"].pairs, ["A_RUN_STALE|", "A_RUN_STALE|49413588128"]);
+  assert.equal(step({ ...STALE, ids: ["49413588129"] }), "page", "a truly new id still pages");
+  // A code that went green drops its pairs: back to red, it pages again.
+  const silentOnly = { ...STALE, codes: ["A_WORKFLOW_SILENT"] };
+  assert.equal(step(silentOnly), "page");
+  assert.deepEqual(state.checks["run-watchdog"].pairs, ["A_WORKFLOW_SILENT|"], "A_RUN_STALE is not red now, so its pairs are gone");
+  assert.equal(step({ ...withId, codes: ["A_RUN_STALE", "A_WORKFLOW_SILENT"] }), "page", "A_RUN_STALE red again is new again");
+});
+
+await test("the kept pairs are bounded, and this verdict's pairs are always among them", async () => {
+  const prior = Array.from({ length: 400 }, (_, i) => `A_RUN_STALE|${1000 + i}`);
+  const state = { schema: "astra.registry.alert-state/1", checks: { "run-watchdog": { pairs: prior, first_red: "2026-12-15T00:00:00Z", last_sent: "2026-12-15T00:00:00Z" } } };
+  const d = alertDecision({ ...STALE, ids: ["7"] }, state, { now: new Date("2026-12-15T01:00:00Z") });
+  assert.equal(d.act, "page");
+  const saved = d.state.checks["run-watchdog"].pairs;
+  assert.equal(saved.length, 200);
+  assert.ok(saved.includes("A_RUN_STALE|7"));
+});
+
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"}  bot/tests/alert.test.mjs, ${failures} failed`);
 if (failures) process.exit(1);

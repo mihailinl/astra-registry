@@ -291,6 +291,9 @@ async function sendMessage({ token, chatId, text, apiBase, fetchImpl }) {
 // cannot stop is a REPLAY of an older genuine state of the same check, which
 // can quiet only pairs it shows paged within the last 24 hours.
 
+/** The most (code, id) pairs one check's state keeps: this verdict's first, then the prior ones still red. */
+export const MAX_SAVED_PAIRS = 200;
+
 /** How long the same red state goes without a repeat page. */
 export const REPEAT_HOURS = 24;
 
@@ -443,8 +446,16 @@ export function alertDecision(verdict, state, { now = new Date(), saves = true }
   // The page goes to the chats those pairs route to (`routeOf`), so a pair
   // already paged in one chat is not paged there again because another chat
   // owed a different one (review of #506, S3).
+  // The saved pairs are this verdict's plus the prior ones of every code that
+  // is still red (review of 0bd7de6c): a check whose ids come and go while
+  // its code stays red (run-watchdog's stale runs: `<code>|<id>` one run,
+  // `<code>|` the next) would otherwise page each flip as new. A pair is new
+  // once per red stretch; a code that went green drops its pairs.
   const page = (why, fresh = pairs) => {
-    next.checks[verdict.check] = { pairs, first_red: prior?.first_red ?? at, last_sent: at };
+    const red = new Set(pairs.map(codeOf));
+    const kept = Array.isArray(prior?.pairs) ? prior.pairs.filter((p) => typeof p === "string" && red.has(codeOf(p))) : [];
+    const saved = [...new Set([...pairs, ...kept])].slice(0, MAX_SAVED_PAIRS).sort();
+    next.checks[verdict.check] = { pairs: saved, first_red: prior?.first_red ?? at, last_sent: at };
     return { act: "page", why, fresh, state: next, changed: true };
   };
   if (!prior || !Array.isArray(prior.pairs)) return page("the check turned red");
