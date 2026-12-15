@@ -18,6 +18,17 @@ export default {
     { id: 42066476714, workflow: "Registry index", created_at: "2026-11-05T16:38:15Z" },
     { id: 42066736817, workflow: "Plugins ingest", created_at: "2026-11-05T16:39:48Z" },
     { id: 42066989559, workflow: "Plugins moderation", created_at: "2026-11-05T16:41:14Z" },
+    // GitHub's Actions incident of 2026-12-07 19:11-19:59Z left these five queued
+    // with no runner ever assigned. Unlike the rows above, nobody has asked GitHub
+    // to cancel them yet: the agents' permission tooling refused `gh run cancel`.
+    // `cancel_tried: false` makes the watchdog name them as "not cancelled yet"
+    // instead of "nothing to do". The owner runs `gh run cancel <id>` for each and
+    // removes the row; GitHub may otherwise still start a late Signer or ingest run.
+    { id: 47899536285, workflow: "Moderation coverage", created_at: "2026-12-07T19:12:23Z", cancel_tried: false },
+    { id: 47899536312, workflow: "Signer", created_at: "2026-12-07T19:12:23Z", cancel_tried: false },
+    { id: 47899678065, workflow: "Run watchdog", created_at: "2026-12-07T19:13:43Z", cancel_tried: false },
+    { id: 47899812497, workflow: "Plugins moderation", created_at: "2026-12-07T19:15:44Z", cancel_tried: false },
+    { id: 47900138471, workflow: "Plugins ingest", created_at: "2026-12-07T19:20:48Z", cancel_tried: false },
   ],
 
   // No successful run for max_minutes means the workflow is silent. `crons` is

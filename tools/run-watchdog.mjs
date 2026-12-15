@@ -44,15 +44,16 @@ export function runAgeMinutes(run, now) {
  * Sort the unfinished runs into stale, known ghosts and young ones.
  * Age decides; status only says whether a run is unfinished at all.
  * @param {object[]} runs workflow-run objects as the API returns them
- * @param {{ghostIds: Set<number>, staleMinutes: number, now: Date, selfRunId?: number}} o
+ * @param {{ghostIds: Set<number>, untriedIds?: Set<number>, staleMinutes: number, now: Date, selfRunId?: number}} o
+ *   untriedIds: the ghosts whose cancellation nobody has asked GitHub for yet (`cancel_tried: false`)
  */
-export function classify(runs, { ghostIds, staleMinutes, now, selfRunId }) {
+export function classify(runs, { ghostIds, untriedIds = new Set(), staleMinutes, now, selfRunId }) {
   const out = { stale: [], ghosts: [], young: [] };
   for (const run of runs) {
     if (!UNFINISHED.includes(run.status)) continue;
     if (selfRunId !== undefined && run.id === selfRunId) continue;
     const entry = { id: run.id, name: run.name, status: run.status, event: run.event, minutes: Math.round(runAgeMinutes(run, now)), url: run.html_url };
-    if (ghostIds.has(run.id)) out.ghosts.push(entry);
+    if (ghostIds.has(run.id)) out.ghosts.push(untriedIds.has(run.id) ? { ...entry, untried: true } : entry);
     else if (runAgeMinutes(run, now) > staleMinutes) out.stale.push(entry);
     else out.young.push(entry);
   }
@@ -95,7 +96,10 @@ export function render({ stale, ghosts, silentWorkflows, young, staleMinutes, no
     }
   }
   lines.push("");
-  if (ghosts.length > 0) lines.push(`Known ghosts (GitHub will neither cancel nor delete them, nothing to do): ${ghosts.map((g) => `${g.name} #${g.id}`).join(", ")}.`);
+  const refused = ghosts.filter((g) => !g.untried);
+  const untried = ghosts.filter((g) => g.untried);
+  if (refused.length > 0) lines.push(`Known ghosts (GitHub will neither cancel nor delete them, nothing to do): ${refused.map((g) => `${g.name} #${g.id}`).join(", ")}.`);
+  if (untried.length > 0) lines.push(`Stuck and not cancelled yet (nobody has asked GitHub; the owner runs \`gh run cancel <id>\` for each, then drops its row): ${untried.map((g) => `${g.name} #${g.id}`).join(", ")}.`);
   if (young.length > 0) lines.push(`${young.length} run(s) in progress or queued and younger than ${staleMinutes} min: fine.`);
   return lines.join("\n") + "\n";
 }
@@ -177,7 +181,7 @@ export function main(argv = process.argv.slice(2), env = process.env, { exec = e
   // Reconstructing a past instant: a run created after it was not there. (Runs that have finished since cannot be seen as they were.)
   const runs = past ? fetched.runs.filter((r) => Date.parse(r.created_at) < past.getTime()) : fetched.runs;
   const { stale, ghosts, young } = classify(runs, {
-    ghostIds: new Set(data.ghosts.map((g) => g.id)), staleMinutes: data.stale_minutes, now: asOf,
+    ghostIds: new Set(data.ghosts.map((g) => g.id)), untriedIds: new Set(data.ghosts.filter((g) => g.cancel_tried === false).map((g) => g.id)), staleMinutes: data.stale_minutes, now: asOf,
     selfRunId: env.GITHUB_RUN_ID ? Number(env.GITHUB_RUN_ID) : undefined,
   });
   const silentWorkflows = silent(data.silence, fetchLastSuccess(repo, data.silence, exec, past), asOf);

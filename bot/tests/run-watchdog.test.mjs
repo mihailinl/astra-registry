@@ -48,12 +48,12 @@ test("an in_progress run counts from when it started, a later attempt from the a
   assert.equal(Math.round(runAgeMinutes(run({ status: "queued", created_at: ago(300), run_started_at: ago(10), run_attempt: 1 }), NOW)), 300);
 });
 
-test("the six known ghosts are reported once as ghosts and are never stale", () => {
-  assert.equal(data.ghosts.length, 6);
+test("the eleven known ghosts are reported once as ghosts and are never stale", () => {
+  assert.equal(data.ghosts.length, 11);
   const ghosts = data.ghosts.map((g) => run({ id: g.id, name: g.workflow, created_at: g.created_at, run_started_at: g.created_at, status: "in_progress" }));
   const stranger = run({ id: 99, created_at: ago(60) });
   const r = classify([...ghosts, stranger], opts);
-  assert.equal(r.ghosts.length, 6);
+  assert.equal(r.ghosts.length, 11);
   assert.deepEqual(r.stale.map((s) => s.id), [99]);
   const text = render({ ...r, silentWorkflows: [], staleMinutes: 30, now: NOW });
   assert.match(text, /Known ghosts[^\n]*nothing to do/);
@@ -188,4 +188,22 @@ test("the data file's ghosts are numbers and the stale bound is thirty minutes",
   assert.equal(data.stale_minutes, 30);
   assert.ok(data.ghosts.every((g) => Number.isInteger(g.id) && g.workflow && g.created_at));
   assert.equal(new Set(data.ghosts.map((g) => g.id)).size, data.ghosts.length);
+});
+
+test("a ghost nobody asked GitHub to cancel is named as not cancelled yet, never as nothing to do", () => {
+  const untried = data.ghosts.filter((g) => g.cancel_tried === false);
+  assert.equal(untried.length, 5, "the five 2026-12-07 incident runs carry cancel_tried: false");
+  const runs = data.ghosts.map((g) => run({ id: g.id, name: g.workflow, created_at: g.created_at, run_started_at: g.created_at, status: "queued" }));
+  const r = classify(runs, { ...opts, untriedIds: new Set(untried.map((g) => g.id)) });
+  assert.equal(r.ghosts.length, data.ghosts.length);
+  assert.deepEqual(r.stale, [], "a listed ghost is still never stale");
+  const text = render({ ...r, silentWorkflows: [], staleMinutes: 30, now: NOW });
+  const nothing = text.split("\n").find((l) => l.startsWith("Known ghosts")) ?? "";
+  const notYet = text.split("\n").find((l) => l.startsWith("Stuck and not cancelled yet")) ?? "";
+  for (const g of untried) {
+    assert.ok(notYet.includes(`#${g.id}`), `#${g.id} is not named as not cancelled yet`);
+    assert.ok(!nothing.includes(`#${g.id}`), `#${g.id} is told as nothing to do`);
+  }
+  assert.match(notYet, /gh run cancel <id>/);
+  assert.ok(nothing.includes("#42066476714"), "a refused ghost left the known-ghosts line");
 });
