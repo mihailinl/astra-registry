@@ -3088,19 +3088,28 @@ function trust44Overrun(expected, roll7 = null) {
 
 // ROLL-7's own `trust44_read` record, from 6.50.0's shape on: a file whose
 // formula is `4 + R + E + A`, or that records any custom Apps, says what the
-// read costs, and that has to be what the registry counts and the contract
-// reserves. Older files (`4 + R + E`, reservation 12) are dated history and
-// exempt.
+// read of the pins IN THAT FILE costs, and that has to be what the file itself
+// counts and the contract reserves. It is counted from the file, not from the
+// expectation: an owner who adds a pending environment or a ruleset to the
+// expectation changes what the NEXT amendment will pin, not what this one
+// recorded, and that edit is held by `trust44Overrun` (the expectation fits
+// within 13), never by a ROLL-7 amendment it would otherwise force. Older files
+// (`4 + R + E`, reservation 12) are dated history and exempt.
 const TRUST44_FORMULA = "4 + R + E + A";
 
-/** Why a ROLL-7 file's `trust44_read` is not the read this registry counts for it, or null (also for an exempt older file). */
-function trust44ReadProblem(expected, roll7) {
+/** 4 + R + E + A counted from a ROLL-7 file's own rulesets, environments, pending environments and App records. */
+const trust44FileCalls = (roll7) => 4 + Object.keys(roll7?.rulesets ?? {}).length +
+  Object.keys(roll7?.environments ?? {}).length +
+  (Array.isArray(roll7?.pending_environments) ? roll7.pending_environments.length : 0) + trust44Apps(roll7);
+
+/** Why a ROLL-7 file's `trust44_read` is not the read its own pins cost, or null (also for an exempt older file). */
+function trust44ReadProblem(roll7) {
   const recordsApps = trust44Apps(roll7) > 0;
   if (roll7?.trust44_read?.formula !== TRUST44_FORMULA && !recordsApps) return null;
-  const want = { formula: TRUST44_FORMULA, calls: trust44Calls(expected, roll7), reservation: TRUST44_RESERVATION };
+  const want = { formula: TRUST44_FORMULA, calls: trust44FileCalls(roll7), reservation: TRUST44_RESERVATION };
   if (isDeepStrictEqual(roll7?.trust44_read, want)) return null;
   return `ROLL-7's file records trust44_read ${JSON.stringify(roll7?.trust44_read ?? null)}` +
-    `${recordsApps ? " beside custom_apps" : ""}, and the read this registry counts for it is ${JSON.stringify(want)} ` +
+    `${recordsApps ? " beside custom_apps" : ""}, and the read of the pins it records is ${JSON.stringify(want)} ` +
     "(contract 6.50.0: 4 + R + E + A within 13; ops tools/read-settings.mjs writes it)";
 }
 
@@ -3133,12 +3142,12 @@ test("repo-settings: TRUST-44's read of what ROLL-7 pins fits the 13 calls the c
   // more ruleset or environment, which 12 would not.
   // The newest file's own record of the read, from 6.50.0's shape on, proven
   // on the newest file in that shape and broken one value at a time.
-  assert.equal(trust44ReadProblem(expected, roll7), null, `${newest}'s trust44_read is not the read counted for it`);
-  const stamped = (d) => ({ ...d, trust44_read: { formula: TRUST44_FORMULA, calls: trust44Calls(expected, d), reservation: TRUST44_RESERVATION } });
+  assert.equal(trust44ReadProblem(roll7), null, `${newest}'s trust44_read is not the read counted for it`);
+  const stamped = (d) => ({ ...d, trust44_read: { formula: TRUST44_FORMULA, calls: trust44FileCalls(d), reservation: TRUST44_RESERVATION } });
   const gatedNow = stamped(withApps(["publish"]));
-  assert.equal(trust44ReadProblem(expected, gatedNow), null, "the newest file with publish's gate, in 6.50.0's shape, was refused");
-  assert.equal(trust44ReadProblem(expected, stamped(bare)), null, "6.50.0's shape with no App recorded was refused");
-  assert.equal(trust44ReadProblem(expected, { ...bare, trust44_read: { formula: "4 + R + E", calls: base, reservation: 12 } }), null,
+  assert.equal(trust44ReadProblem(gatedNow), null, "the newest file with publish's gate, in 6.50.0's shape, was refused");
+  assert.equal(trust44ReadProblem(stamped(bare)), null, "6.50.0's shape with no App recorded was refused");
+  assert.equal(trust44ReadProblem({ ...bare, trust44_read: { formula: "4 + R + E", calls: base, reservation: 12 } }), null,
     "an older file's record (4 + R + E within 12) is dated history and was refused");
   for (const [how, d] of [
     ["calls one short", { ...gatedNow, trust44_read: { ...gatedNow.trust44_read, calls: base } }],
@@ -3147,9 +3156,22 @@ test("repo-settings: TRUST-44's read of what ROLL-7 pins fits the 13 calls the c
     ["an App recorded and no trust44_read", (() => { const d = withApps(["publish"]); delete d.trust44_read; return d; })()],
     ["a member beside the three", { ...gatedNow, trust44_read: { ...gatedNow.trust44_read, note: "x" } }],
   ]) {
-    const said = trust44ReadProblem(expected, d);
+    const said = trust44ReadProblem(d);
     assert.ok(said && said.includes(TRUST44_FORMULA), `${how}: the record disagrees with the read and the check said ${JSON.stringify(said)}`);
   }
+  // Counted from the file: an expectation that gains a pending environment
+  // leaves the newest file's record right (and still fits within 13), while
+  // a file whose own pending list grows must count it.
+  const pendingAdded = structuredClone(expected);
+  pendingAdded.pending_environments = { ...(pendingAdded.pending_environments ?? {}),
+    "a-pending-one": structuredClone(Object.values(expected.environments)[0]) };
+  assert.equal(trust44Calls(pendingAdded, gatedNow), trust44Calls(expected, gatedNow) + 1, "the pending environment did not move the expectation's count");
+  assert.equal(trust44ReadProblem(gatedNow), null,
+    "the expectation gained a pending environment and the unchanged newest file's trust44_read went red; only a ROLL-7 amendment could clear it");
+  assert.equal(trust44Overrun(pendingAdded, gatedNow), null, "the expectation with one pending environment more does not fit within 13");
+  const filePending = { ...gatedNow, pending_environments: [...(gatedNow.pending_environments ?? []), "a-pending-one"] };
+  assert.ok(trust44ReadProblem(filePending)?.includes(`"calls":${gatedNow.trust44_read.calls + 1}`),
+    "a file pinning one pending environment more kept its old call count and the check passed it");
   assert.ok(4 + 1 + 6 + 1 + 1 <= TRUST44_RESERVATION && TRUST44_RESERVATION < 4 + 1 + 6 + 1 + 2,
     `TRUST44_RESERVATION is ${TRUST44_RESERVATION}, and contract 6.50.0 reserves 13: 12 with publish's gate recorded and room for one more`);
   // Proven on the committed expectation grown up to the reservation, which
