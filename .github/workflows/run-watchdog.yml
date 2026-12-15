@@ -79,6 +79,7 @@ jobs:
     outputs:
       status: ${{ steps.verdict.outputs.status }}
       codes: ${{ steps.verdict.outputs.codes }}
+      ids: ${{ steps.verdict.outputs.ids }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -168,16 +169,31 @@ jobs:
           node-version: '22'
       # From the verdict job's OUTPUTS, never an artifact. When the verdict job
       # could not ask at all (no outputs), that is red with its own code.
+      #
+      # The run ids go in as `ids`, because the alarm state is keyed by (check,
+      # code, id): without them the pair `A_RUN_STALE|` stood red from 11-23 for
+      # a ghost, and Signer 49413588128, held from 2026-12-14 22:53Z, was "the
+      # same red" and paged nothing new. Digits only, checked here; a list that
+      # is not one is dropped with a warning and the codes still page.
       - name: The verdict this run reached
         env:
           STATUS: ${{ needs.watchdog.outputs.status || 'red' }}
           CODES: ${{ needs.watchdog.outputs.codes }}
+          IDS: ${{ needs.watchdog.outputs.ids }}
         run: |
           set -euo pipefail
           codes=""
+          ids=""
           if [ "$STATUS" = red ]; then
             [ -n "$CODES" ] || CODES="A_WATCHDOG_BLIND"
             for c in ${CODES//,/ }; do codes="${codes:+$codes,}\"$c\""; done
+            if [ -n "$IDS" ]; then
+              if [[ "$IDS" =~ ^[0-9]{1,20}(,[0-9]{1,20}){0,39}$ ]]; then
+                for i in ${IDS//,/ }; do ids="${ids:+$ids,}\"$i\""; done
+              else
+                echo "::warning::the watchdog's ids output is not up to 40 comma-separated run ids; the alarm goes out without them"
+              fi
+            fi
           fi
           cat > verdict.json <<JSON
           {
@@ -185,11 +201,15 @@ jobs:
             "check": "run-watchdog",
             "status": "$STATUS",
             "codes": [$codes],
+            "ids": [$ids],
             "run": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }
           JSON
           if [ -z "$codes" ]; then
             grep -v '"codes": \[\]' verdict.json > verdict.tmp && mv verdict.tmp verdict.json
+          fi
+          if [ -z "$ids" ]; then
+            grep -v '"ids": \[\]' verdict.json > verdict.tmp && mv verdict.tmp verdict.json
           fi
           cat verdict.json
       - uses: ./.github/actions/alert

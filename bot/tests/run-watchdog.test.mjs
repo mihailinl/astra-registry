@@ -11,12 +11,15 @@
 // OUTSIDE TRUST-31's set, with the tool, its data and its workflow.
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { alertDecision } from "../alert.mjs";
+import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
-  alarmCodes, classify, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
+  alarmCodes, alarmIds, classify, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
   render, runAgeMinutes, silent, UNFINISHED,
 } from "../../tools/run-watchdog.mjs";
 
@@ -121,7 +124,7 @@ test("main, against a fake gh: a stale run is red and says so in the summary and
   const code = main([], { GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec, now: NOW, write: (s) => { printed += s; } });
   assert.equal(code, 1);
   assert.match(fs.readFileSync(summary, "utf8"), /1 STALE run\(s\)/);
-  assert.equal(fs.readFileSync(output, "utf8"), "status=red\ncodes=A_RUN_STALE\n");
+  assert.equal(fs.readFileSync(output, "utf8"), "status=red\ncodes=A_RUN_STALE\nids=42\n");
   assert.equal(printed, fs.readFileSync(summary, "utf8"));
   assert.equal(calls.filter((u) => u.includes("/actions/runs?status=")).length, UNFINISHED.length);
   assert.ok(calls.every((u) => u.startsWith("repos/o/r/")), "asks the repository it runs in");
@@ -206,4 +209,46 @@ test("a ghost nobody asked GitHub to cancel is named as not cancelled yet, never
   }
   assert.match(notYet, /gh run cancel <id>/);
   assert.ok(nothing.includes("#42066476714"), "a refused ghost left the known-ghosts line");
+});
+
+// ── the ids: a new stale run is a new alarm pair ────────────────────────────
+
+test("the alarm ids are the stale runs' ids, digits only, at most forty", () => {
+  assert.deepEqual(alarmIds({ stale: [{ id: 7 }, { id: 49413588128 }, { id: 7 }] }), ["7", "49413588128"]);
+  assert.deepEqual(alarmIds({ stale: [] }), []);
+  assert.equal(alarmIds({ stale: Array.from({ length: 50 }, (_, i) => ({ id: i + 1 })) }).length, 40);
+});
+
+/** The workflow's own `The verdict this run reached` step, run by bash with these outputs. */
+function verdictStep({ status, codes = "", ids = "" }) {
+  const src = workflowFile("run-watchdog.yml");
+  const step = /- name: The verdict this run reached\n([\s\S]*?)\n      - uses: \.\/\.github\/actions\/alert\n/.exec(src)[1];
+  const body = /run: \|\n([\s\S]*)$/.exec(step)[1].split("\n").map((l) => l.replace(/^ {10}/, "")).join("\n")
+    .replace("${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}", "https://github.com/o/r/actions/runs/9");
+  assert.doesNotMatch(body, /\$\{\{/, "every expression in the step is substituted");
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "wd-verdict-"));
+  execFileSync("bash", ["-c", body], { cwd: dir, env: { PATH: process.env.PATH, STATUS: status, CODES: codes, IDS: ids }, stdio: ["ignore", "ignore", "pipe"] });
+  return JSON.parse(fs.readFileSync(path.join(dir, "verdict.json"), "utf8"));
+}
+
+test("the alert job's verdict carries the run ids, and the channel's validator takes them", () => {
+  const v = verdictStep({ status: "red", codes: "A_RUN_STALE", ids: "49413588128,47899536312" });
+  assert.deepEqual(v.ids, ["49413588128", "47899536312"]);
+  assert.deepEqual(verdictProblems(v), []);
+  assert.equal(verdictStep({ status: "red", codes: "A_RUN_STALE" }).ids, undefined, "no ids, no member");
+  assert.equal(verdictStep({ status: "green", ids: "1" }).ids, undefined, "a green verdict carries none");
+  const bad = verdictStep({ status: "red", codes: "A_RUN_STALE", ids: "1,$(id)" });
+  assert.equal(bad.ids, undefined, "a list that is not digits is dropped");
+  assert.deepEqual(bad.codes, ["A_RUN_STALE"], "and the codes still page");
+});
+
+test("a new stale run pages while an old red with no id is in the state (2026-12-14)", () => {
+  const state = { schema: "astra.registry.alert-state/1", checks: { "run-watchdog": { pairs: ["A_RUN_STALE|", "A_WORKFLOW_SILENT|"], first_red: "2026-11-23T13:18:33Z", last_sent: "2026-12-14T10:26:16Z" } } };
+  const at = { now: new Date("2026-12-14T23:30:00Z") };
+  const before = verdictStep({ status: "red", codes: "A_RUN_STALE,A_WORKFLOW_SILENT" });
+  assert.equal(alertDecision(before, state, at).act, "quiet", "without ids, the held Signer was the same red");
+  const after = verdictStep({ status: "red", codes: "A_RUN_STALE,A_WORKFLOW_SILENT", ids: "49413588128" });
+  const d = alertDecision(after, state, at);
+  assert.equal(d.act, "page");
+  assert.ok(d.fresh.includes("A_RUN_STALE|49413588128"));
 });

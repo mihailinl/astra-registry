@@ -112,6 +112,22 @@ export function alarmCodes({ stale, silentWorkflows }) {
   return [...(stale.length > 0 ? ["A_RUN_STALE"] : []), ...(silentWorkflows.length > 0 ? ["A_WORKFLOW_SILENT"] : [])];
 }
 
+/** The most ids one verdict carries: bot/lib/alert-verdict.mjs refuses a list longer than 40. */
+export const MAX_ALARM_IDS = 40;
+
+/**
+ * The run ids a verdict for the alarm channel carries, digits only.
+ *
+ * The alarm state is keyed by (check, code, id), and a verdict without ids is
+ * one pair per code: from 2026-11-23 the pair `A_RUN_STALE|` stood red for a
+ * ghost, so a Signer that hung on 2026-12-14 was "the same red" and paged
+ * nothing new. With the ids, a new stale run is a new pair and pages at once.
+ */
+export function alarmIds({ stale }) {
+  const ids = [...new Set(stale.map((r) => String(r.id)))].filter((id) => /^[0-9]{1,20}$/.test(id));
+  return ids.slice(0, MAX_ALARM_IDS);
+}
+
 // ── cron: the longest gap a schedule leaves, for the canary ─────────────────
 
 function field(spec, lo, hi) {
@@ -190,7 +206,7 @@ export function main(argv = process.argv.slice(2), env = process.env, { exec = e
   if (notes.length > 0) text += `\nNot every run was read: ${notes.join("; ")}.\n`;
   write(text);
   if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, text);
-  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `status=${exitCode(result) ? "red" : "green"}\ncodes=${alarmCodes(result).join(",")}\n`);
+  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `status=${exitCode(result) ? "red" : "green"}\ncodes=${alarmCodes(result).join(",")}\nids=${alarmIds(result).join(",")}\n`);
   return exitCode(result);
 }
 
