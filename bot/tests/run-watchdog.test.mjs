@@ -565,3 +565,50 @@ test("no cancel, no dispatch; an unreadable run list dispatches nothing; a faile
   assert.equal(refused.code, 1);
   assert.match(refused.text, /gh workflow run sign\.yml --ref main/);
 });
+
+// ── review of 0bd7de6c, 4: the reads cancel-held trusts, each held to it ────
+
+test("cancel-held: GitHub answering with another run is not cancelled", async () => {
+  const w = world({ reread: { ...world().run, id: 49413588129 } });
+  const { text } = await cancel(w);
+  assert.deepEqual(w.posts, []);
+  assert.match(text, /not cancelled: GitHub answered with another run/);
+});
+
+test("cancel-held: a commit that changed between the two reads is not cancelled", async () => {
+  const w = world({ reread: { ...world().run, head_sha: MAIN_SHA } });
+  const { text } = await cancel(w);
+  assert.deepEqual(w.posts, []);
+  assert.match(text, /not cancelled: the run's commit changed between two reads/);
+});
+
+test("readTrust31Verdict asks with redirect: error, and a redirect it refuses is unreadable", async () => {
+  const seen = [];
+  const ok = await readTrust31Verdict(HELD_SHA, {
+    fetch: async (url, init) => {
+      seen.push({ url, init });
+      return { status: 200, text: async () => JSON.stringify({ schema: TRUST31_VERDICT_SCHEMA, sha: HELD_SHA, root_acknowledged: false }) };
+    },
+  });
+  assert.deepEqual(ok, { ok: true, root_acknowledged: false, verdict: null });
+  assert.equal(seen[0].url, `https://api.minice.ai/plugins/v1/trust31/verdict?sha=${HELD_SHA}`);
+  assert.equal(seen[0].init.redirect, "error", "a redirect is refused, never followed");
+  assert.equal(seen[0].init.method, "GET");
+  assert.equal(seen[0].init.headers.authorization, undefined, "no credential");
+  // What fetch does with redirect: "error" when the service answers 30x.
+  const redirected = await readTrust31Verdict(HELD_SHA, { fetch: async () => { throw new TypeError("fetch failed: unexpected redirect"); } });
+  assert.equal(redirected.ok, false);
+  assert.match(redirected.reason, /no answer \(fetch failed: unexpected redirect\)/);
+  // A 3xx that reached us anyway is not a 200.
+  assert.equal((await readTrust31Verdict(HELD_SHA, { fetch: answer(302, "") })).ok, false);
+});
+
+test("readTrust31Verdict: an answer over 64 KiB is refused, one at the cap is read", async () => {
+  const body = JSON.stringify({ schema: TRUST31_VERDICT_SCHEMA, sha: HELD_SHA, root_acknowledged: false });
+  const at = body + " ".repeat(64 * 1024 - body.length);
+  assert.equal(at.length, 64 * 1024);
+  assert.equal((await readTrust31Verdict(HELD_SHA, { fetch: answer(200, at) })).ok, true);
+  const over = await readTrust31Verdict(HELD_SHA, { fetch: answer(200, `${at} `) });
+  assert.equal(over.ok, false);
+  assert.match(over.reason, /not a short JSON document/);
+});
