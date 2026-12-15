@@ -19,7 +19,7 @@ import test from "node:test";
 import { alertDecision } from "../alert.mjs";
 import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
-  alarmCodes, alarmIds, cancelDecision, classify, gateSuspects, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
+  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
   render, runAgeMinutes, silent, UNFINISHED,
 } from "../../tools/run-watchdog.mjs";
 
@@ -611,4 +611,18 @@ test("readTrust31Verdict: an answer over 64 KiB is refused, one at the cap is re
   const over = await readTrust31Verdict(HELD_SHA, { fetch: answer(200, `${at} `) });
   assert.equal(over.ok, false);
   assert.match(over.reason, /not a short JSON document/);
+});
+
+test("sign.yml has a job named publish in environment publish: GATE_JOB and SIGNER_PATH are what the watchdog reads", () => {
+  assert.equal(SIGNER_PATH, ".github/workflows/sign.yml");
+  assert.equal(GATE_JOB, "publish");
+  const src = fs.readFileSync(path.join(ROOT, SIGNER_PATH), "utf8");
+  assert.match(src, /^name: Signer\s*$/m);
+  const body = src.slice(src.indexOf("\njobs:\n"));
+  const heads = [...body.matchAll(/^ {2}([a-z0-9-]+):\s*$/gm)];
+  const jobs = Object.fromEntries(heads.map((m, k) => [m[1], body.slice(m.index, k + 1 < heads.length ? heads[k + 1].index : undefined)]));
+  assert.ok(jobs[GATE_JOB], `${SIGNER_PATH} has no job named ${GATE_JOB}`);
+  assert.match(jobs[GATE_JOB], /^ {4}environment: publish\s*$/m, `job ${GATE_JOB} is not in environment publish`);
+  const inPublish = Object.keys(jobs).filter((j) => /^ {4}environment:\s*publish\s*$|^ {6}name:\s*publish\s*$/m.test(jobs[j]));
+  assert.deepEqual(inPublish, [GATE_JOB], "exactly one job waits on environment publish, and it is the one whose age is the gate's wait");
 });
