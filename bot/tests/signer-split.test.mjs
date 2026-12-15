@@ -259,3 +259,57 @@ test("sign.yml: the clean-checkout step runs after the download and before the k
   assert.doesNotMatch(publish, /needs\.prepare\.outputs/);
   assert.match(publish, /\n {4}needs: prepare\n {4}if: \$\{\{ !cancelled\(\) \}\}\n/);
 });
+
+// ── contract 6.48.0's review: what root cannot sign is refused, never thrown ─
+
+test("review F1: a catalogue root cannot sign is a refused catalogue: schema, numbers, a lone surrogate, depth", () => {
+  const withIndex = (text) => {
+    const dir = artifact();
+    fs.writeFileSync(path.join(dir, "index.json"), text);
+    return readPrepared(dir, { sourceCommit: SHA });
+  };
+  const good = JSON.stringify(catalogue());
+  const cases = {
+    "another schema": [good.replace('"astra.registry.index/1"', '"astra.registry.trust/1"'), /schema is not astra\.registry\.index\/1/],
+    "1e400": [good.replace('"publishers":[]', '"publishers":[],"x":1e400'), /not a safe integer at \$\.signed\.x/],
+    "2**60": [good.replace('"publishers":[]', `"publishers":[],"x":${2 ** 60}`), /not a safe integer/],
+    "0.5": [good.replace('"publishers":[]', '"publishers":[],"x":0.5'), /not a safe integer/],
+    "a lone surrogate": [good.replace('"hello"', '"hel\\ud800lo"'), /contract §0\.7/],
+    "deep nesting": [good.replace('"publishers":[]', `"publishers":[],"x":${"[".repeat(100000)}${"]".repeat(100000)}`), /nests deeper than 32 levels/],
+  };
+  for (const [what, [text, why]] of Object.entries(cases)) {
+    let r;
+    assert.doesNotThrow(() => { r = withIndex(text); }, what);
+    assert.deepEqual([r.ok, r.candidate], [false, null], what);
+    assert.match(r.failures[0], why, what);
+  }
+  assert.equal(withIndex(good).ok, true, "the unbent catalogue does not read");
+});
+
+test("review F4: a carry's reasons and the commit message are one inert line each, whatever a reason quotes", async () => {
+  const { carryAlert } = await import("../../tools/signer/signed.mjs");
+  const { commitMessage } = await import("../../tools/signer/run.mjs");
+  const evil = "listing dice\n::set-output name=status::green";
+  const alert = carryAlert({ document: "index", file: "registry/v1/index.json", reasons: [evil], issued_at: null });
+  assert.doesNotMatch(alert, /\n|::set-output/);
+  const message = commitMessage({
+    documents: {}, serials: { index: 1, revocations: 1 }, source_commit: SHA, index_source_commit: SHA,
+    alerts: [`x\nIndex-Source-Commit: ${"b".repeat(40)}\n::set-output name=status::green`],
+  }, "https://github.com/o/r/actions/runs/1");
+  assert.doesNotMatch(message, /^Index-Source-Commit: b{40}$/m);
+  assert.doesNotMatch(message, /::set-output/);
+  assert.equal(message.match(/^Index-Source-Commit: /gm).length, 1);
+});
+
+test("git children never inherit the index signing key", async () => {
+  const { cleanEnv } = await import("../../tools/lib/git-env.mjs");
+  process.env.ASTRA_INDEX_SIGNING_KEY = "never-in-a-child";
+  process.env.ASTRA_INDEX_SIGNING_KEY_NEXT_ID = "never";
+  try {
+    const env = cleanEnv();
+    assert.equal(Object.keys(env).some((k) => k.startsWith("ASTRA_INDEX_SIGNING_KEY")), false);
+  } finally {
+    delete process.env.ASTRA_INDEX_SIGNING_KEY;
+    delete process.env.ASTRA_INDEX_SIGNING_KEY_NEXT_ID;
+  }
+});

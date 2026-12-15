@@ -44,6 +44,7 @@ import { SERIAL_FLAGS, SERIAL_PATHSPEC, buildRevocations } from "../lib/revocati
 import { ijsonProblems, stableStringify } from "../lib/canonical.mjs";
 import { REPO_ROOT } from "../lib/sources.mjs";
 import { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE, namedAssets } from "../lib/catalogue-assets.mjs";
+import { INDEX_SCHEMA } from "../../bot/lib/sign.mjs";
 import { blobAt, gitMaybe, revCount } from "./git.mjs";
 
 /**
@@ -515,7 +516,10 @@ export function carryAlert(result) {
         "(SERVE_85_SERIAL_AHEAD). A carry at the carried serial with the carried entries is reported by this " +
         "alert alone."
       : "";
-  return `CARRY ${result.file}: ${result.reasons.join("; ")}. ${served}.${outage}`;
+  // Each reason one inert line (contract 6.48.0's review, F4): a reason can
+  // quote a listing id or a prepare-job failure, and this sentence is printed
+  // as a `::warning::` and written into the `signed` commit's message.
+  return `CARRY ${result.file}: ${result.reasons.map(inertLine).join("; ")}. ${served}.${outage}`;
 }
 
 // ── the prepare job's artifact ──────────────────────────────────────────────
@@ -663,8 +667,18 @@ export function readPrepared(dir, { sourceCommit }) {
   }
   if (!files[PREPARED_INDEX]) return refused(`its plan says the catalogue passed, and it has no ${PREPARED_INDEX}`);
   if (files[PREPARED_INDEX].length > PREPARED_INDEX_MAX_BYTES) return refused(`${PREPARED_INDEX} passes ${PREPARED_INDEX_MAX_BYTES} bytes`);
+  // Every value root cannot sign is a refused catalogue here, never a throw
+  // inside the signer, which would take the withdrawal list down with it: the
+  // depth and the numbers first (a walk without recursion), then contract
+  // §0.7 on the bytes (UTF-8, JSON, I-JSON strings: a lone surrogate, a
+  // noncharacter).
   let candidate;
   try { candidate = JSON.parse(files[PREPARED_INDEX].toString("utf8")); } catch { return refused(`${PREPARED_INDEX} is not JSON`); }
+  const valueProblem = catalogueValueProblem(candidate);
+  if (valueProblem) return refused(valueProblem);
+  let strings;
+  try { strings = recordStringProblems(files[PREPARED_INDEX]); } catch (e) { strings = [{ path: "$", problem: inertLine(e?.message ?? e) }]; }
+  if (strings.length) return refused(`${PREPARED_INDEX} ${inertLine(`${strings[0].path} carries ${strings[0].problem}`)} (contract §0.7)`);
   const envelopeProblem = catalogueEnvelopeProblem(candidate);
   if (envelopeProblem) return refused(envelopeProblem);
   if (candidate.signed.serial !== plan.serial) {
@@ -683,6 +697,32 @@ export function readPrepared(dir, { sourceCommit }) {
   return { ok: true, failures: [], notes, candidate, assets, serial: plan.serial };
 }
 
+/** How deep a prepared catalogue may nest. The generator's deepest path is a handful of levels. */
+export const PREPARED_MAX_DEPTH = 32;
+
+/**
+ * Why a prepared catalogue holds a value root cannot sign, or null: deeper
+ * than PREPARED_MAX_DEPTH, or a number that is not a safe integer (the
+ * catalogue carries none, and RFC 8785 as the signer canonicalises refuses
+ * what JSON.parse admits: 1e400 is Infinity, 2**60 and 0.5 are not
+ * integers it may write). Walked without recursion, so the depth itself
+ * cannot exhaust the stack.
+ */
+export function catalogueValueProblem(doc) {
+  const stack = [[doc, 0, "$"]];
+  while (stack.length) {
+    const [value, depth, where] = stack.pop();
+    if (depth > PREPARED_MAX_DEPTH) return `${PREPARED_INDEX} nests deeper than ${PREPARED_MAX_DEPTH} levels`;
+    if (typeof value === "number" && !Number.isSafeInteger(value)) {
+      return `${PREPARED_INDEX} carries a number that is not a safe integer at ${inertLine(where)}`;
+    }
+    if (value !== null && typeof value === "object") {
+      for (const [k, v] of Object.entries(value)) stack.push([v, depth + 1, `${where}.${k}`.slice(0, 200)]);
+    }
+  }
+  return null;
+}
+
 /**
  * Why a prepared catalogue is not an unsigned catalogue envelope, or null.
  * The banner outside `signed` is unauthenticated text a client never reads
@@ -699,6 +739,7 @@ function catalogueEnvelopeProblem(doc) {
   }
   const signed = doc.signed;
   if (signed === null || typeof signed !== "object" || Array.isArray(signed)) return `${PREPARED_INDEX}'s \`signed\` is not an object`;
+  if (signed.schema !== INDEX_SCHEMA) return `${PREPARED_INDEX}'s schema is not ${INDEX_SCHEMA}`;
   if (!Number.isSafeInteger(signed.serial) || signed.serial < 0) return `${PREPARED_INDEX}'s serial is not a whole number`;
   if (!Array.isArray(signed.plugins)) return `${PREPARED_INDEX}'s \`plugins\` is not a list`;
   return null;
@@ -715,6 +756,11 @@ function catalogueEnvelopeProblem(doc) {
 export function rootCatalogueGate({ prepared, serial, head }) {
   if (!prepared.ok) return { ...prepared, serial };
   const fail = (why) => ({ ...prepared, ok: false, failures: [why], candidate: null, assets: new Map(), serial });
+  // Whatever handed it over, a catalogue whose canonical bytes cannot be
+  // written is refused here, before any comparison would throw on it (review F1).
+  const unsignable = catalogueValueProblem(prepared.candidate);
+  if (unsignable) return fail(unsignable);
+  try { stableStringify(prepared.candidate); } catch (e) { return fail(`the prepared catalogue has no canonical bytes (${inertLine(e?.message ?? e)})`); }
   if (prepared.serial !== serial) {
     return fail(`the prepared catalogue states serial ${prepared.serial}, and D3's count at the Source-Commit is ${serial} ` +
       "(DEC-9); the serial is recounted where the key is, never taken from the artifact");

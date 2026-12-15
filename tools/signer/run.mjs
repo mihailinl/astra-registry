@@ -74,11 +74,14 @@ import {
 } from "./key-window.mjs";
 import {
   SIGNED_BRANCH, SIGNED_FILES, carryAlert, copiesAt, fetchSignedHead, indexSizeVerdict, maxIndexBytes, planSigning,
-  readPrepared, readTree, recordStringProblems, resignAfterHoursFor,
+  inertLine, readPrepared, readTree, recordStringProblems, resignAfterHoursFor,
 } from "./signed.mjs";
 import { askVerdicts, fetchVerdict, verdictHold } from "./verdict-read.mjs";
 import { budgetLine, budgetWarning, indexBudget } from "../lib/index-budget.mjs";
 import { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, assetFilesFor } from "../lib/catalogue-assets.mjs";
+
+/** SERVE-50: the service and every client refuse a catalogue over this many bytes. Root's own bound on the cap. */
+export const SERVE_50_MAX_INDEX_BYTES = 1_048_576;
 
 /** The catalogue's schema, which the signed catalogue is checked against (`indexSchemaProblem`). */
 export const INDEX_SCHEMA_PATH = "schema/index-v1.json";
@@ -208,8 +211,18 @@ export async function signRun({
   // commit as the trust.json that drops it, never from a working tree.
   const retirements = retirementRecordAt({ root, sha: sourceCommit });
   const keys = keyPlan({ candidateTrust, headTrust, delegatedAt, now, available, retirements });
-  // One cap for the plan's gate and for the signed bytes below.
-  const cap = limit ?? maxIndexBytes();
+  // The cap on the signed catalogue's bytes: policy/limits.json's, never above
+  // SERVE-50's number, which is spelt here in root code because the policy
+  // file is not root (contract 6.48.0's review, F2): a policy edit that raised
+  // it would otherwise sign a catalogue every client refuses. A policy file
+  // that cannot be read carries the catalogue and still signs the list.
+  let cap = SERVE_50_MAX_INDEX_BYTES;
+  let capProblem = null;
+  try {
+    cap = Math.min(limit ?? maxIndexBytes(), SERVE_50_MAX_INDEX_BYTES);
+  } catch (e) {
+    capProblem = `the catalogue's cap cannot be read from policy/limits.json (${inertLine(e?.message ?? e)})`;
+  }
   const plan = planSigning({
     root,
     sourceCommit,
@@ -308,12 +321,26 @@ export async function signRun({
       continue;
     }
 
-    const signed = signDocument({ name, candidate: decided.candidate, signers, now });
+    if (name === "index" && capProblem) {
+      carryOrBlock(capProblem);
+      continue;
+    }
+    // Signing and its canonical bytes can refuse a value (contract 6.48.0's
+    // review, F1); that refusal is this document's, carried or blocked like
+    // any other, and never a throw that takes the other document with it.
     // The catalogue one member per line, with no indentation (2026-11-22,
     // policy/limits.json max_index_bytes_note): the signature is over jcs of
     // `signed`, so whitespace is never signed, and it was 10 % of a document
     // every client refuses over 1 MiB.
-    const bytes = name === "index" && indexLayout !== "indented" ? catalogueStringify(signed) : stableStringify(signed);
+    let signed;
+    let bytes;
+    try {
+      signed = signDocument({ name, candidate: decided.candidate, signers, now });
+      bytes = name === "index" && indexLayout !== "indented" ? catalogueStringify(signed) : stableStringify(signed);
+    } catch (e) {
+      carryOrBlock(`${file} could not be signed as built (${inertLine(e?.message ?? e)})`);
+      continue;
+    }
 
     // SERVE-49 on the bytes a client receives (ops couplings 155). These are
     // the bytes `writeTree` puts on `signed`, the service holds to SERVE-50's
@@ -564,7 +591,8 @@ export function commitMessage(record, runUrl) {
   const subject =
     `signed: catalogue ${record.serials.index}, withdrawal list ${record.serials.revocations}` +
     ` at ${record.source_commit.slice(0, 12)}`;
-  const carries = record.alerts.length ? `\n\n${record.alerts.join("\n")}` : "";
+  // One inert line per alert, so no alert can add a line, a trailer among them, to the message (review F4).
+  const carries = record.alerts.length ? `\n\n${record.alerts.map(inertLine).join("\n")}` : "";
   return (
     `${subject}\n\n${decisions}${carries}\n\n` +
     `Source-Commit: ${record.source_commit}\n` +

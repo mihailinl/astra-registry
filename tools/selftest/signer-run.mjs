@@ -1618,6 +1618,46 @@ export async function run() {
     assert(refused?.includes("root code never builds one"), `signRun ran without a prepared catalogue: ${refused}`);
   });
 
+  await test("6.48.0 review F1/F2: a catalogue root cannot sign, or over SERVE-50 under a raised policy cap, is carried and the list still commits", async () => {
+    // The withdrawal list must always go out. Each catalogue below reaches
+    // signRun past readPrepared (as a bent prepare job's catalogueGate would
+    // hand it in a suite), and each is carried at the head while the list,
+    // which root builds itself, commits.
+    const t = makeTree("split-unsignable");
+    t.addListing("dice-roller");
+    const first = t.commit("a listing");
+    const issuedAt = new Date("2026-09-19T00:00:00Z");
+    const head = headFrom({
+      index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+      revocations: signRevocations({ signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } }, { signer: signerFor(KEY_A), issuedAt }),
+      trust: trustDelegating([KEY_A]), sha: first,
+    });
+    t.addListing("second-plugin");
+    t.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+    const both = t.commit("a second listing and an advisory");
+    const opts = { root: t.dir, sourceCommit: both, head, now: "2026-09-19T02:00:00Z",
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) };
+    const gate = await catalogueGate({ root: t.dir, serial: serialsAt({ root: t.dir, sha: both }).index, head, limit: 1048576 });
+    const bend = (signed) => ({ ...gate, candidate: { ...gate.candidate, signed: { ...gate.candidate.signed, ...signed } } });
+    const carried = async (what, prepared, extra = {}) => {
+      let r;
+      try { r = await signPrepared({ ...opts, ...extra, prepared }); } catch (e) { assert(false, `${what}: the run threw (${e.message})`); }
+      assertEqual(`${r.documents.index.decision} ${r.documents.revocations.decision} ${r.commit}`, "carry changed true",
+        `${what}: not the catalogue carried and the list committed`);
+      assertEqual(r.files[SIGNED_FILES.index], head.bytes.index, `${what}: the carried catalogue is not the head's bytes`);
+      return r;
+    };
+    await carried("a number that is not a safe integer", bend({ x: 0.5 }));
+    await carried("a lone surrogate", bend({ x: "a\ud800" }));
+    // A schema signIndex refuses: the signing throws, and that refusal is the catalogue's alone.
+    const schema = await carried("another schema", bend({ schema: "astra.registry.trust/1" }));
+    assert(schema.alerts.some((a) => a.includes("could not be signed as built")), `no alert names the refused signing: ${schema.alerts.join(" | ")}`);
+    // F2: policy raised to 4 MiB, the catalogue over SERVE-50's 1 MiB: root's literal holds.
+    const big = bend({ plugins: gate.candidate.signed.plugins.map((p, i) => (i ? p : { ...p, description: "x".repeat(1_100_000) })) });
+    const over = await carried("over SERVE-50 under a 4 MiB policy cap", big, { limit: 4 * 1024 * 1024 });
+    assert(over.alerts.some((a) => a.includes("1048576")), `the carry does not name SERVE-50's cap: ${over.alerts.join(" | ").slice(0, 400)}`);
+  });
+
   await test("TRUST-31's verdict (6.43.0): live signs, shadow signs nothing, no answer signs the withdrawal list alone", async () => {
     // The owner's stop has to stop what installations are served. Before
     // 6.43.0 shadow withheld bot calls and nothing else, and this job signed a
