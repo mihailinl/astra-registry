@@ -81,7 +81,8 @@ import {
   DOCUMENT_DOMAINS, keyPlan, readDelegationTimes, refusesDroppedKey, retirementRecordAt, trustAtCommit,
 } from "./key-window.mjs";
 import {
-  SIGNED_BRANCH, SIGNED_FILES, assetNameProblem, carryAlert, copiesAt, fetchSignedHead, headAssetFiles, indexSizeVerdict, maxIndexBytes,
+  SIGNED_BRANCH, SIGNED_FILES, assetNameProblem, carryAlert, copiesAt, fallbackAlert, fallbackFor, fetchSignedHead, headAssetFiles,
+  indexSizeVerdict, maxIndexBytes,
   planSigning, inertLine, readPrepared, readTree, recordStringProblems, resignAfterHoursFor,
 } from "./signed.mjs";
 import { askVerdicts, fetchVerdict, verdictHold } from "./verdict-read.mjs";
@@ -274,25 +275,30 @@ export async function signRun({
     // A document this run may not sign, or signed past what a client accepts:
     // the head's exact bytes with an alert, or, with nothing to carry, no
     // commit at all. One decision for both reasons.
-    const carryOrBlock = (reason, extra = []) => {
-      const headBytes = head?.present ? head.bytes[name] : null;
-      const carryAllowed = name === "index" ? keys.carryCatalogueAllowed : true;
-      if (carryAllowed && typeof headBytes === "string") {
-        const headDoc = head.documents[name];
-        documents[name] = {
-          decision: "carry",
-          serial: headDoc?.signed?.serial ?? null,
-          bytes: headBytes,
-          doc: headDoc,
-        };
+    // The decision is signed.mjs's (`fallbackFor`), as for a failed gate: a
+    // list whose candidate cannot be signed is the head's content re-signed,
+    // once, unless that is what just failed; a catalogue is carried.
+    const carryOrBlock = (reason, extra = [], { resignHead = name === "revocations" && !decided.fallback } = {}) => {
+      const fb = fallbackFor({
+        name, file, head, reasons: [reason], now, serial: decided.serial, resignHead,
+        carryAllowed: name === "index" ? keys.carryCatalogueAllowed : true,
+      });
+      if (fb.decision === "resign") {
+        try {
+          const signed = signDocument({ name, candidate: fb.candidate, signers: keys[name].signers, now });
+          documents[name] = { decision: "resign", serial: fb.serial, bytes: stableStringify(signed), doc: signed, signed_by: keys[name].signers.map((s) => s.key_id) };
+          codes.push(CODES.carry[name], ...extra);
+          alerts.push(fallbackAlert(fb));
+          return;
+        } catch (e) {
+          carryOrBlock(`${reason}; and the head's list could not be re-signed (${inertLine(e?.message ?? e)})`, extra, { resignHead: false });
+          return;
+        }
+      }
+      if (fb.decision === "carry") {
+        documents[name] = { decision: "carry", serial: fb.serial, bytes: fb.bytes, doc: head.documents[name] };
         codes.push(CODES.carry[name], ...extra);
-        alerts.push(carryAlert({
-          document: name,
-          file,
-          reasons: [reason],
-          issued_at: headDoc?.signed?.issued_at ?? null,
-          expires_at: headDoc?.signed?.expires_at ?? null,
-        }));
+        alerts.push(carryAlert(fb));
       } else {
         documents[name] = { decision: "blocked", serial: decided.serial, bytes: null, doc: null };
         codes.push(CODES.blocked, ...extra);
@@ -365,6 +371,8 @@ export async function signRun({
         doc: signed,
         signed_by: signers.map((s) => s.key_id),
       };
+      // The head's list re-signed as served (`fallbackFor`): published, and red.
+      if (decided.fallback) codes.push(CODES.carry[name]);
     };
     try {
       signOne();

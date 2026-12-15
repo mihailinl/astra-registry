@@ -390,6 +390,55 @@ export function rootListGate({ root, sourceCommit, prepared, serial, head }) {
 }
 
 /**
+ * What a document becomes when this run may not publish its candidate: the
+ * one place that decides it, for a failed gate (`decideDocument`) and for a
+ * refusal after planning (tools/signer/run.mjs).
+ *
+ * **The withdrawal list never ages** (sign.yml: "a failed build must never age
+ * the list"). With `resignHead`, the default for the list, it is the head's
+ * own content, `signed` minus its two times, re-signed at the head's serial
+ * with fresh times: a client that holds it learns nothing new and loses
+ * nothing, and its freshness window starts again. Carrying the head's bytes
+ * unchanged would let a prepare job that fails for seven days block every
+ * install (§5.5). Otherwise, and for the catalogue, the head's exact bytes
+ * (`carry`), or `blocked` when there is nothing to carry or D10 forbids it.
+ *
+ * @param {{name: string, file: string, head: object, reasons: string[], now: string,
+ *          carryAllowed?: boolean, resignHead?: boolean, serial?: number|null}} o
+ */
+export function fallbackFor({ name, file, head, reasons, now, carryAllowed = true, resignHead = name === "revocations", serial = null }) {
+  const headDoc = head?.present ? head.documents?.[name] ?? null : null;
+  const headBytes = head?.present ? head.bytes?.[name] ?? null : null;
+  const signed = headDoc?.signed;
+  if (resignHead && signed && typeof signed === "object" && Number.isSafeInteger(signed.serial)) {
+    const { issued_at, expires_at, ...content } = signed;
+    return {
+      document: name, file, decision: "resign", fallback: true, reasons, serial: signed.serial, issued_at: now,
+      candidate: { ...(typeof headDoc.$comment === "string" ? { $comment: headDoc.$comment } : {}), signatures: [], signed: content },
+    };
+  }
+  if (carryAllowed && headDoc !== null && typeof headBytes === "string") {
+    return {
+      document: name, file, decision: "carry", reasons, serial: signed?.serial ?? null, bytes: headBytes,
+      issued_at: signed?.issued_at ?? null, expires_at: signed?.expires_at ?? null,
+    };
+  }
+  return {
+    document: name, file, decision: "blocked", reasons, serial, bytes: null,
+    blocked_because: carryAllowed
+      ? "`signed` has no usable copy of this document to carry forward"
+      : "D10's compromise mode forbids carrying a document signed by the dropped key",
+  };
+}
+
+/** The alert a re-signed head list raises: what was not published, and that the served list stays fresh. */
+export function fallbackAlert(result) {
+  return `RESIGNED ${result.file} AS SERVED: ${result.reasons.map(inertLine).join("; ")}. The list at \`signed\`'s head, ` +
+    `serial ${result.serial}, is signed again with fresh times, so it never ages; nothing at this Source-Commit is ` +
+    "published in it until the reason above clears.";
+}
+
+/**
  * One document's decision, given its gates and the head.
  *
  * `changed` and `resign` are signed this run at `now`; `unchanged` and `carry`
@@ -421,37 +470,13 @@ export function decideDocument({
   const headBytes = head?.present ? head.bytes[name] : null;
   const canCarry = carryAllowed && headDoc !== null && typeof headBytes === "string";
 
-  const carry = (reasons) => ({
-    document: name,
-    file,
-    decision: "carry",
-    reasons,
-    serial: headDoc?.signed?.serial ?? null,
-    bytes: headBytes,
-    issued_at: headDoc?.signed?.issued_at ?? null,
-    expires_at: headDoc?.signed?.expires_at ?? null,
-  });
-  const blocked = (reasons, why) => ({
-    document: name,
-    file,
-    decision: "blocked",
-    reasons,
-    blocked_because: why,
-    serial: gate.serial,
-    bytes: null,
-  });
+  // A carry here keeps the head's exact bytes on purpose: the held change and
+  // SERVE-89's clock are about publishing NEW content, and re-signing the
+  // head would not help either (`resignHead: false`).
+  const carry = (reasons) => fallbackFor({ name, file, head, reasons, now, carryAllowed, resignHead: false, serial: gate.serial });
+  const blocked = (reasons, why) => ({ ...fallbackFor({ name, file, head: null, reasons, now, serial: gate.serial }), blocked_because: why });
 
-  if (!gate.ok) {
-    if (!canCarry) {
-      return blocked(
-        gate.failures,
-        carryAllowed
-          ? "`signed` has no usable copy of this document to carry forward"
-          : "D10's compromise mode forbids carrying a document signed by the dropped key",
-      );
-    }
-    return carry(gate.failures);
-  }
+  if (!gate.ok) return fallbackFor({ name, file, head, reasons: gate.failures, now, carryAllowed, serial: gate.serial });
 
   const candidateContent = stableStringify(contentOf(gate.candidate));
   const headContent = headDoc ? stableStringify(contentOf(headDoc)) : null;
@@ -1074,6 +1099,7 @@ export function planSigning({
   const refusals = [];
   for (const result of Object.values(documents)) {
     if (result.decision === "carry") alerts.push(carryAlert(result));
+    if (result.fallback) alerts.push(fallbackAlert(result));
     if (result.decision === "blocked") {
       refusals.push(
         `BLOCKED ${result.file}: ${result.reasons.join("; ")} — ${result.blocked_because}. ` +

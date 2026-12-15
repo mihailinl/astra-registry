@@ -46,7 +46,7 @@ import { buildRevocations } from "../lib/revocations.mjs";
 import { REVOCATIONS_SCHEMA, TRUST_SCHEMA, signEnvelope } from "../../bot/lib/sign.mjs";
 import { RETIREMENTS_PATH, RETIREMENTS_SCHEMA, WINDOW_EXEMPT_KEY_IDS } from "../signer/key-window.mjs";
 import {
-  RESIGN_AFTER_HOURS, RESIGN_HOURS_BY_EVENT, SIGNED_FILES, catalogueGate, fetchSignedHead, indexSchemaProblem, planRun, serialsAt, readmeLossNote, withholdGainedMembers, withholdReadmeLoss, withheldNote,
+  RESIGN_AFTER_HOURS, RESIGN_HOURS_BY_EVENT, SIGNED_FILES, catalogueGate, contentOf, fetchSignedHead, indexSchemaProblem, planRun, serialsAt, readmeLossNote, withholdGainedMembers, withholdReadmeLoss, withheldNote,
 } from "../signer/plan.mjs";
 import { trailersOf } from "../served-set/provenance.mjs";
 import { headAssetFiles } from "../signer/pages.mjs";
@@ -1656,8 +1656,13 @@ export async function run() {
     assertEqual(live.documents.revocations.decision, "changed", "live: a list that takes an entry back was not signed");
     // Held, it is not signed: the list at the head stays served, and the alert says why.
     const held = await signRun({ ...opts, verdict: { outcome: "hold", answers: [], message: "TRUST-31's verdict read gave no answer for abc (404)" } });
-    assertEqual(held.documents.revocations.decision, "carry", "held: a list that drops a served entry was signed");
-    assertEqual(held.files[SIGNED_FILES.revocations], head.bytes.revocations, "held: the carried list is not the head's bytes");
+    // The head's list is re-signed as served (never aged), and the list that drops the entry is not signed.
+    assertEqual(held.documents.revocations.decision, "resign", "held: the head's list was not re-signed as served");
+    const heldList = JSON.parse(held.files[SIGNED_FILES.revocations]);
+    assertEqual(stableStringify(heldList.signed.revocations), stableStringify(head.documents.revocations.signed.revocations),
+      "held: the re-signed list is not the head's entries");
+    assertEqual(heldList.signed.serial, head.documents.revocations.signed.serial, "held: the re-signed list is not at the head's serial");
+    assertEqual(heldList.signed.issued_at, "2026-09-19T02:00:00Z", "held: the head's list was not given fresh times");
     assert(held.alerts.some((a) => a.includes("drops 1 entry of the list at `signed`'s head (ASTRA-2026-0001)")),
       `the carry does not name the dropped entry: ${held.alerts.join(" | ")}`);
 
@@ -1840,10 +1845,11 @@ export async function run() {
       editJson(d, "plan.json", (p) => { p.list.verdict = "fail"; p.list.failures = ["an advisory breaks MOD-41"]; });
       fs.rmSync(path.join(d, "revocations.json"));
     });
-    assertEqual(outcome(failedList), "changed carry true", "a list whose verdict failed was signed");
+    assertEqual(outcome(failedList), "changed resign true", "a list whose verdict failed was not the head's re-signed");
+    assertEqual(JSON.parse(failedList.files[SIGNED_FILES.revocations]).signed.serial, 1, "the fallback is not the head's list at the head's serial");
     assert(failedList.alerts.some((a) => a.includes("an advisory breaks MOD-41")), `the carry does not say why: ${failedList.alerts.join(" | ")}`);
     const malformed = await through("list-shape", (d) => editJson(d, "revocations.json", (l) => { l.signed.revocations[0].kind = "url"; }));
-    assertEqual(outcome(malformed), "changed carry true", "a malformed list was signed");
+    assertEqual(outcome(malformed), "changed resign true", "a malformed list was signed, or the head's was not re-signed");
     assert(malformed.alerts.some((a) => a.includes("has the kind \"url\"")), `the carry does not name the shape: ${malformed.alerts.join(" | ")}`);
     const recount = await through("list-serial", (d) => {
       editJson(d, "revocations.json", (l) => { l.signed.serial += 5; });
@@ -1861,6 +1867,31 @@ export async function run() {
     writePrepared(dir, { sourceCommit: both, gate: documents, list: documents.list });
     const held = await signPrepared({ ...opts, verdict: hold, prepared: readPrepared(dir, { sourceCommit: both }) });
     assertEqual(outcome(held), "carry changed true", "the withdrawal-only run did not sign the list alone");
+  });
+
+  await test("a failed build never ages the list: with no artifact, the head's list is re-signed at its serial with fresh times", async () => {
+    const t = makeTree("list-never-ages");
+    t.addListing("dice-roller");
+    t.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+    const first = t.commit("a listing and an advisory");
+    const issuedAt = new Date("2026-09-12T00:00:00Z");
+    const served = signRevocations(buildRevocations({ root: t.dir, serial: serialsAt({ root: t.dir, sha: first }).revocations }),
+      { signer: signerFor(KEY_A), issuedAt });
+    const head = headFrom({
+      index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+      revocations: served, trust: trustDelegating([KEY_A]), sha: first,
+    });
+    const now = "2026-09-18T23:00:00Z";
+    const missing = readPrepared(path.join(tmp, "list-never-ages-none"), { sourceCommit: first });
+    const r = await signPrepared({ root: t.dir, sourceCommit: first, head, now, prepared: missing,
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) });
+    assertEqual(`${r.documents.revocations.decision} ${r.commit}`, "resign true", "the list was carried as it was, to expire");
+    const list = JSON.parse(r.files[SIGNED_FILES.revocations]);
+    assertEqual(stableStringify(contentOf(list)), stableStringify(contentOf(served)), "the re-signed list is not the head's content");
+    assertEqual([list.signed.issued_at, list.signed.expires_at].join(" "), "2026-09-18T23:00:00Z 2026-09-25T23:00:00Z", "the times are not fresh");
+    assertEqual(r.documents.index.decision, "carry", "the catalogue was not carried");
+    assert(r.alerts.some((a) => a.startsWith("RESIGNED registry/v1/revocations.json AS SERVED")), `no alert says so: ${r.alerts.join(" | ")}`);
+    assertEqual(r.status, "red", "a run that publishes nothing new reported green");
   });
 
   await test("the prepare job runs the checks the key job dropped and records each document's verdict", async () => {
