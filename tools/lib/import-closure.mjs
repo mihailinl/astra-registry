@@ -18,6 +18,10 @@
 
 import path from "node:path";
 
+/** Any import, re-export or dynamic import with a literal specifier, the specifier second. */
+const ANY_IMPORT =
+  /(?:import\s[^'"`;]*?from\s*|import\s*\(\s*|export\s[^'"`;]*?from\s*|import\s*)(['"`])([^'"`$]*)\1/g;
+
 const LOCAL_IMPORT =
   /(?:import\s[^'"`;]*?from\s*|import\s*\(\s*|export\s[^'"`;]*?from\s*|import\s*)(['"`])(\.{1,2}\/[^'"`$]+)\1/g;
 
@@ -50,23 +54,49 @@ export function unfollowableLoads(src) {
 }
 
 /**
+ * Every import specifier in `src` that is not a file of this repository or a
+ * Node builtin: anything but `./…`, `../…` and `node:…` — a bare package
+ * name, a bare builtin (`fs` for `node:fs`), a `#` imports-map name, a
+ * `file:` URL. Each resolves through something other than the path the walk
+ * follows, so a root module that used one could load code the closure never
+ * reads (the contract review's root canary). Comments are not code.
+ */
+export function foreignSpecifiers(src) {
+  const code = stripCommentsAndStrings(src, { keepStrings: true });
+  const out = [];
+  for (const m of code.matchAll(ANY_IMPORT)) {
+    if (!/^(?:\.{1,2}\/|node:)/.test(m[2])) out.push(m[2].slice(0, 60));
+  }
+  return out;
+}
+
+/** The child_process functions, each of which starts a process. */
+const LAUNCHERS = "execFileSync|execFile|spawnSync|spawn|execSync|exec|fork";
+
+/**
  * The ways `src` can run code the walk never reads, each as a short
- * description: a node child (`fork`, any reference to `process.execPath` or
- * `process.argv0`, or an `exec`/`execFile`/`spawn` whose command is the literal
- * `node`), the `vm` module, `Function(` (`new Function(` included) and
- * `eval(`. Each would run a file, or a string, where the key is without that
- * code ever entering the closure, so a caller that holds a closure to a list
- * holds these to an allow-list naming what each one runs (TRUST-31's root
- * canary, bot/tests/code-paths.test.mjs). Comments are not code; a string's
- * text is read only where it is the command.
+ * description. A root module may start `git` and nothing else, called by name
+ * with the literal `"git"` first: any other launch (a variable command,
+ * `process.execPath`, `fork`, a shell string), a child_process import that is
+ * a namespace, a default or a rename (which would hide a launch from that
+ * rule), any reference to `process.execPath`/`process.argv0`, the `vm`
+ * module, `Function(` (`new Function(` included) and `eval(`. Each would run
+ * a file, or a string, where the key is without that code entering the
+ * closure (the contract review's root canary). Comments are not code; a
+ * string's text is read only where it is the command or the module name.
  */
 export function hiddenRuns(src) {
   const code = stripCommentsAndStrings(src, { keepStrings: true });
   const bare = stripCommentsAndStrings(src);
   const out = [];
-  if (/\bfork\s*\(/.test(bare)) out.push("fork(");
+  for (const m of code.matchAll(new RegExp(`(?<![.\\w$])(${LAUNCHERS})\\s*\\(\\s*([^,)]{0,40})`, "g"))) {
+    if (!/^(['"`])git\1\s*$/.test(m[2].trim())) out.push(`${m[1]}(${m[2].trim().slice(0, 30)}…)`);
+  }
+  for (const m of code.matchAll(/import\s+([^'"`;]*?)\s+from\s*(['"`])(?:node:)?child_process\2/g)) {
+    if (!/^\{[^}]*\}$/.test(m[1].trim()) || /\bas\b/.test(m[1])) out.push(`child_process imported as ${m[1].trim().slice(0, 40)}`);
+  }
+  if (/import\s*\(\s*(['"`])(?:node:)?child_process\1/.test(code)) out.push("child_process imported dynamically");
   if (/\bprocess\s*\.\s*(?:execPath|argv0)\b/.test(bare)) out.push("process.execPath");
-  if (/\b(?:execFileSync|execFile|spawnSync|spawn|execSync|exec)\s*\(\s*(['"`])node(?:\1|\s)/.test(code)) out.push("a node command");
   if (/(?:from\s*|import\s*\(\s*|import\s*)(['"`])(?:node:)?vm\1/.test(code)) out.push("vm");
   if (/\bFunction\s*\(/.test(bare)) out.push("Function(");
   if (/\beval\s*\(/.test(bare)) out.push("eval(");
@@ -105,15 +135,18 @@ function stripCommentsAndStrings(src, { keepStrings = false } = {}) {
 /**
  * @param {string[]} entries  repository-relative paths
  * @param {(rel: string) => string|null} read  a file's text, or null when it does not exist
- * @returns {{modules: string[], missing: string[], unfollowable: string[], runs: string[]}}  every
- *   file reached, entries included, sorted; those that could not be read;
- *   every load in a reached module the walk cannot follow (`unfollowableLoads`);
- *   and every way a reached module runs code the walk does not read (`hiddenRuns`)
+ * @returns {{modules: string[], missing: string[], unfollowable: string[], foreign: string[], runs: string[]}}
+ *   every file reached, entries included, sorted; those that could not be
+ *   read; every load in a reached module the walk cannot follow
+ *   (`unfollowableLoads`); every specifier that is not a repository file or a
+ *   `node:` builtin (`foreignSpecifiers`); and every way a reached module runs
+ *   code the walk does not read (`hiddenRuns`)
  */
 export function importClosure(entries, read) {
   const seen = new Set();
   const missing = [];
   const unfollowable = [];
+  const foreign = [];
   const runs = [];
   const queue = [...entries];
   while (queue.length) {
@@ -125,7 +158,10 @@ export function importClosure(entries, read) {
     if (!/\.(?:mjs|js|cjs)$/.test(rel)) continue;
     queue.push(...localImports(rel, src));
     for (const what of unfollowableLoads(src)) unfollowable.push(`${rel}: ${what}`);
+    for (const what of foreignSpecifiers(src)) foreign.push(`${rel}: ${what}`);
     for (const what of hiddenRuns(src)) runs.push(`${rel}: ${what}`);
   }
-  return { modules: [...seen].sort(), missing: missing.sort(), unfollowable: unfollowable.sort(), runs: runs.sort() };
+  return {
+    modules: [...seen].sort(), missing: missing.sort(), unfollowable: unfollowable.sort(), foreign: foreign.sort(), runs: runs.sort(),
+  };
 }
