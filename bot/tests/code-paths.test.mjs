@@ -1420,8 +1420,11 @@ function derivedRoot() {
   const pins = workflowScripts(PINS_WORKFLOW);
   assert.deepEqual(pins, ["tools/lib/passkey-pins-send.mjs", "tools/passkey-pins.mjs"],
     `${PINS_WORKFLOW} runs ${pins.join(", ") || "no node script"}; the fingerprint channel runs root code alone`);
-  const { modules, missing } = importClosure([...ROOT_ENTRY_POINTS]);
+  const { modules, missing, unfollowable } = importClosure([...ROOT_ENTRY_POINTS]);
   assert.deepEqual(missing, [], `root code imports files that are not on the tree: ${missing.join(", ")}`);
+  // A load the walk cannot follow would load a module this canary never sees (review F3).
+  assert.deepEqual(unfollowable, [],
+    `root code loads modules the closure walk cannot follow: ${unfollowable.join("; ")}. Use a static import or a literal import("./…")`);
   for (const [file, { reader }] of Object.entries(ROOT_EXTRAS)) {
     if (!reader) continue;
     assert.ok(modules.includes(reader) || Object.hasOwn(ROOT_EXTRAS, reader) || RETIRING.includes(reader),
@@ -1546,7 +1549,16 @@ test("canary: a new import into the signer is red until it is rooted", () => {
   const { modules } = walkImports([...ROOT_ENTRY_POINTS], fake);
   assert.ok(modules.includes(extra), "the walk did not follow a bare import added to the signer");
   assert.ok(!ROOT.includes(extra));
-  // A dynamic import is followed too.
+  // A dynamic import is followed too, and a backtick literal is a literal.
   const dyn = walkImports(["a.mjs"], (r) => (r === "a.mjs" ? 'await import("./b.mjs");' : r === "b.mjs" ? "" : null));
   assert.deepEqual(dyn.modules, ["a.mjs", "b.mjs"]);
+  const tick = walkImports(["a.mjs"], (r) => (r === "a.mjs" ? "await import(`./b.mjs`);" : r === "b.mjs" ? "" : null));
+  assert.deepEqual([tick.modules, tick.unfollowable], [["a.mjs", "b.mjs"], []]);
+  // What the walk cannot follow is named, never passed over (review F3).
+  const cannot = (src) => walkImports(["a.mjs"], (r) => (r === "a.mjs" ? src : null)).unfollowable;
+  assert.deepEqual(cannot("const m = await import(name);"), ["a.mjs: import(name…)"]);
+  assert.deepEqual(cannot("await import(`./${which}.mjs`);"), ["a.mjs: import(`${D}`…)"]);
+  assert.deepEqual(cannot('const x = require("./b.cjs");'), ["a.mjs: require("]);
+  assert.deepEqual(cannot('import { createRequire } from "node:module";'), ["a.mjs: createRequire"]);
+  assert.deepEqual(cannot('// import(name) and require( in a comment\nconst s = "import(x) require(";'), []);
 });
