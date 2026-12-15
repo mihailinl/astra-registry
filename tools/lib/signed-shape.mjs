@@ -83,30 +83,22 @@ export const ASSET_PATH_RE = /^assets\/([0-9a-f]{64})\.(png|webp|jpg|md)$/;
 
 // ── versions ────────────────────────────────────────────────────────────────
 
+/** semver.org 2.0.0, as tools/lib/semver.mjs spells it. */
 const SEMVER_GRAMMAR =
   /(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?/
     .source;
 
-/**
- * The longest version this registry admits, pre-release and build included.
- *
- * Contract §0.7's version row, since 2.16.0. The plugins service refuses
- * `len() > 256` before it splits a version (minice-e4, 2026-09-25), and a
- * record on `main` is write-once, so a version one character longer would be
- * a record the service could never mirror, for good. The grammar is ASCII, so
- * characters, UTF-16 units and bytes are one count here.
- */
+/** The longest version this registry admits (contract §0.7; tools/lib/semver.mjs says why 256). */
 export const SEMVER_MAX_LENGTH = 256;
 
 /**
- * semver.org 2.0.0 with the bound in front of it, as one pattern. The bound is
- * a lookahead inside the pattern, not a length test beside it, because four bot
- * modules (`bot/baseline.mjs`, `bot/export-issues.mjs`, `bot/lib/decisions.mjs`,
- * `bot/lib/service-decide.mjs`) compile this string themselves, through
- * tools/lib/semver.mjs, and never call parseSemver. A bound in the function
- * alone would reach none of them. The schemas say the same bound as
- * `maxLength`, and tools/selftest/validation.mjs finds every schema member
- * that carries a version and holds it to 256.
+ * semver.org 2.0.0 with the bound in front of it, as one pattern: the pattern
+ * tools/lib/semver.mjs compiles for every other reader, spelt twice on purpose
+ * and held equal (bot/tests/signer-split.test.mjs). Twice, because Astra
+ * vendors semver.mjs's bytes for its update signer
+ * (tools/selftest/desk-moved.mjs), so that file cannot import this one, and
+ * the key job, which holds every version in a withdrawal list to it, cannot
+ * load that one without rooting it.
  */
 export const SEMVER_PATTERN = `^(?=.{0,${SEMVER_MAX_LENGTH}}$)${SEMVER_GRAMMAR}$`;
 const SEMVER_RE = new RegExp(SEMVER_PATTERN);

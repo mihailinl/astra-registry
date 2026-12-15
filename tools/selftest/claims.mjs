@@ -683,7 +683,9 @@ export const CLAIMS = [
     claim: "`astra-daemon/src/plugins/trust.rs`'s `RevocationKind` is the authority for the kinds this registry " +
       "may publish",
     source: {
-      file: "tools/lib/revocations.mjs",
+      // KINDS moved here from tools/lib/revocations.mjs with its sentence: the
+      // key job holds the list's shape to it (contract 6.48.0's TRUST-31).
+      file: "tools/lib/signed-shape.mjs",
       line: /RevocationKind` is the authority/,
     },
     subject: {
