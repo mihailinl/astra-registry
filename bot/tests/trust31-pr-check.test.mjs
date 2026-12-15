@@ -362,6 +362,8 @@ test("the read: green only for acknowledged, the same two digests and a time sti
   const seconds = await ask(answer(acknowledged()));
   assert.deepEqual([seconds.ok, seconds.kind, seconds.expiresAt], [true, "acknowledged", "2026-11-10T13:00:00.000Z"]);
   const rfc = await ask(answer(acknowledged({ expires_at: "2026-11-13T11:59:00Z" })));
+  // the cap's other side, hardcoded so a change of lifetime has to change this line too: 14 days and the slack is still green
+  assert.equal((await ask(answer(acknowledged({ expires_at: "2026-11-24T12:05:00Z" })))).ok, true);
   assert.deepEqual([rfc.ok, rfc.expiresAt], [true, "2026-11-13T11:59:00.000Z"]);
   // the body the service sent for registry #542 on 2026-12-14, word for word, read at a time before its expiry
   const real = '{"schema":"astra.plugins.trust31-proposed/1","state":"acknowledged","acknowledged":true,"tree_sha256":"' + DIGESTS.tree +
@@ -384,7 +386,7 @@ test("the read: green only for acknowledged, the same two digests and a time sti
     ],
     "unreadable": [
       acknowledged({ expires_at: NOW + 3600_000 }), // milliseconds, read as seconds: the year 58000
-      acknowledged({ expires_at: "2026-11-24T13:00:01Z" }),     // an hour past 14 days, beyond the 5-minute clock slack
+      acknowledged({ expires_at: "2026-11-24T12:05:01Z" }),     // one second past 14 days and the 5-minute clock slack (contract 6.49.0)
       acknowledged({ expires_at: NOW / 1000 + 3600 }),            // Unix seconds, the first draft's spelling
       acknowledged({ expires_at: "2026-11-10T13:00:00.5Z" }),     // a fraction
       acknowledged({ expires_at: "2026-11-10T15:00:00+02:00" }),  // an offset
