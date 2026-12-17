@@ -1057,10 +1057,11 @@ mihailinl/astra-registry` and paste the chat id.
 ### 7.15 A release whose archive is gone
 
 The moderation run withholds a listed version by itself when its release is
-gone: every artifact download and the release by its tag answer 404 on
-GitHub, and neither catalogue host's mirror has the archive, on two reads at
-least 30 minutes apart (`bot/lib/asset-gone.mjs`). A 5xx, a rate limit or a
-timeout never counts. It writes `plugins/<id>/withheld.json`, and the catalogue
+gone: for every artifact, both catalogue hosts' mirror and the GitHub download
+answer 404 or serve other bytes than the pinned sha256, on two reads at least
+30 minutes apart (`bot/lib/asset-gone.mjs`). A 5xx, a rate limit or a timeout
+never counts, and a first sighting with no second gone read within six hours
+expires. It writes `plugins/<id>/withheld.json`, and the catalogue
 leaves those versions out, so the newest version still installable is the
 latest; a listing with none left leaves the catalogue as an all-yanked one
 does. The record carries the author's notice, in English and Russian, once per
@@ -1072,8 +1073,9 @@ same bytes (its sha256 on a mirror, or the GitHub download hashing to it)
 leaves the record in the next run. A new version is the latest at once. To
 lift one by hand, delete its entry (or the whole file) in a reviewed commit;
 if the archive is still gone, the run will withhold it again an hour later.
-More than three listings confirmed gone in one run is read as GitHub
-misbehaving: none is withheld, and the run says so.
+At most three listings are withheld in one run, the ones seen gone first; the
+rest wait for the next run, and the commit job warns (`asset_gone_cap`), since
+many at once is more often GitHub misbehaving than many authors.
 
 ## 8. Testing the chain without any real key
 

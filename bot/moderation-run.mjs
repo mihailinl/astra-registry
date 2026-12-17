@@ -234,6 +234,7 @@ import {
 import { Refusal as ActRefusal, applyOperatorAct } from "./lib/operator-acts.mjs";
 import { reasonOf } from "./lib/service-decide.mjs";
 import {
+  MAX_NEW_EPISODES_PER_RUN,
   STATE_FILE as ASSETS_STATE_FILE,
   applyObservations as applyAssetObservations,
   checkObservations as checkAssetObservations,
@@ -2851,7 +2852,7 @@ export async function main(argv = [], {
     const assetChecked = checkAssetObservations(assetInput.list, { root, now });
     const assets = live
       ? applyAssetObservations({ root, observations: assetChecked.observations, now })
-      : { paths: [], suspected: [], cleared: [], withheld: [], lifted: [], deferred: [], problems: [] };
+      : { paths: [], suspected: [], cleared: [], withheld: [], lifted: [], deferred: [], capped: [], expired: [], problems: [] };
     for (const p of [...assetInput.problems, ...assetChecked.problems, ...assets.problems]) {
       log.error(`::warning::asset_observation: ${p}`);
     }
@@ -2861,6 +2862,11 @@ export async function main(argv = [], {
     }
     for (const l of assets.lifted) log.log(`back  ${l.id} ${l.versions.join(", ")}: the same bytes are reachable again`);
     for (const d of assets.deferred) log.log(`gone  not yet: ${d}`);
+    if (assets.capped.length) {
+      log.error(`::warning::asset_gone_cap: more than ${MAX_NEW_EPISODES_PER_RUN} listings were confirmed gone in one run; ` +
+        `the ones seen first are withheld, and these wait for the next run: ${assets.capped.join(", ")}`);
+    }
+    if (assets.expired.length) log.log(`seen  expired, no second gone read in six hours: ${assets.expired.join(", ")}`);
     if (assets.suspected.length) log.log(`seen  gone once, read again after half an hour: ${assets.suspected.join(", ")}`);
     if (!live && assetChecked.observations.length) {
       log.log(`note  shadow: ${assetChecked.observations.length} release observation(s) are not applied (BOT-92)`);
@@ -2945,7 +2951,7 @@ export async function main(argv = [], {
       // Releases seen gone (`bot/lib/asset-gone.mjs`): ids and versions only.
       assets: {
         suspected: assets.suspected, cleared: assets.cleared, withheld: assets.withheld,
-        lifted: assets.lifted, deferred: assets.deferred,
+        lifted: assets.lifted, deferred: assets.deferred, capped: assets.capped, expired: assets.expired,
       },
       ...(shadowWithheld ? { shadow_withheld: shadowWithheld } : {}),
     }, null, 2)}\n`);

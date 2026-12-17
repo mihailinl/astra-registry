@@ -26,13 +26,14 @@
 //   `commit`  decides, from the observations re-checked against its own
 //             tree and from the memory in `state/assets-gone.json`.
 //
-// **Gone** is all of: every artifact URL of the release answers 404, GitHub's
-// API answers 404 for the release's tag, and each artifact's sha256 answers 404
-// on both catalogue hosts' mirror. A 5xx, a 403 or 429 (a rate limit), a
-// timeout or anything else is `unknown`, which changes nothing. **A version is
-// withheld only on two gone reads at least `CONFIRM_AFTER_MS` apart**, with no
-// read in between that found it: the first gone read is remembered in
-// `state/assets-gone.json`, a read that finds it forgets it.
+// **Gone** is: for every artifact of the release, both catalogue hosts' mirror
+// and the GitHub download answer 404 or serve other bytes than the pinned
+// sha256 (`readArtifact`). A 5xx, a 403 or 429 (a rate limit), a timeout or
+// anything else is `unknown`, which changes nothing. **A version is withheld
+// only on two gone reads at least `CONFIRM_AFTER_MS` apart**, with no read in
+// between that found it: the first gone read is remembered in
+// `state/assets-gone.json`, a read that finds it forgets it, and a sighting no
+// second gone read follows within `SUSPECT_TTL_MS` expires.
 //
 // Withholding writes `plugins/<id>/withheld.json` (`tools/lib/withheld.mjs`),
 // which the catalogue generator reads: the version leaves the catalogue, the
@@ -48,10 +49,11 @@
 //
 // ── what bounds it ─────────────────────────────────────────────────────────
 //
-// It acts on at most `MAX_NEW_EPISODES_PER_RUN` listings in one run. A run that
-// confirms more acts on none of them, keeps their memory, and says so: many
-// releases vanishing at once is GitHub misbehaving far more often than many
-// authors deleting releases in the same half hour. It acts only when the run is
+// It acts on at most `MAX_NEW_EPISODES_PER_RUN` listings in one run, the ones
+// seen gone first; the rest keep their memory and are withheld by the next
+// runs, and the run warns: many releases vanishing at once is more often
+// GitHub misbehaving than many authors deleting releases in the same half
+// hour, and the warning is where a person looks. It acts only when the run is
 // live (`shadow: false`), like every other write of the moderation run.
 
 import crypto from "node:crypto";
@@ -77,7 +79,16 @@ export const CONFIRM_AFTER_MS = 30 * 60 * 1000;
 export const OBSERVATION_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 export const OBSERVATION_MAX_SKEW_MS = 5 * 60 * 1000;
 export const MAX_OBSERVATIONS = 2000;
-/** More listings than this confirmed gone in one run is an outage, not authors. */
+/**
+ * A first sighting with no second gone read within this long expires. A run
+ * every ten minutes gives a gone release some thirty chances to be confirmed
+ * in six hours, so a sighting still unconfirmed then has been read only as
+ * unknown (or not at all) for that long, and two 404s with six hours of
+ * nothing known between them are not the two consecutive reads the rule asks
+ * for. Expiring costs a release that really is gone thirty more minutes.
+ */
+export const SUSPECT_TTL_MS = 6 * 60 * 60 * 1000;
+/** More listings than this confirmed gone in one run is read as an outage: the oldest are withheld, the rest wait a run. */
 export const MAX_NEW_EPISODES_PER_RUN = 3;
 /** How many versions of one listing a run walks down while each is gone. */
 export const MAX_WALK = 10;
@@ -87,7 +98,6 @@ export const MIRROR_BASES = Object.freeze([
   "https://registry.minice.ai/registry/v1/archives/",
   "https://registry.knice.tech/registry/v1/archives/",
 ]);
-export const GITHUB_API = "https://api.github.com/repos/";
 export const VERDICTS = Object.freeze(["gone", "present", "unknown", "back"]);
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -98,17 +108,18 @@ const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.join(",") =
 
 // ── reading ─────────────────────────────────────────────────────────────────
 
-/** One status, or null for no answer (a timeout, a refused connection). */
-async function statusOf(fetchImpl, url, { method = "HEAD", redirect = "manual", timeoutMs = READ_TIMEOUT_MS, headers = {} } = {}) {
+/** One HEAD: the status and the declared length, or a null status for no answer (a timeout, a refused connection). */
+async function headOf(fetchImpl, url, { redirect = "manual", timeoutMs = READ_TIMEOUT_MS } = {}) {
   try {
     const res = await fetchImpl(url, {
-      method, redirect, signal: AbortSignal.timeout(timeoutMs),
-      headers: { "user-agent": "astra-registry-bot", ...headers },
+      method: "HEAD", redirect, signal: AbortSignal.timeout(timeoutMs),
+      headers: { "user-agent": "astra-registry-bot" },
     });
     try { await res.body?.cancel?.(); } catch { /* nothing to free */ }
-    return res.status;
+    const length = res.headers?.get?.("content-length");
+    return { status: res.status, length: length === null || length === undefined || length === "" ? null : Number(length) };
   } catch {
-    return null;
+    return { status: null, length: null };
   }
 }
 
@@ -133,58 +144,39 @@ function artifactsOf(doc) {
   return out.length ? { repo, tag, artifacts: out } : null;
 }
 
-/** Fold reads: any present wins, then any unknown, and only all-gone is gone. */
-const fold = (reads) => (reads.includes("present") ? "present" : reads.includes("unknown") ? "unknown" : "gone");
+/**
+ * The bytes a run may download to hash, across all its reads. The mirror
+ * covers almost every listed archive (57 of 62 latest artifacts, 9 MiB
+ * missing, measured 2026-12-17), so GitHub is hashed only for the few it
+ * lacks; past the budget a read is `unknown`, which neither acts nor clears.
+ */
+export const HASH_BUDGET_BYTES = 256 * 1024 * 1024;
+export const newBudget = (bytes = HASH_BUDGET_BYTES) => ({ left: bytes });
 
 /**
- * Is this listed release gone? `gone` only when every read is a 404: each
- * artifact's download, the release by its tag on GitHub's API, and each
- * artifact's digest on every mirror. Reads stop at the first that settles it.
+ * The sha256 of a body read to at most `limit` bytes. `{status: null}` is no
+ * answer; `sha256: null` is a body longer than `limit` (other bytes);
+ * `over: true` is a body the run's budget cannot pay for.
  */
-export async function probeGone(doc, { fetchImpl = fetch, timeoutMs = READ_TIMEOUT_MS } = {}) {
-  const r = artifactsOf(doc);
-  if (!r) return "unknown";
-  const downloads = [];
-  for (const a of r.artifacts) downloads.push(readOf(await statusOf(fetchImpl, a.url, { timeoutMs })));
-  if (fold(downloads) !== "gone") return fold(downloads);
-  const release = readOf(await statusOf(fetchImpl, `${GITHUB_API}${r.repo}/releases/tags/${encodeURIComponent(r.tag)}`, {
-    method: "GET", timeoutMs, headers: { accept: "application/vnd.github+json" },
-  }));
-  if (release !== "gone") return release;
-  const mirrors = [];
-  for (const a of r.artifacts) {
-    for (const base of MIRROR_BASES) {
-      const read = readOf(await statusOf(fetchImpl, `${base}${a.sha256}`, { timeoutMs }));
-      if (read === "present") return "present";
-      mirrors.push(read);
-    }
-  }
-  return fold(mirrors);
-}
-
-/** The sha256 of a body read to at most `limit` bytes, or null past it or on a failed read. */
-async function hashBody(fetchImpl, url, { limit, timeoutMs }) {
+async function hashBody(fetchImpl, url, { limit, timeoutMs, budget }) {
+  if (limit > budget.left) return { status: null, over: true };
   let res;
   try {
     res = await fetchImpl(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(timeoutMs * 8), headers: { "user-agent": "astra-registry-bot" } });
   } catch {
     return { status: null };
   }
-  if (res.status < 200 || res.status >= 300) {
-    try { await res.body?.cancel?.(); } catch { /* nothing to free */ }
-    return { status: res.status };
-  }
+  const drop = async () => { try { await res.body?.cancel?.(); } catch { /* nothing to free */ } };
+  if (res.status < 200 || res.status >= 300) { await drop(); return { status: res.status }; }
   const length = Number(res.headers?.get?.("content-length"));
-  if (Number.isFinite(length) && length > limit) {
-    try { await res.body?.cancel?.(); } catch { /* nothing to free */ }
-    return { status: res.status, sha256: null };
-  }
+  if (Number.isFinite(length) && length > limit) { await drop(); return { status: res.status, sha256: null }; }
   try {
     const hash = crypto.createHash("sha256");
     let seen = 0;
     for await (const chunk of res.body) {
       seen += chunk.length;
-      if (seen > limit) return { status: res.status, sha256: null };
+      budget.left -= chunk.length;
+      if (seen > limit) { await drop(); return { status: res.status, sha256: null }; }
       hash.update(chunk);
     }
     return { status: res.status, sha256: hash.digest("hex") };
@@ -194,33 +186,83 @@ async function hashBody(fetchImpl, url, { limit, timeoutMs }) {
 }
 
 /**
- * Is a withheld release back as the same bytes? `back` when every artifact is
- * on a mirror under its digest, or downloads from GitHub and hashes to it.
- * Different bytes under the old name are not the release that was withheld,
- * and read `gone`: Astra refuses them anyway (it pins the digest).
+ * Everything one artifact's reads say, in one shape for both questions a run
+ * asks (is a listed release gone; is a withheld one back):
+ *
+ *   mirror     `present` when a catalogue host serves the digest's path AND
+ *              the bytes are the pinned ones (the declared length is the
+ *              record's size, or, with no size or no length, the body hashes
+ *              to the digest); `gone` when every host answers 404 or serves
+ *              other bytes; else `unknown`.
+ *   github     asked only when no mirror has it: `gone` on a 404 or on a
+ *              download that is other bytes, `present` on the pinned bytes,
+ *              else `unknown`.
+ *   sameBytes  true when either serves the pinned bytes, false when neither
+ *              can, null when a read could not say.
+ *
+ * GitHub's release API is not read: a release that still exists but whose
+ * download is gone or other bytes installs nothing, so its 200 keeps nothing.
  */
-export async function probeBack(doc, { fetchImpl = fetch, timeoutMs = READ_TIMEOUT_MS, maxBytes = 256 * 1024 * 1024 } = {}) {
-  const r = artifactsOf(doc);
-  if (!r) return "unknown";
-  const per = [];
-  for (const a of r.artifacts) {
-    let mirrored = "gone";
-    for (const base of MIRROR_BASES) {
-      const s = await statusOf(fetchImpl, `${base}${a.sha256}`, { timeoutMs });
-      if (s === 200) { mirrored = "back"; break; }
-      if (readOf(s) === "unknown") mirrored = "unknown";
+export async function readArtifact(a, { fetchImpl = fetch, timeoutMs = READ_TIMEOUT_MS, maxBytes = 256 * 1024 * 1024, budget = newBudget() } = {}) {
+  const limit = a.size ?? maxBytes;
+  let mirror = "gone";
+  for (const base of MIRROR_BASES) {
+    const url = `${base}${a.sha256}`;
+    const h = await headOf(fetchImpl, url, { timeoutMs });
+    if (h.status === 200) {
+      if (a.size !== null && h.length === a.size) { mirror = "present"; break; }
+      if (a.size !== null && h.length !== null) continue; // another length: not these bytes
+      const body = await hashBody(fetchImpl, url, { limit, timeoutMs, budget });
+      if (body.sha256 === a.sha256) { mirror = "present"; break; }
+      if (body.status === null || readOf(body.status) === "unknown") mirror = "unknown";
+      continue;
     }
-    if (mirrored === "back") { per.push("back"); continue; }
-    const head = readOf(await statusOf(fetchImpl, a.url, { timeoutMs }));
-    if (head !== "present") { per.push(head === "gone" && mirrored === "gone" ? "gone" : "unknown"); continue; }
-    const body = await hashBody(fetchImpl, a.url, { limit: a.size ?? maxBytes, timeoutMs });
-    if (body.status === null) per.push("unknown");
-    else if (body.sha256 === a.sha256) per.push("back");
-    else if (body.sha256 === undefined) per.push(readOf(body.status) === "gone" ? "gone" : "unknown");
-    else per.push("gone");
+    if (readOf(h.status) !== "gone") mirror = "unknown";
   }
-  if (per.every((v) => v === "back")) return "back";
-  return per.includes("unknown") ? "unknown" : "gone";
+  if (mirror === "present") return { mirror, github: null, sameBytes: true };
+  const head = await headOf(fetchImpl, a.url, { timeoutMs });
+  const read = readOf(head.status);
+  if (read === "gone") return { mirror, github: "gone", sameBytes: mirror === "gone" ? false : null };
+  if (read === "unknown") return { mirror, github: "unknown", sameBytes: null };
+  const body = await hashBody(fetchImpl, a.url, { limit, timeoutMs, budget });
+  if (body.sha256 === a.sha256) return { mirror, github: "present", sameBytes: true };
+  if (body.status === 404) return { mirror, github: "gone", sameBytes: mirror === "gone" ? false : null };
+  if (body.status === null || readOf(body.status) !== "present") return { mirror, github: "unknown", sameBytes: null };
+  // A body that is other bytes: Astra pins the digest and refuses it.
+  return { mirror, github: "gone", sameBytes: mirror === "gone" ? false : null };
+}
+
+/** Each artifact of a version record, read; null when the record cannot be read safely. */
+async function readArtifacts(doc, opts) {
+  const r = artifactsOf(doc);
+  if (!r) return null;
+  const out = [];
+  for (const a of r.artifacts) out.push(await readArtifact(a, opts));
+  return out;
+}
+
+/**
+ * Is this listed release gone? `present` when any artifact is reachable as
+ * its pinned bytes; `gone` only when every artifact is 404 or other bytes on
+ * GitHub AND on both mirrors; `unknown` otherwise.
+ */
+export async function probeGone(doc, opts = {}) {
+  const reads = await readArtifacts(doc, opts);
+  if (!reads) return "unknown";
+  if (reads.some((r) => r.sameBytes === true)) return "present";
+  return reads.every((r) => r.sameBytes === false) ? "gone" : "unknown";
+}
+
+/**
+ * Is a withheld release back as the same bytes? `back` when every artifact is
+ * reachable as its pinned bytes, on a mirror or on GitHub. Different bytes
+ * under the old name are not the release that was withheld, and read `gone`.
+ */
+export async function probeBack(doc, opts = {}) {
+  const reads = await readArtifacts(doc, opts);
+  if (!reads) return "unknown";
+  if (reads.every((r) => r.sameBytes === true)) return "back";
+  return reads.some((r) => r.sameBytes === null) ? "unknown" : "gone";
 }
 
 /**
@@ -252,7 +294,9 @@ export function probePlan(root) {
  * The `assets` job: every observation this run makes, sorted. Each is
  * `{id, version, sha256, verdict, at}` and nothing else.
  */
-export async function runProbe({ root, fetchImpl = fetch, clock = () => new Date(), timeoutMs = READ_TIMEOUT_MS, concurrency = 8 } = {}) {
+export async function runProbe({
+  root, fetchImpl = fetch, clock = () => new Date(), timeoutMs = READ_TIMEOUT_MS, concurrency = 8, budget = newBudget(),
+} = {}) {
   const { plan, problems } = probePlan(root);
   const out = [];
   const seen = (id, doc, verdict) => out.push({ id, version: doc.version, sha256: versionDigests(doc), verdict, at: iso(clock()) });
@@ -260,11 +304,11 @@ export async function runProbe({ root, fetchImpl = fetch, clock = () => new Date
   const worker = async () => {
     for (let item = queue.shift(); item; item = queue.shift()) {
       for (const doc of item.walk) {
-        const verdict = await probeGone(doc, { fetchImpl, timeoutMs });
+        const verdict = await probeGone(doc, { fetchImpl, timeoutMs, budget });
         seen(item.id, doc, verdict);
         if (verdict !== "gone") break;
       }
-      for (const doc of item.back) seen(item.id, doc, await probeBack(doc, { fetchImpl, timeoutMs }));
+      for (const doc of item.back) seen(item.id, doc, await probeBack(doc, { fetchImpl, timeoutMs, budget }));
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, concurrency) }, worker));
@@ -383,7 +427,7 @@ const writeOrRemove = (root, rel, doc) => {
  */
 export function applyObservations({ root, observations, now = new Date() }) {
   const at = iso(now);
-  const report = { paths: [], suspected: [], cleared: [], withheld: [], lifted: [], deferred: [], problems: [] };
+  const report = { paths: [], suspected: [], cleared: [], withheld: [], lifted: [], deferred: [], capped: [], expired: [], problems: [] };
   const { plugins } = loadSources(root);
   const listings = new Map(plugins.filter((p) => isObj(p.doc)).map((p) => [p.dir, p]));
   const state = readState(root);
@@ -415,11 +459,23 @@ export function applyObservations({ root, observations, now = new Date() }) {
     }
     if (o.verdict !== "gone") continue;
     const s = suspects.get(key);
-    if (!s || !sameList(s.sha256, o.sha256) || Date.parse(o.at) < Date.parse(s.first_gone_at)) {
+    const age = s ? Date.parse(o.at) - Date.parse(s.first_gone_at) : 0;
+    if (!s || !sameList(s.sha256, o.sha256) || age < 0 || age > SUSPECT_TTL_MS) {
+      if (s && age > SUSPECT_TTL_MS) report.expired.push(key);
       suspects.set(key, { id: o.id, version: o.version, sha256: o.sha256, first_gone_at: o.at });
       report.suspected.push(key);
-    } else if (Date.parse(o.at) - Date.parse(s.first_gone_at) >= CONFIRM_AFTER_MS) {
+    } else if (age >= CONFIRM_AFTER_MS) {
       (confirmed.get(o.id) ?? confirmed.set(o.id, []).get(o.id)).push({ version: o.version, sha256: o.sha256, first_gone_at: s.first_gone_at });
+    }
+  }
+
+  // A sighting no gone read has followed within SUSPECT_TTL_MS expires: only
+  // unknown reads (or none) since, and two 404s that far apart are not two
+  // consecutive reads. A gone read past it started the sighting again above.
+  for (const [key, s] of [...suspects]) {
+    if (now.getTime() - Date.parse(s.first_gone_at) > SUSPECT_TTL_MS) {
+      suspects.delete(key);
+      report.expired.push(key);
     }
   }
 
@@ -443,9 +499,15 @@ export function applyObservations({ root, observations, now = new Date() }) {
     }
   }
   if (confirmed.size > MAX_NEW_EPISODES_PER_RUN) {
-    report.deferred.push(`${confirmed.size} listings confirmed gone in one run is more than ${MAX_NEW_EPISODES_PER_RUN}; ` +
-      `none is withheld, and each stays remembered: ${[...confirmed.keys()].sort().join(", ")}`);
-    confirmed.clear();
+    // The ones seen gone first go now; the rest stay remembered and confirmed,
+    // and the next runs take them, MAX_NEW_EPISODES_PER_RUN at a time.
+    const oldest = (list) => Math.min(...list.map((v) => Date.parse(v.first_gone_at)));
+    const order = [...confirmed].sort(([a, la], [b, lb]) => oldest(la) - oldest(lb) || (a < b ? -1 : 1));
+    for (const [id] of order.slice(MAX_NEW_EPISODES_PER_RUN)) {
+      confirmed.delete(id);
+      report.capped.push(id);
+    }
+    report.capped.sort();
   }
 
   for (const [id, list] of [...confirmed].sort(([a], [b]) => (a < b ? -1 : 1))) {

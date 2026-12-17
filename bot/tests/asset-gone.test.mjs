@@ -14,7 +14,7 @@ import path from "node:path";
 import test from "node:test";
 
 import {
-  CONFIRM_AFTER_MS, MAX_NEW_EPISODES_PER_RUN, MIRROR_BASES, STATE_FILE,
+  CONFIRM_AFTER_MS, MAX_NEW_EPISODES_PER_RUN, MIRROR_BASES, STATE_FILE, SUSPECT_TTL_MS,
   applyObservations, checkObservations, noticeText, probeBack, probeGone, runProbe, versionsPhrase,
 } from "../lib/asset-gone.mjs";
 import { main } from "../moderation-run.mjs";
@@ -60,66 +60,97 @@ const obs = (root, id, version, verdict, at) => ({ id, version, sha256: shaOf(ro
 
 /**
  * A network where everything named in `gone` answers 404, `status` overrides
- * one URL, and every other URL answers as a live release does (302 from
- * github.com, 200 elsewhere). `null` for a URL is a timeout.
+ * one URL (`null` is a timeout), a mirror serves every digest with the length
+ * `sizes` gives it (from the fixture's records), and a GitHub download
+ * redirects, then serves `bodies[url]` — or other bytes when none is given.
  */
-function network({ gone = [], status = {}, bodies = {} } = {}) {
+function network({ gone = [], status = {}, bodies = {}, sizes = {} } = {}) {
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
-    calls.push(`${init.method ?? "GET"} ${url}`);
+    const method = init.method ?? "GET";
+    calls.push(`${method} ${url}`);
     if (Object.hasOwn(status, url)) {
-      if (status[url] === null) throw new DOMException("timed out", "TimeoutError");
-      return new Response(null, { status: status[url] });
+      const st = status[url];
+      if (st === null) throw new DOMException("timed out", "TimeoutError");
+      if (typeof st === "object") return new Response(method === "GET" ? st.body ?? null : null, { status: st.status, headers: st.headers });
+      return new Response(null, { status: st });
     }
     if (gone.some((g) => url.includes(g))) return new Response(null, { status: 404 });
-    if (bodies[url] && (init.method ?? "GET") === "GET" && init.redirect === "follow") {
-      return new Response(bodies[url], { status: 200, headers: { "content-length": String(bodies[url].length) } });
+    if (MIRROR_BASES.some((m) => url.startsWith(m))) {
+      const sha = url.slice(url.lastIndexOf("/") + 1);
+      return new Response(null, { status: 200, headers: sizes[sha] === undefined ? {} : { "content-length": String(sizes[sha]) } });
     }
-    if (url.startsWith("https://github.com/")) return new Response(null, { status: 302, headers: { location: "https://objects.example.invalid/x" } });
+    if (url.startsWith("https://github.com/")) {
+      if (method === "GET" && init.redirect === "follow") {
+        const body = bodies[url] ?? Buffer.from("bytes nobody listed");
+        return new Response(body, { status: 200, headers: { "content-length": String(body.length) } });
+      }
+      return new Response(null, { status: 302, headers: { location: "https://objects.example.invalid/x" } });
+    }
     return new Response(null, { status: 200 });
   };
   return { fetchImpl, calls };
 }
-/** What 2026-12-17 looked like from outside: the three dwertyfa releases and game-buddy's one, gone everywhere. */
+/** Every digest the fixture pins, with its size: what a mirror holding it would declare. */
+const sizesOf = (root) => Object.fromEntries(
+  loadSources(root).plugins.flatMap((p) => p.versions.flatMap((v) => Object.values(v.doc.artifacts ?? {}).map((a) => [a.sha256, a.size]))),
+);
+/**
+ * What 2026-12-17 looked like from outside: the three dwertyfa releases and
+ * game-buddy's one gone on GitHub and on both mirrors. 0.2.26 was on GitHub
+ * and not on the mirror; a fake cannot serve bytes that hash to a real digest,
+ * so here the mirror serves it, which reads the same: present as its own bytes.
+ */
 const DEC17 = (root) => [
   "/releases/download/v0.2.27/", "/releases/download/v0.2.28/", "/releases/download/v0.2.29/",
-  "/releases/tags/v0.2.27", "/releases/tags/v0.2.28", "/releases/tags/v0.2.29",
   "YaniChap/game-buddy/releases/",
-  ...["0.2.26", "0.2.27", "0.2.28", "0.2.29"].flatMap((v) => shaOf(root, DW, v)),
+  ...["0.2.27", "0.2.28", "0.2.29"].flatMap((v) => shaOf(root, DW, v)),
   ...shaOf(root, GB, "0.1.2"),
 ];
+const dec17 = (root, over = {}) => network({ gone: DEC17(root), sizes: sizesOf(root), ...over });
+
+/** A version record whose one artifact is `bytes`, so a fake can serve the pinned bytes. */
+function synthetic(root, bytes) {
+  const doc = structuredClone(record(root, DW, "0.2.29"));
+  doc.artifacts.noarch.sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+  doc.artifacts.noarch.size = bytes.length;
+  return doc;
+}
 
 // ── detection ───────────────────────────────────────────────────────────────
 
-test("a release is gone only when its download, its release and both mirrors all answer 404", async () => {
+test("a release is gone only when both mirrors and the GitHub download are 404 or other bytes", async () => {
   const root = estate();
-  const doc = record(root, DW, "0.2.29");
-  const [sha] = shaOf(root, DW, "0.2.29");
-  const all404 = network({ gone: DEC17(root) });
-  assert.equal(await probeGone(doc, { fetchImpl: all404.fetchImpl }), "gone");
-  // Every one of the four kinds of read was made.
-  assert.ok(all404.calls.some((c) => c.startsWith("HEAD https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.29/")));
-  assert.ok(all404.calls.some((c) => c === "GET https://api.github.com/repos/SpherePrime/PrimeAi/releases/tags/v0.2.29"));
-  for (const base of MIRROR_BASES) assert.ok(all404.calls.includes(`HEAD ${base}${sha}`), base);
+  const bytes = Buffer.from("the bytes that were listed");
+  const doc = synthetic(root, bytes);
+  const { url } = doc.artifacts.noarch;
+  const { sha256: sha, size } = doc.artifacts.noarch;
+  const [m1, m2] = MIRROR_BASES.map((b) => `${b}${sha}`);
+  const allGone = { [url]: 404, [m1]: 404, [m2]: 404 };
+  const run = async (over) => probeGone(doc, { fetchImpl: network({ status: { ...allGone, ...over } }).fetchImpl });
 
-  const dl = doc.artifacts.noarch.url;
-  const api = "https://api.github.com/repos/SpherePrime/PrimeAi/releases/tags/v0.2.29";
+  const net = network({ status: allGone });
+  assert.equal(await probeGone(doc, { fetchImpl: net.fetchImpl }), "gone");
+  for (const u of [url, m1, m2]) assert.ok(net.calls.includes(`HEAD ${u}`), u);
+  assert.ok(!net.calls.some((c) => c.includes("api.github.com")), "GitHub's release API is not read: its 200 keeps nothing");
+
   const cases = [
-    [{ [dl]: 302 }, "present", "the download still redirects"],
-    [{ [dl]: 503 }, "unknown", "a 5xx on the download"],
-    [{ [dl]: null }, "unknown", "a timeout on the download"],
-    [{ [api]: 200 }, "present", "the release exists (an asset deleted from a live release is not this act)"],
-    [{ [api]: 403 }, "unknown", "a rate limit on the API"],
-    [{ [api]: 429 }, "unknown", "a 429 on the API"],
-    [{ [`${MIRROR_BASES[0]}${sha}`]: 200 }, "present", "the first mirror has it"],
-    [{ [`${MIRROR_BASES[1]}${sha}`]: 200 }, "present", "the second mirror has it"],
-    [{ [`${MIRROR_BASES[1]}${sha}`]: 502 }, "unknown", "a 5xx on a mirror"],
-    [{ [`${MIRROR_BASES[1]}${sha}`]: null }, "unknown", "a mirror that times out"],
+    [{ [url]: 302 }, "gone", "the download redirects to other bytes (S3 review of #553)"],
+    [{ [m1]: { status: 200, headers: { "content-length": String(size + 1) } } }, "gone", "a mirror serves another length"],
+    [{ [m1]: { status: 200, headers: { "content-length": String(size) } } }, "present", "the first mirror has the bytes"],
+    [{ [m2]: { status: 200, headers: { "content-length": String(size) } } }, "present", "the second mirror has the bytes"],
+    [{ [url]: 503 }, "unknown", "a 5xx on the download"],
+    [{ [url]: null }, "unknown", "a timeout on the download"],
+    [{ [url]: 429 }, "unknown", "a rate limit on the download"],
+    [{ [m2]: 502 }, "unknown", "a 5xx on a mirror"],
+    [{ [m2]: null }, "unknown", "a mirror that times out"],
   ];
-  for (const [status, want, why] of cases) {
-    const net = network({ gone: DEC17(root), status });
-    assert.equal(await probeGone(doc, { fetchImpl: net.fetchImpl }), want, why);
-  }
+  for (const [over, want, why] of cases) assert.equal(await run(over), want, why);
+  // The download redirecting to the pinned bytes is there.
+  assert.equal(await probeGone(doc, { fetchImpl: network({ status: { [m1]: 404, [m2]: 404 }, bodies: { [url]: bytes } }).fetchImpl }), "present");
+  // A release whose API answers 200 but whose download and mirrors are gone is gone.
+  const api = "https://api.github.com/repos/SpherePrime/PrimeAi/releases/tags/v0.2.29";
+  assert.equal(await run({ [api]: 200 }), "gone");
 });
 
 test("one gone read never acts; two gone reads half an hour apart do, and the previous version becomes latest", () => {
@@ -241,7 +272,7 @@ test("a withheld release back on a mirror under its digest is lifted, and the ca
   confirmDec17(root);
   assert.equal(latest(root, DW).version, "0.2.26");
   // The mirror now has all three under their digests; GitHub still has nothing.
-  const net = network({ gone: DEC17(root).filter((g) => !/^[0-9a-f]{64}$/.test(g)).concat(shaOf(root, DW, "0.2.26")) });
+  const net = network({ gone: DEC17(root).filter((g) => !/^[0-9a-f]{64}$/.test(g)), sizes: sizesOf(root) });
   const { observations } = await runProbe({ root, fetchImpl: net.fetchImpl, clock: () => later(CONFIRM_AFTER_MS + 600_000) });
   const back = observations.filter((o) => o.id === DW && o.verdict === "back").map((o) => o.version);
   assert.deepEqual(back, ["0.2.27", "0.2.28", "0.2.29"]);
@@ -274,6 +305,19 @@ test("a GitHub download is back only when it hashes to the pinned digest", async
   assert.equal(await probeBack(doc, { fetchImpl: network({ gone: mirrorsGone, status: { [url]: 503 } }).fetchImpl }), "unknown");
 });
 
+test("a mirror 200 lifts only when its length is the pinned size, or its body hashes to the digest", async () => {
+  const root = estate();
+  const bytes = Buffer.from("the same bytes as were listed");
+  const doc = synthetic(root, bytes);
+  const { url, sha256: sha, size } = doc.artifacts.noarch;
+  const [m1, m2] = MIRROR_BASES.map((b) => `${b}${sha}`);
+  const back = (m1Answer) => probeBack(doc, { fetchImpl: network({ status: { [m1]: m1Answer, [m2]: 404, [url]: 404 } }).fetchImpl });
+  assert.equal(await back({ status: 200, headers: { "content-length": String(size) } }), "back");
+  assert.equal(await back({ status: 200, headers: { "content-length": String(size + 7) } }), "gone", "another length is other bytes");
+  assert.equal(await back({ status: 200, body: bytes }), "back", "no length: the body is hashed, and it is the digest");
+  assert.equal(await back({ status: 200, body: Buffer.from("other bytes, same length!!!!!") }), "gone", "no length, other bytes");
+});
+
 test("a new version from the author is the latest at once, and the act neither holds it nor writes a second notice", () => {
   const root = estate();
   confirmDec17(root);
@@ -297,9 +341,10 @@ test("a new version from the author is the latest at once, and the act neither h
 
 // ── bounds and checks ───────────────────────────────────────────────────────
 
-test(`more than ${MAX_NEW_EPISODES_PER_RUN} listings confirmed in one run is an outage: none is withheld`, () => {
+test(`more than ${MAX_NEW_EPISODES_PER_RUN} listings confirmed in one run: the ones seen first go now, the rest next run`, () => {
   const root = estate();
-  const ids = ["a1", "a2", "a3", "a4"].slice(0, MAX_NEW_EPISODES_PER_RUN + 1);
+  // a4 is seen first, a1 last: the order of first sightings decides, not the ids.
+  const ids = ["a4", "a3", "a2", "a1"].slice(0, MAX_NEW_EPISODES_PER_RUN + 1);
   for (const id of ids) {
     fs.cpSync(path.join(root, "plugins", GB), path.join(root, "plugins", id), { recursive: true });
     const p = readJson(root, `plugins/${id}/plugin.json`);
@@ -309,12 +354,43 @@ test(`more than ${MAX_NEW_EPISODES_PER_RUN} listings confirmed in one run is an 
     v.id = id;
     fs.writeFileSync(path.join(root, "plugins", id, "versions", "0.1.2.json"), JSON.stringify(v));
   }
+  ids.forEach((id, i) => applyObservations({ root, observations: [obs(root, id, "0.1.2", "gone", later(i * 60_000))], now: later(i * 60_000) }));
   const gone = (at) => ids.map((id) => obs(root, id, "0.1.2", "gone", at));
-  applyObservations({ root, observations: gone(T0), now: T0 });
-  const r = applyObservations({ root, observations: gone(later(CONFIRM_AFTER_MS)), now: later(CONFIRM_AFTER_MS) });
-  assert.deepEqual(r.withheld, []);
-  assert.equal(r.deferred.length, 1);
-  assert.equal(readJson(root, STATE_FILE).suspects.length, ids.length, "each stays remembered");
+  const t1 = later(CONFIRM_AFTER_MS + 10 * 60_000);
+  const r = applyObservations({ root, observations: gone(t1), now: t1 });
+  const first = ids.slice(0, MAX_NEW_EPISODES_PER_RUN);
+  const last = ids[MAX_NEW_EPISODES_PER_RUN];
+  assert.deepEqual(r.withheld.map((w) => w.id).sort(), [...first].sort());
+  assert.deepEqual(r.capped, [last]);
+  assert.deepEqual(readJson(root, STATE_FILE).suspects.map((x) => x.id), [last], "the one left over stays remembered");
+  const t2 = later(CONFIRM_AFTER_MS + 20 * 60_000);
+  const r2 = applyObservations({ root, observations: gone(t2), now: t2 });
+  assert.deepEqual(r2.withheld.map((w) => w.id), [last], "and is withheld by the next run");
+  assert.deepEqual(r2.capped, []);
+});
+
+test("a sighting followed only by unknown reads for six hours expires, and a gone read after it starts again", () => {
+  const root = estate();
+  const one = (verdict, at) => [obs(root, DW, "0.2.29", verdict, at)];
+  applyObservations({ root, observations: one("gone", T0), now: T0 });
+  for (let h = 1; h <= 5; h += 1) applyObservations({ root, observations: one("unknown", later(h * 3600_000)), now: later(h * 3600_000) });
+  assert.equal(readJson(root, STATE_FILE).suspects.length, 1, "five hours of unknowns keep it");
+  const t = later(SUSPECT_TTL_MS + 60_000);
+  const r = applyObservations({ root, observations: one("unknown", t), now: t });
+  assert.deepEqual(r.expired, [`${DW}@0.2.29`]);
+  assert.ok(!fs.existsSync(path.join(root, STATE_FILE)));
+  // A gone read after the expiry is a first sighting, not the second read.
+  const t2 = later(SUSPECT_TTL_MS + 120_000);
+  const r2 = applyObservations({ root, observations: one("gone", t2), now: t2 });
+  assert.deepEqual(r2.withheld, []);
+  assert.deepEqual(r2.suspected, [`${DW}@0.2.29`]);
+  // And straight from a stale sighting: a gone read past the TTL starts again too.
+  const root2 = estate();
+  applyObservations({ root: root2, observations: [obs(root2, DW, "0.2.29", "gone", T0)], now: T0 });
+  const t3 = later(SUSPECT_TTL_MS + 60_000);
+  const r3 = applyObservations({ root: root2, observations: [obs(root2, DW, "0.2.29", "gone", t3)], now: t3 });
+  assert.deepEqual(r3.withheld, []);
+  assert.equal(readJson(root2, STATE_FILE).suspects[0].first_gone_at, isoOf(t3));
 });
 
 test("an observation that is not this run's read of this tree is dropped", () => {
@@ -401,7 +477,7 @@ test("the `assets` job reads, and the `commit` job applies with no network and l
     }
   };
 
-  const net = network({ gone: DEC17(root) });
+  const net = dec17(root);
   // The job reads now, so the clock is real; the commit job is told the same now.
   const first = await runAssets(net.fetchImpl);
   const seen = JSON.parse(first.text);
