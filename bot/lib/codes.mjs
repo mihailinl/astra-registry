@@ -555,7 +555,7 @@ export const CODES = {
 
   // ── versions and identity ──────────────────────────────────────────────────
   // Owner, 2026-12-17: a version is reserved once Astra users can see it — once
-  // a signed catalogue lists it (`bot/lib/signed-versions.mjs`) — and not when
+  // a signed catalogue lists it (`tools/lib/signed-versions.mjs`) — and not when
   // it is accepted. A re-cut of a never-signed version replaces it, so this code
   // is about published versions and versions older than one.
   E_VERSION_NOT_NEW: { level: "error", stage: "version", fix: "new_tag", title: "That version is already published, or is older than one that is", remedy: "A version you submit is reserved only once Astra users can see it; until then you can re-cut the same version. A published version can never change: bump the version and cut a new release — different bytes under a published version is how a downgrade attack starts." },

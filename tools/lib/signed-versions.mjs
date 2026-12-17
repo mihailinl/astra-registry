@@ -17,9 +17,12 @@
 // publication that already happened (BOT-74), never an error.
 //
 // One reader (`readSignedHistory`) and one judge (`versionStanding`), used by
-// the check job (`bot/ingest.mjs`) and by the publish job
-// (`bot/publish-apply.mjs`), which asks again against the tree and the
-// `signed` branch as they are when it applies — the check ran minutes earlier.
+// the check job (`bot/ingest.mjs`), by the publish job (`bot/publish-apply.mjs`),
+// which asks again against the tree and the `signed` branch as they are when it
+// applies — the check ran minutes earlier — and by the signer's catalogue gate
+// (`tools/signer/plan.mjs`), which refuses to sign a catalogue that gives a
+// version it ever signed other bytes: the one place a publish that raced a
+// signer run in flight is still caught.
 //
 // **When the history cannot be read, nothing is replaceable.** No `signed`
 // ref, a shallow walk, an unreadable catalogue: every version on `main` then
@@ -29,9 +32,9 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 
-import { cleanEnv } from "../../tools/lib/git-env.mjs";
-import { compareSemver, parseSemver } from "../../tools/lib/semver.mjs";
-import { artifactDigests } from "./policy/release.mjs";
+import { cleanEnv } from "./git-env.mjs";
+import { compareSemver, parseSemver } from "./semver.mjs";
+import { artifactDigests } from "../../bot/lib/policy/release.mjs";
 
 /** The signer's branch, in the order it is looked for: the CI checkout's remote ref first. */
 export const SIGNED_REFS = Object.freeze(["refs/remotes/origin/signed", "refs/heads/signed"]);
@@ -51,29 +54,70 @@ export const digestKey = (digests) => JSON.stringify([...(digests ?? [])].sort()
  * @returns {{ok: true, versions: Map<string, Set<string>>, byId: Map<string, string[]>, catalogues: number}}
  */
 export function signedHistoryFrom(docs) {
-  const versions = new Map();
-  const byId = new Map();
-  let catalogues = 0;
-  for (const doc of docs) {
-    const plugins = doc?.signed?.plugins;
-    if (!Array.isArray(plugins)) throw new Error("a signed catalogue with no `signed.plugins` list");
-    catalogues++;
-    for (const p of plugins) {
-      if (typeof p?.id !== "string") continue;
-      for (const r of Array.isArray(p.releases) ? p.releases : []) {
-        if (typeof r?.version !== "string" || !parseSemver(r.version)) continue;
-        const k = key(p.id, r.version);
-        if (!versions.has(k)) {
-          versions.set(k, new Set());
-          if (!byId.has(p.id)) byId.set(p.id, []);
-          byId.get(p.id).push(r.version);
-        }
-        versions.get(k).add(digestKey(artifactDigests(r)));
+  const history = emptyHistory();
+  for (const doc of docs) foldCatalogue(history, doc);
+  return history;
+}
+
+function emptyHistory() {
+  return { ok: true, versions: new Map(), byId: new Map(), catalogues: 0 };
+}
+
+/**
+ * Fold one signed catalogue into a history. **A shape this does not know
+ * throws**: a release whose version or digests it cannot read would otherwise
+ * be skipped, and a skipped version reads as never signed — replaceable. The
+ * caller turns the throw into "unreadable", and that is the old strict rule.
+ */
+function foldCatalogue(history, doc) {
+  const plugins = doc?.signed?.plugins;
+  if (!Array.isArray(plugins)) throw new Error("a signed catalogue with no `signed.plugins` list");
+  history.catalogues++;
+  for (const p of plugins) {
+    if (typeof p?.id !== "string" || p.id === "") throw new Error("a signed catalogue entry with no `id`");
+    if (!Array.isArray(p.releases)) throw new Error(`${p.id}: a signed catalogue entry with no \`releases\` list`);
+    for (const r of p.releases) {
+      if (typeof r?.version !== "string" || !parseSemver(r.version)) {
+        throw new Error(`${p.id}: a signed release whose version is ${JSON.stringify(r?.version)}`);
       }
+      // Every artifact carries a sha256, except a staging release's, which
+      // names bytes nobody pinned (schema/version-v1.json) and is listed with
+      // its digests empty, as `artifactDigests` spells an absent one.
+      const artifacts = r.artifacts;
+      if (!artifacts || typeof artifacts !== "object" || Array.isArray(artifacts) ||
+        Object.values(artifacts).some((a) => !(r.staging === true && a?.sha256 === undefined) &&
+          (typeof a?.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(a.sha256)))) {
+        throw new Error(`${p.id} ${r.version}: a signed release whose artifacts carry no readable sha256`);
+      }
+      const k = key(p.id, r.version);
+      if (!history.versions.has(k)) {
+        history.versions.set(k, new Set());
+        if (!history.byId.has(p.id)) history.byId.set(p.id, []);
+        history.byId.get(p.id).push(r.version);
+      }
+      history.versions.get(k).add(digestKey(artifactDigests(r)));
     }
   }
-  return { ok: true, versions, byId, catalogues };
 }
+
+/**
+ * The ceilings of one read (S3 of the 2026-12-17 review: the first cut held
+ * every catalogue's bytes at once and reached 609 MB of RSS on 198 of them, and
+ * a V8 out-of-memory kills the publish job instead of failing closed).
+ * Catalogues are read in chunks of at most `CHUNK_BYTES` and folded as they
+ * arrive, so memory is one chunk plus the maps; a history past these numbers
+ * is "unreadable", which is the strict rule, never a crash.
+ */
+export const LIMITS = Object.freeze({
+  /** Distinct catalogue blobs: 198 on 2026-12-17, one per signed commit that changed the catalogue. */
+  maxCatalogues: 20_000,
+  /** One catalogue: SERVE-49's cap is 1 MiB; anything near this is not a catalogue. */
+  maxCatalogueBytes: 16 * 1024 * 1024,
+  /** Every catalogue together, read once each. */
+  maxTotalBytes: 8 * 1024 * 1024 * 1024,
+  /** One `cat-file --batch` call's worth. */
+  chunkBytes: 32 * 1024 * 1024,
+});
 
 const cache = new Map();
 
@@ -81,19 +125,21 @@ const cache = new Map();
  * Every (id, version) any commit on `signed` ever listed, with the digests it
  * listed, read out of git.
  *
- * One `git log` names each catalogue blob the branch ever carried, and one
- * `git cat-file --batch` reads them: 198 catalogues on 2026-12-17, each read
- * once whatever number of commits re-signed it unchanged.
+ * One `git log` names each catalogue blob the branch ever carried, and
+ * `git cat-file --batch` reads them in chunks of at most `LIMITS.chunkBytes`,
+ * each folded into the maps as it arrives: 198 catalogues on 2026-12-17, each
+ * read once whatever number of commits re-signed it unchanged. A history past
+ * `LIMITS`, or one whose shape `foldCatalogue` does not know, is unreadable.
  *
  * @param {string} root a checkout holding the `signed` ref
- * @param {{refs?: string[]}} [opts]
+ * @param {{refs?: string[], limits?: typeof LIMITS}} [opts]
  * @returns {{ok: true, ref: string, tip: string, versions: Map<string, Set<string>>, byId: Map<string, string[]>, catalogues: number}
  *   | {ok: false, why: string}}
  */
-export function readSignedHistory(root, { refs = SIGNED_REFS } = {}) {
+export function readSignedHistory(root, { refs = SIGNED_REFS, limits = LIMITS } = {}) {
   const git = (args, input) => execFileSync("git", ["-C", root, ...args], {
     ...(input === undefined ? { encoding: "utf8" } : { input }),
-    maxBuffer: 1024 * 1024 * 1024,
+    maxBuffer: 2 * Math.max(limits.chunkBytes, limits.maxCatalogueBytes) + 1024 * 1024,
     stdio: ["pipe", "pipe", "ignore"],
     env: cleanEnv(),
   });
@@ -109,7 +155,8 @@ export function readSignedHistory(root, { refs = SIGNED_REFS } = {}) {
     }
   }
   if (!ref) return { ok: false, why: `no \`signed\` branch in this checkout (looked for ${refs.join(", ")})` };
-  const cached = cache.get(`${root}\0${tip}`);
+  const cacheKey = `${root}\0${tip}\0${JSON.stringify(limits)}`;
+  const cached = cache.get(cacheKey);
   if (cached) return cached;
 
   try {
@@ -129,19 +176,44 @@ export function readSignedHistory(root, { refs = SIGNED_REFS } = {}) {
       .map((line) => /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) [AMT]\t/.exec(line)?.[1])
       .filter((b) => b && !/^0+$/.test(b)))];
     if (blobs.length === 0) return { ok: false, why: `${ref} never carried ${SIGNED_INDEX_PATH}` };
-    const out = git(["cat-file", "--batch"], `${blobs.join("\n")}\n`);
-    const docs = [];
-    let at = 0;
-    for (const blob of blobs) {
-      const nl = out.indexOf(0x0a, at);
-      const header = out.subarray(at, nl).toString("utf8").split(" ");
-      if (header[0] !== blob || header[1] !== "blob") throw new Error(`git cat-file answered ${header.join(" ")} for ${blob}`);
-      const size = Number(header[2]);
-      docs.push(JSON.parse(out.subarray(nl + 1, nl + 1 + size).toString("utf8")));
-      at = nl + 1 + size + 1;
+    if (blobs.length > limits.maxCatalogues) {
+      return { ok: false, why: `${ref} carried ${blobs.length} catalogues, past the ${limits.maxCatalogues} this reads` };
     }
-    const history = { ...signedHistoryFrom(docs), ref, tip };
-    cache.set(`${root}\0${tip}`, history);
+    // Sizes first, from the object headers, so nothing past a ceiling is ever read.
+    const sizes = git(["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"], `${blobs.join("\n")}\n`)
+      .toString("utf8").split("\n").filter(Boolean).map((line) => line.split(" "));
+    let total = 0;
+    for (const [name, type, size] of sizes) {
+      if (type !== "blob") throw new Error(`${name} is a ${type}, not a catalogue`);
+      if (Number(size) > limits.maxCatalogueBytes) {
+        return { ok: false, why: `a catalogue on ${ref} is ${size} bytes, past the ${limits.maxCatalogueBytes} this reads` };
+      }
+      total += Number(size);
+    }
+    if (total > limits.maxTotalBytes) {
+      return { ok: false, why: `${ref}'s catalogues are ${total} bytes together, past the ${limits.maxTotalBytes} this reads` };
+    }
+    const history = { ...emptyHistory(), ref, tip };
+    for (let i = 0; i < sizes.length;) {
+      const chunk = [];
+      let bytes = 0;
+      while (i < sizes.length && (chunk.length === 0 || bytes + Number(sizes[i][2]) <= limits.chunkBytes)) {
+        bytes += Number(sizes[i][2]);
+        chunk.push(sizes[i][0]);
+        i++;
+      }
+      const out = git(["cat-file", "--batch"], `${chunk.join("\n")}\n`);
+      let at = 0;
+      for (const blob of chunk) {
+        const nl = out.indexOf(0x0a, at);
+        const header = out.subarray(at, nl).toString("utf8").split(" ");
+        if (header[0] !== blob || header[1] !== "blob") throw new Error(`git cat-file answered ${header.join(" ")} for ${blob}`);
+        const size = Number(header[2]);
+        foldCatalogue(history, JSON.parse(out.subarray(nl + 1, nl + 1 + size).toString("utf8")));
+        at = nl + 1 + size + 1;
+      }
+    }
+    cache.set(cacheKey, history);
     return history;
   } catch (e) {
     return { ok: false, why: `${ref}'s catalogues could not be read: ${String(e?.message ?? e).split("\n")[0]}` };
@@ -194,7 +266,7 @@ export function versionStanding({ id, version, digests, listed = [], signed = nu
         : answer("taken", `${id} ${version} is already listed. Bump the version rather than republishing one${why}.`);
     }
     const highest = highestOf(mainVersions);
-    if (highest && compareSemver(version, highest) <= 0) return answer("older", `${version} is not newer than the listed ${highest}`);
+    if (highest && compareSemver(version, highest) <= 0) return answer("older", `${version} is not newer than ${highest}, which is already listed`);
     return answer("new", `${id} ${version} is new`);
   }
 

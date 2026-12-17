@@ -66,7 +66,7 @@ import {
 import { readBindingLine } from "./lib/binding.mjs";
 import { OWNER_FILE } from "./lib/ownership.mjs";
 import { artifactDigests, submissionFingerprint } from "./lib/policy/release.mjs";
-import { readSignedHistory, versionStanding } from "./lib/signed-versions.mjs";
+import { readSignedHistory, versionStanding } from "../tools/lib/signed-versions.mjs";
 import { localeSignature } from "./lib/locales.mjs";
 import { checkDisplayName, checkNames, loadTrademarks } from "./lib/names.mjs";
 import { proveOwnership } from "./lib/ownership.mjs";

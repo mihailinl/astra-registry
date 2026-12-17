@@ -64,7 +64,7 @@ import { PIN_REL, REVOKED_DIR, canonicalBody, keyByCredential, loadPin, pinRefus
 import { baselineNamesRepository } from "./lib/identity.mjs";
 import { claimsVoiding } from "./lib/decisions.mjs";
 import { publicationUnlisted, stagingListingIdAt } from "../tools/lib/reserved.mjs";
-import { readSignedHistory, versionStanding } from "./lib/signed-versions.mjs";
+import { readSignedHistory, versionStanding } from "../tools/lib/signed-versions.mjs";
 import { artifactDigests } from "./lib/policy/release.mjs";
 
 export const EXIT = { ok: 0, refused: 1, broke: 2, conflict: 3 };
@@ -427,11 +427,14 @@ function versionsOnTree(root, id) {
   const dir = path.join(root, "plugins", id, "versions");
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => {
+    // The version is the file's name, as `newestVersionInTree` reads it;
+    // `tools/validate.mjs` holds the document to it.
+    const version = n.slice(0, -".json".length);
     try {
-      return { doc: JSON.parse(fs.readFileSync(path.join(dir, n), "utf8")) };
+      return { doc: { ...JSON.parse(fs.readFileSync(path.join(dir, n), "utf8")), version } };
     } catch {
       // Unreadable: it still names a version, so it still counts as one.
-      return { doc: { version: n.slice(0, -".json".length) } };
+      return { doc: { version } };
     }
   });
 }
@@ -476,50 +479,36 @@ export function refuseVersionRegressions(root, reportDir, rels, signed = null) {
     const [, id, version] = m;
     const target = path.join(root, rel);
     const incoming = fs.readFileSync(path.join(reportDir, rel));
-    if (fs.existsSync(target) && fs.readFileSync(target).equals(incoming)) continue;
-    if (signed?.ok) {
-      let doc;
-      try {
-        doc = JSON.parse(incoming.toString("utf8"));
-      } catch (e) {
-        throw new Refusal(`${rel} in the report is not JSON (${e.message})`, { file: rel });
-      }
-      const standing = versionStanding({
-        id, version, digests: artifactDigests(doc), listed: versionsOnTree(root, id), signed,
-      });
-      if (standing.verdict === "replace") {
-        replaced.push(rel);
-        const newest = newestVersionInTree(root, id);
-        if (newest !== null && compareSemver(version, newest) < 0) {
-          for (const r of rels) {
-            if (r === `plugins/${id}/plugin.json` || PRESENTATION_FILE.test(r) && idOfPath(r) === id) skip.add(r);
-          }
+    const onTree = fs.existsSync(target);
+    if (onTree && fs.readFileSync(target).equals(incoming)) continue;
+    let doc;
+    try {
+      doc = JSON.parse(incoming.toString("utf8"));
+    } catch (e) {
+      throw new Refusal(`${rel} in the report is not JSON (${e.message})`, { file: rel });
+    }
+    // One judge for every case, `signed` readable or not: unreadable is the
+    // strict rule inside `versionStanding`, not a second copy of it here.
+    const standing = versionStanding({
+      id, version, digests: artifactDigests(doc), listed: versionsOnTree(root, id), signed,
+    });
+    if (standing.verdict === "new") continue;
+    if (standing.verdict === "replace") {
+      replaced.push(rel);
+      const newest = newestVersionInTree(root, id);
+      if (newest !== null && compareSemver(version, newest) < 0) {
+        for (const r of rels) {
+          if (r === `plugins/${id}/plugin.json` || (PRESENTATION_FILE.test(r) && idOfPath(r) === id)) skip.add(r);
         }
-        continue;
-      }
-      if (standing.verdict !== "new") {
-        throw new Refusal(
-          fs.existsSync(target)
-            ? `${rel} is already published with different bytes; a released version is never rewritten (${standing.message})`
-            : `${rel}: ${standing.message} (INV-12)`,
-          { file: rel },
-        );
       }
       continue;
     }
-    if (fs.existsSync(target)) {
-      throw new Refusal(
-        `${rel} is already published with different bytes; a released version is never rewritten`,
-        { file: rel },
-      );
-    }
-    const newest = newestVersionInTree(root, id);
-    if (newest !== null && compareSemver(version, newest) <= 0) {
-      throw new Refusal(
-        `${rel} is not newer than ${newest}, which is already listed (INV-12)`,
-        { file: rel },
-      );
-    }
+    throw new Refusal(
+      onTree
+        ? `${rel} is already published with different bytes; a released version is never rewritten (${standing.message})`
+        : `${rel}: ${standing.message} (INV-12)`,
+      { file: rel },
+    );
   }
   return { skip, replaced };
 }

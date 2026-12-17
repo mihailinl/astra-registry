@@ -1,5 +1,5 @@
 // A version is taken once a signed catalogue has listed it, and not before
-// (owner, 2026-12-17). `bot/lib/signed-versions.mjs` is the one reader of the
+// (owner, 2026-12-17). `tools/lib/signed-versions.mjs` is the one reader of the
 // `signed` branch's history and the one judge of a submitted (id, version);
 // the check job and the publish job both ask it.
 //
@@ -13,7 +13,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { fixtureEnv } from "../../tools/lib/git-env.mjs";
-import { SIGNED_INDEX_PATH, readSignedHistory, signedHistoryFrom, versionStanding } from "../lib/signed-versions.mjs";
+import { LIMITS, SIGNED_INDEX_PATH, readSignedHistory, signedHistoryFrom, versionStanding } from "../../tools/lib/signed-versions.mjs";
 
 const scratch = [];
 process.on("exit", () => {
@@ -215,4 +215,47 @@ test("a re-cut never inherits a decision or an approval bound to the replaced by
   // BOT-74 answers `published` only for the bytes main lists.
   assert.equal(alreadyPublished({ listed: { version: facts.version, artifact_digests: old.digests, decision_id: "d1" }, digests: recut.digests }), null);
   assert.equal(alreadyPublished({ listed: { version: facts.version, artifact_digests: old.digests, decision_id: "d1" }, digests: old.digests }).reported, "published");
+});
+
+// ── review of d778d7c3, S3 and S4: bounded, and strict about shape ─────────
+
+test("a catalogue shape the reader does not know is an unreadable history, never a skipped release (S4)", () => {
+  const bad = [
+    ["a release with no version", { signed: { plugins: [{ id: "p", releases: [{ artifacts: { noarch: { sha256: sha("a") } } }] }] } }],
+    ["a release whose artifacts carry no sha256", { signed: { plugins: [{ id: "p", releases: [{ version: "1.0.0", artifacts: { noarch: { size: 1 } } }] }] } }],
+    ["an entry with no releases list", { signed: { plugins: [{ id: "p" }] } }],
+    ["an entry with no id", { signed: { plugins: [{ releases: [] }] } }],
+  ];
+  for (const [what, doc] of bad) {
+    assert.throws(() => signedHistoryFrom([doc]), undefined, what);
+    const h = readSignedHistory(repoWithSigned([catalogue("q", [["1.0.0", sha("a")]]), doc]));
+    assert.equal(h.ok, false, `${what} read as a history`);
+  }
+  // A staging release names bytes nobody pinned, and is the one release listed with no digest.
+  const staging = { signed: { plugins: [{ id: "p", releases: [{ version: "1.0.0", staging: true, artifacts: { noarch: { url: "u" } } }] }] } };
+  assert.equal(signedHistoryFrom([staging]).versions.has("p@1.0.0"), true);
+});
+
+test("the read is bounded: past a ceiling it is unreadable, and chunks of any size read the same history (S3)", () => {
+  const dir = repoWithSigned([
+    catalogue("p", [["1.0.0", sha("a")]]),
+    catalogue("p", [["1.0.0", sha("a")], ["1.1.0", sha("b")]]),
+    catalogue("p", [["1.0.0", sha("a")], ["1.1.0", sha("b")], ["1.2.0", sha("c")]]),
+  ]);
+  const whole = readSignedHistory(dir);
+  assert.equal(whole.ok, true, whole.why);
+  // One catalogue per `cat-file --batch` call reads exactly what one call does.
+  const chunked = readSignedHistory(dir, { limits: { ...LIMITS, chunkBytes: 1 } });
+  assert.equal(chunked.ok, true, chunked.why);
+  assert.deepEqual([...chunked.versions.keys()].sort(), [...whole.versions.keys()].sort());
+  assert.equal(chunked.catalogues, 3);
+  for (const [what, limits, why] of [
+    ["too many catalogues", { maxCatalogues: 2 }, /3 catalogues/],
+    ["one catalogue too big", { maxCatalogueBytes: 10 }, /bytes, past/],
+    ["too many bytes together", { maxTotalBytes: 100 }, /together/],
+  ]) {
+    const h = readSignedHistory(dir, { limits: { ...LIMITS, ...limits } });
+    assert.equal(h.ok, false, what);
+    assert.match(h.why, why, what);
+  }
 });

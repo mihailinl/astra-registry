@@ -48,7 +48,7 @@ import { proveOwnership } from "../lib/ownership.mjs";
 import { isRecheckCommand, parseIssueForm } from "../lib/issue.mjs";
 import { verifiedProblems } from "../lib/service-decide.mjs";
 import { findProbe, runProbe } from "../lib/probe.mjs";
-import { signedHistoryFrom } from "../lib/signed-versions.mjs";
+import { signedHistoryFrom } from "../../tools/lib/signed-versions.mjs";
 import { makeBundle, fakeGitHub, fakeGh, fakeOwnership, FIXTURE_SIGNER_WORKFLOW, FIXTURE_REPOSITORY_ID, FIXTURE_OWNER_ID } from "../fixtures/ingest/make.mjs";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));

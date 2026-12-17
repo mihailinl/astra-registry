@@ -855,7 +855,7 @@ jobs:
           test -x bot/manifest-probe/target/release/astra-manifest-probe
 
       # A version is taken once a signed catalogue has listed it (owner,
-      # 2026-12-17; bot/lib/signed-versions.mjs), and this checkout is `main`
+      # 2026-12-17; tools/lib/signed-versions.mjs), and this checkout is `main`
       # at depth 1, so the signer's branch is fetched beside it, whole. A failed
       # fetch is not a failed job: the check then reads every version on `main`
       # as published (the rule before that date), and the author can re-run.
