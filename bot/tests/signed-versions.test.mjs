@@ -1,0 +1,218 @@
+// A version is taken once a signed catalogue has listed it, and not before
+// (owner, 2026-12-17). `bot/lib/signed-versions.mjs` is the one reader of the
+// `signed` branch's history and the one judge of a submitted (id, version);
+// the check job and the publish job both ask it.
+//
+//   node --test bot/tests/signed-versions.test.mjs
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { fixtureEnv } from "../../tools/lib/git-env.mjs";
+import { SIGNED_INDEX_PATH, readSignedHistory, signedHistoryFrom, versionStanding } from "../lib/signed-versions.mjs";
+
+const scratch = [];
+process.on("exit", () => {
+  for (const d of scratch) fs.rmSync(d, { recursive: true, force: true });
+});
+
+const sha = (c) => c.repeat(64);
+/** A version record as `main` carries it. */
+const record = (id, version, digest, extra = {}) => ({
+  doc: {
+    schema: "astra.registry.version/1", id, version, review: "unreviewed",
+    artifacts: { noarch: { sha256: digest, size: 1, filename: `${id}-${version}-noarch.astraplugin` } },
+    ...extra,
+  },
+});
+/** A signed catalogue listing `releases` of one plugin, as `signed.plugins[].releases[]` carries them. */
+const catalogue = (id, releases) => ({
+  signed: {
+    schema: "astra.registry.index/1",
+    plugins: [{ id, releases: releases.map(([version, digest]) => ({ version, artifacts: { noarch: { sha256: digest } } })) }],
+  },
+});
+const digests = (d) => [`noarch:${d}`];
+
+// ── the judge ───────────────────────────────────────────────────────────────
+
+test("a version accepted on main and never signed is replaced by a re-cut with other bytes", () => {
+  const listed = [record("p", "1.0.0", sha("a")), record("p", "1.1.0", sha("b"))];
+  const signed = signedHistoryFrom([catalogue("p", [["1.0.0", sha("a")]])]);
+  const s = versionStanding({ id: "p", version: "1.1.0", digests: digests(sha("c")), listed, signed });
+  assert.equal(s.verdict, "replace", s.message);
+});
+
+test("the same bytes again are the publication that already happened, before signing and after", () => {
+  const listed = [record("p", "1.1.0", sha("b"))];
+  const before = signedHistoryFrom([catalogue("p", [])]);
+  assert.equal(versionStanding({ id: "p", version: "1.1.0", digests: digests(sha("b")), listed, signed: before }).verdict, "same");
+  const after = signedHistoryFrom([catalogue("p", [["1.1.0", sha("b")]])]);
+  assert.equal(versionStanding({ id: "p", version: "1.1.0", digests: digests(sha("b")), listed, signed: after }).verdict, "same");
+  // And with no readable history at all, the rule before 2026-12-17 answers the same.
+  assert.equal(versionStanding({ id: "p", version: "1.1.0", digests: digests(sha("b")), listed, signed: { ok: false, why: "x" } }).verdict, "same");
+});
+
+test("a version any signed catalogue ever listed keeps its bytes for ever", () => {
+  const listed = [record("p", "1.1.0", sha("b"))];
+  // Listed by an OLD catalogue only: the newest no longer carries it, and it is still taken.
+  const signed = signedHistoryFrom([catalogue("p", [["1.1.0", sha("b")]]), catalogue("p", [])]);
+  const s = versionStanding({ id: "p", version: "1.1.0", digests: digests(sha("c")), listed, signed });
+  assert.equal(s.verdict, "taken", s.message);
+  assert.match(s.message, /can never change/);
+  // Signed and gone from main: never brought back, not even with its own bytes.
+  const gone = versionStanding({ id: "p", version: "1.1.0", digests: digests(sha("b")), listed: [], signed });
+  assert.equal(gone.verdict, "taken", gone.message);
+});
+
+test("a version not newer than the highest signed one is refused, listed on main or not", () => {
+  const signed = signedHistoryFrom([catalogue("p", [["1.0.0", sha("a")], ["2.0.0", sha("b")]])]);
+  const listed = [record("p", "1.0.0", sha("a")), record("p", "2.0.0", sha("b"))];
+  assert.equal(versionStanding({ id: "p", version: "1.5.0", digests: digests(sha("c")), listed, signed }).verdict, "older");
+  // A never-signed record below the highest signed one (hand-placed, say) is not replaceable either.
+  const odd = [...listed, record("p", "1.9.0", sha("d"))];
+  assert.equal(versionStanding({ id: "p", version: "1.9.0", digests: digests(sha("e")), listed: odd, signed }).verdict, "older");
+});
+
+test("a new version must still be newer than every version on main, signed or not", () => {
+  // 0.2.29 is accepted and waiting; 0.2.28.5 is neither on main nor newer than it.
+  const signed = signedHistoryFrom([catalogue("p", [["0.2.26", sha("a")]])]);
+  const listed = [record("p", "0.2.26", sha("a")), record("p", "0.2.29", sha("b"))];
+  const s = versionStanding({ id: "p", version: "0.2.28", digests: digests(sha("c")), listed, signed });
+  assert.equal(s.verdict, "older", s.message);
+  assert.match(s.message, /waiting to be published/);
+  assert.equal(versionStanding({ id: "p", version: "0.2.30", digests: digests(sha("c")), listed, signed }).verdict, "new");
+});
+
+test("a record a moderator or the author acted on, or a staging entry, is never replaced", () => {
+  const signed = signedHistoryFrom([catalogue("p", [])]);
+  for (const extra of [{ review: "reviewed" }, { yanked: true }, { staging: true }]) {
+    const listed = [record("p", "1.0.0", sha("a"), extra)];
+    const s = versionStanding({ id: "p", version: "1.0.0", digests: digests(sha("b")), listed, signed });
+    assert.equal(s.verdict, "taken", `${JSON.stringify(extra)}: ${s.message}`);
+  }
+});
+
+test("with no readable signed history, every version on main is taken (the rule before 2026-12-17)", () => {
+  const listed = [record("p", "1.1.0", sha("b"))];
+  for (const signed of [null, { ok: false, why: "no `signed` branch" }]) {
+    const s = versionStanding({ id: "p", version: "1.1.0", digests: digests(sha("c")), listed, signed });
+    assert.equal(s.verdict, "taken", s.message);
+  }
+});
+
+test("dwertyfa-prime-ai, 2026-12-16/17: 0.2.27-0.2.29 accepted while the signer stalled, then re-cut in order", () => {
+  // The shape of the incident: 0.2.26 is the newest version Astra users had,
+  // and three releases were accepted into main and never signed. The author
+  // deleted and recreated each GitHub release, so each came back with new bytes.
+  const signed = signedHistoryFrom([
+    catalogue("dwertyfa-prime-ai", [["0.2.25", sha("1")]]),
+    catalogue("dwertyfa-prime-ai", [["0.2.25", sha("1")], ["0.2.26", sha("2")]]),
+  ]);
+  const listed = [
+    record("dwertyfa-prime-ai", "0.2.25", sha("1")),
+    record("dwertyfa-prime-ai", "0.2.26", sha("2")),
+    record("dwertyfa-prime-ai", "0.2.27", sha("7")),
+    record("dwertyfa-prime-ai", "0.2.28", sha("8")),
+    record("dwertyfa-prime-ai", "0.2.29", sha("9")),
+  ];
+  for (const [version, recut] of [["0.2.27", "a"], ["0.2.28", "b"], ["0.2.29", "c"]]) {
+    const s = versionStanding({ id: "dwertyfa-prime-ai", version, digests: digests(sha(recut)), listed, signed });
+    assert.equal(s.verdict, "replace", `${version}: ${s.message}`);
+    listed.find((v) => v.doc.version === version).doc.artifacts.noarch.sha256 = sha(recut);
+  }
+  // What users had stays theirs.
+  assert.equal(versionStanding({ id: "dwertyfa-prime-ai", version: "0.2.26", digests: digests(sha("d")), listed, signed }).verdict, "taken");
+  assert.equal(versionStanding({ id: "dwertyfa-prime-ai", version: "0.2.25", digests: digests(sha("1")), listed, signed }).verdict, "same");
+});
+
+// ── the reader ──────────────────────────────────────────────────────────────
+
+const git = (cwd, ...args) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: fixtureEnv(cwd) }).trim();
+
+/** A repository whose `signed` branch carries `catalogues`, one commit each, oldest first. */
+function repoWithSigned(catalogues) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "astra-signed-history-"));
+  scratch.push(dir);
+  git(dir, "init", "--quiet", "--initial-branch=main");
+  git(dir, "config", "user.email", "t@example.invalid");
+  git(dir, "config", "user.name", "t");
+  fs.writeFileSync(path.join(dir, "README.md"), "main\n");
+  git(dir, "add", "-A");
+  git(dir, "commit", "--quiet", "-m", "main");
+  if (catalogues.length) {
+    git(dir, "checkout", "--quiet", "--orphan", "signed");
+    git(dir, "rm", "--quiet", "-rf", ".");
+    for (const [i, doc] of catalogues.entries()) {
+      fs.mkdirSync(path.join(dir, path.dirname(SIGNED_INDEX_PATH)), { recursive: true });
+      fs.writeFileSync(path.join(dir, SIGNED_INDEX_PATH), JSON.stringify(doc));
+      git(dir, "add", "-A");
+      git(dir, "commit", "--quiet", "-m", `signed ${i}`);
+    }
+    git(dir, "checkout", "--quiet", "main");
+  }
+  return dir;
+}
+
+test("the reader counts every catalogue the branch ever carried, not only its head", () => {
+  const dir = repoWithSigned([
+    catalogue("p", [["1.0.0", sha("a")]]),
+    catalogue("p", [["1.0.0", sha("a")], ["1.1.0", sha("b")]]),
+    // The head dropped both (a removal): they stay taken.
+    catalogue("p", []),
+  ]);
+  const h = readSignedHistory(dir);
+  assert.equal(h.ok, true, h.why);
+  assert.equal(h.ref, "refs/heads/signed");
+  assert.equal(h.catalogues, 3);
+  assert.deepEqual([...h.versions.keys()].sort(), ["p@1.0.0", "p@1.1.0"]);
+  assert.deepEqual(h.byId.get("p").sort(), ["1.0.0", "1.1.0"]);
+});
+
+test("no `signed` branch is an unreadable history, never an empty one", () => {
+  const h = readSignedHistory(repoWithSigned([]));
+  assert.equal(h.ok, false);
+  assert.match(h.why, /no `signed` branch/);
+  // Outside any repository at all, the same.
+  const bare = fs.mkdtempSync(path.join(os.tmpdir(), "astra-signed-none-"));
+  scratch.push(bare);
+  assert.equal(readSignedHistory(bare).ok, false);
+});
+
+test("a shallow `signed` is an unreadable history: a version signed before the cut would read as never signed", () => {
+  const origin = repoWithSigned([catalogue("p", [["1.0.0", sha("a")]]), catalogue("p", [])]);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "astra-signed-shallow-"));
+  scratch.push(dir);
+  git(path.dirname(dir), "clone", "--quiet", "--depth", "1", "--no-single-branch", `file://${origin}`, dir);
+  const h = readSignedHistory(dir);
+  assert.equal(h.ok, false, "a depth-1 clone read as a whole history");
+  assert.match(h.why, /shallow/);
+});
+
+// ── what a replacement inherits: nothing bound to the old bytes ────────────
+
+test("a re-cut never inherits a decision or an approval bound to the replaced bytes", async () => {
+  const { terminalForSubmission } = await import("../lib/service-decide.mjs");
+  const { alreadyPublished } = await import("../decide.mjs");
+  const { submissionDigest, submissionFingerprint } = await import("../lib/policy/release.mjs");
+  const facts = { repo: "SpherePrime/PrimeAi", tag: "v0.2.27", id: "dwertyfa-prime-ai", version: "0.2.27", commit: "1".repeat(40) };
+  const old = { ...facts, digests: digests(sha("7")) };
+  const recut = { ...facts, commit: "2".repeat(40), digests: digests(sha("a")) };
+  // An approval binds the whole digest (BOT-26), and the digest covers the artifact bytes.
+  assert.notEqual(submissionDigest(old), submissionDigest(recut));
+  assert.notEqual(submissionFingerprint(old), submissionFingerprint(recut));
+  // The replaced bytes' `published` record and a moderator's M_REJECT of them answer nothing for the re-cut.
+  const records = [
+    { state: "published", fingerprint: submissionFingerprint(old), plugin_id: facts.id, version: facts.version, decision_id: "d1", repo: facts.repo, tag: facts.tag },
+    { state: "refused", reasons: ["M_REJECT"], fingerprint: submissionFingerprint(old), plugin_id: facts.id, version: facts.version, decision_id: "d2", repo: facts.repo, tag: facts.tag },
+  ];
+  assert.equal(terminalForSubmission({ records, submissionId: "s2", fingerprint: submissionFingerprint(recut), repo: facts.repo, tag: facts.tag }), null);
+  // BOT-74 answers `published` only for the bytes main lists.
+  assert.equal(alreadyPublished({ listed: { version: facts.version, artifact_digests: old.digests, decision_id: "d1" }, digests: recut.digests }), null);
+  assert.equal(alreadyPublished({ listed: { version: facts.version, artifact_digests: old.digests, decision_id: "d1" }, digests: old.digests }).reported, "published");
+});

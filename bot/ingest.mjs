@@ -45,7 +45,7 @@ import path from "node:path";
 import { runValidation } from "../tools/validate.mjs";
 import { loadSources, loadPolicy, REPO_ROOT } from "../tools/lib/sources.mjs";
 import { isFirstPartyId, loadFirstParty } from "../tools/lib/first-party.mjs";
-import { compareSemver, parseSemver } from "../tools/lib/semver.mjs";
+import { parseSemver } from "../tools/lib/semver.mjs";
 import { SUPPORTED_KEYS } from "../tools/lib/platform.mjs";
 import { TAG_PATTERN } from "../tools/lib/tags.mjs";
 import { ijsonProblems } from "../tools/lib/canonical.mjs";
@@ -65,7 +65,8 @@ import {
 } from "./lib/identity.mjs";
 import { readBindingLine } from "./lib/binding.mjs";
 import { OWNER_FILE } from "./lib/ownership.mjs";
-import { submissionFingerprint } from "./lib/policy/release.mjs";
+import { artifactDigests, submissionFingerprint } from "./lib/policy/release.mjs";
+import { readSignedHistory, versionStanding } from "./lib/signed-versions.mjs";
 import { localeSignature } from "./lib/locales.mjs";
 import { checkDisplayName, checkNames, loadTrademarks } from "./lib/names.mjs";
 import { proveOwnership } from "./lib/ownership.mjs";
@@ -543,17 +544,7 @@ export async function ingest(opts, deps = {}) {
         `${facts.id} is listed from ${listedRepo} and this release is from ${opts.repo}. ` +
         "Every installed copy carries a pin to the old repository.");
     }
-    const versions = existing.versions.map((v) => v.doc?.version).filter((v) => parseSemver(v));
-    if (versions.includes(facts.version)) {
-      f.error("E_VERSION_NOT_NEW", "version",
-        `${facts.id} ${facts.version} is already listed. Bump the version rather than republishing one.`);
-    } else {
-      const highest = versions.sort(compareSemver).at(-1);
-      if (highest && compareSemver(facts.version, highest) <= 0) {
-        f.error("E_VERSION_NOT_NEW", "version",
-          `${facts.version} is not newer than the listed ${highest}`);
-      }
-    }
+    judgeVersion(f, { facts, artifacts, existing, signed: (deps.signedHistory ?? readSignedHistory)(root) });
   }
 
   // ── 9. the host-RPC heuristic ─────────────────────────────────────────────
@@ -674,6 +665,28 @@ export async function ingest(opts, deps = {}) {
   }
 
   return finish(f, derived, opts, identity.ok ? identity : null);
+}
+
+/**
+ * Step 8's version rule, once for both paths (`ingest` and `checkFacts`): is
+ * this (id, version) still the author's to cut? `versionStanding` decides —
+ * a version is taken once a signed catalogue has listed it (owner,
+ * 2026-12-17); until then a re-cut replaces it. `E_VERSION_NOT_NEW` for a
+ * taken or older version, and for the same bytes again — which the decide job
+ * answers `published` from BOT-74 before it reads a single finding, so the
+ * author never sees that one as a refusal.
+ */
+function judgeVersion(f, { facts, artifacts, existing, signed }) {
+  const standing = versionStanding({
+    id: facts.id,
+    version: facts.version,
+    digests: artifactDigests({ artifacts }),
+    listed: existing?.versions ?? [],
+    signed,
+  });
+  if (standing.verdict === "new") return;
+  if (standing.verdict === "replace") f.pass("E_VERSION_NOT_NEW", "version", standing.message);
+  else f.error("E_VERSION_NOT_NEW", "version", standing.message);
 }
 
 /**
@@ -1493,14 +1506,7 @@ export async function checkFacts(opts, deps = {}) {
   const repo = typeof v.repo === "string" ? v.repo : null;
   const repoOwner = repo ? repo.split("/")[0] : "";
   f.absorb(checkNames({ id: facts.id, name: facts.name, repoOwner }, catalogue, { flagDistance: policy.limits.typosquat_flag_distance, trademarks }), "names");
-  if (existing) {
-    const listed = existing.versions.map((x) => x.doc?.version).filter((x) => parseSemver(x));
-    if (listed.includes(facts.version)) f.error("E_VERSION_NOT_NEW", "version", `${facts.id} ${facts.version} is already listed`);
-    else {
-      const highest = listed.sort(compareSemver).at(-1);
-      if (highest && compareSemver(facts.version, highest) <= 0) f.error("E_VERSION_NOT_NEW", "version", `${facts.version} is not newer than ${highest}`);
-    }
-  }
+  if (existing) judgeVersion(f, { facts, artifacts, existing, signed: (deps.signedHistory ?? readSignedHistory)(root) });
   for (const b of perBundle) {
     f.absorb(scanHostRpcs(b.files, { capabilities: b.facts.capabilities, permissions: b.manifest.permissions }), b.where);
   }

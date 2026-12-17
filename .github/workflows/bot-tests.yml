@@ -165,6 +165,13 @@ jobs:
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node --test bot/tests/publish-apply.test.mjs
 
+      # Which versions are taken: the ones a signed catalogue ever listed
+      # (owner, 2026-12-17). The judge, and the reader of `signed`'s history
+      # over a real git repository. Only git, ~200 ms.
+      - name: A version is taken once it is signed
+        if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
+        run: node --test bot/tests/signed-versions.test.mjs
+
       # These four ran nowhere on the path to `main` until now. Each is cheap,
       # each asserts agreement between code and something a human reads, and
       # each was already written: `presentation.test.mjs` holds the card's text

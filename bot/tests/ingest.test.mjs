@@ -48,6 +48,7 @@ import { proveOwnership } from "../lib/ownership.mjs";
 import { isRecheckCommand, parseIssueForm } from "../lib/issue.mjs";
 import { verifiedProblems } from "../lib/service-decide.mjs";
 import { findProbe, runProbe } from "../lib/probe.mjs";
+import { signedHistoryFrom } from "../lib/signed-versions.mjs";
 import { makeBundle, fakeGitHub, fakeGh, fakeOwnership, FIXTURE_SIGNER_WORKFLOW, FIXTURE_REPOSITORY_ID, FIXTURE_OWNER_ID } from "../fixtures/ingest/make.mjs";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -155,6 +156,8 @@ async function run({
   certByAsset = null,
   /** `{ downloads: [], ghFiles: [] }` to record what was fetched and what `gh` was handed. */
   spy = null,
+  /** What `signed` ever listed, as `readSignedHistory` answers; the default reads the fixture root's git, which has none. */
+  signedHistory = undefined,
 } = {}) {
   const github = fakeGitHub({ repo, tag, assets });
   // The bundle a file on disk holds, by its bytes. `gh` is handed a file under
@@ -165,6 +168,7 @@ async function run({
     { repo, tag, submitter, root, trustFile, signerWorkflow },
     {
       rootKeys,
+      ...(signedHistory === undefined ? {} : { signedHistory: () => signedHistory }),
       fetchRelease: github.fetchRelease.bind(github),
       headAsset: github.headAsset.bind(github),
       downloadAsset: async (url, max) => {
@@ -207,7 +211,7 @@ function assertBlockedWith(r, code) {
 }
 
 /** A registry tree holding one already-listed plugin, so updates can be tested. */
-function registryWith({ id = "dice-roller", version = "0.1.0", repo = REPO, name = "Dice Roller", i18n } = {}) {
+function registryWith({ id = "dice-roller", version = "0.1.0", repo = REPO, name = "Dice Roller", i18n, sha256 = null, extra = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "astra-reg-"));
   scratch.push(dir);
   const pdir = path.join(dir, "plugins", id, "versions");
@@ -229,14 +233,19 @@ function registryWith({ id = "dice-roller", version = "0.1.0", repo = REPO, name
     id, version,
     published_at: "2026-01-01T00:00:00Z",
     release: { kind: "github_release", repo, tag: `v${version}` },
-    staging: true,
-    staging_reason: "Test fixture: the release this points at is a fake, so there is no digest to pin.",
+    // With a digest, a version the bot published (`review` and all); without
+    // one, a staging entry, which is what most tests here need.
+    ...(sha256
+      ? { review: "unreviewed" }
+      : { staging: true, staging_reason: "Test fixture: the release this points at is a fake, so there is no digest to pin." }),
     artifacts: {
       "linux-x64": {
         url: `https://github.com/${repo}/releases/download/v${version}/dice-roller-${version}-linux-x64.astraplugin`,
         filename: `dice-roller-${version}-linux-x64.astraplugin`,
+        ...(sha256 ? { sha256, size: 1 } : {}),
       },
     },
+    ...extra,
   }, null, 2));
   return dir;
 }
@@ -2524,6 +2533,50 @@ await test("E_VERSION_NOT_NEW — republishing a version that is already listed"
 
 await test("E_VERSION_NOT_NEW — a release that goes backwards", async () => {
   const r = await run({ assets: [conformingAsset({ version: "0.1.5" })], root: registryWith({ version: "0.3.0" }) });
+  assertBlockedWith(r, "E_VERSION_NOT_NEW");
+});
+
+// A version is taken once a SIGNED catalogue has listed it (owner,
+// 2026-12-17). The signer stalled for 26 hours on 12-16/17, and the authors who
+// re-cut releases accepted in that window were refused for versions no user
+// had seen; dwertyfa-prime-ai bumped past three of them.
+const signedListing = (releases) => signedHistoryFrom([{
+  signed: { plugins: [{ id: "dice-roller", releases: releases.map(([version, sha256]) => ({ version, artifacts: { "linux-x64": { sha256 } } })) }] },
+}]);
+const OLD_BYTES = "e".repeat(64);
+
+await test("E_VERSION_NOT_NEW — a version accepted and never signed is re-cut: accepted, and its listing replaces it", async () => {
+  const root = registryWith({ version: "0.2.0", sha256: OLD_BYTES });
+  const r = await run({ assets: [conformingAsset()], root, signedHistory: signedListing([]) });
+  assert(!errorCodes(r).includes("E_VERSION_NOT_NEW"), JSON.stringify(errorCodes(r)));
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
+  assert(r.findings.some((i) => i.code === "E_VERSION_NOT_NEW" && i.level === "pass" && /never published/.test(i.message)),
+    JSON.stringify(r.findings.filter((i) => i.code === "E_VERSION_NOT_NEW")));
+  // The replacement is derived afresh: its own digest, and the review mark every
+  // new record starts at — never the replaced record's state.
+  const sha = r.derived.version.artifacts["linux-x64"].sha256;
+  assert(sha !== OLD_BYTES, "the derived record kept the replaced bytes");
+  assertEqual(r.derived.version.review, "unreviewed", "the replacement carried a review state");
+});
+
+await test("E_VERSION_NOT_NEW — the same version once it has been signed: other bytes are refused", async () => {
+  const root = registryWith({ version: "0.2.0", sha256: OLD_BYTES });
+  const r = await run({ assets: [conformingAsset()], root, signedHistory: signedListing([["0.2.0", OLD_BYTES]]) });
+  assertBlockedWith(r, "E_VERSION_NOT_NEW");
+  assert(/can never change/.test(r.findings.find((i) => i.code === "E_VERSION_NOT_NEW").message));
+});
+
+await test("E_VERSION_NOT_NEW — a version lower than the highest signed one is refused", async () => {
+  const root = registryWith({ version: "0.3.0", sha256: OLD_BYTES });
+  const r = await run({
+    assets: [conformingAsset({ version: "0.2.0" })], root, signedHistory: signedListing([["0.3.0", OLD_BYTES]]),
+  });
+  assertBlockedWith(r, "E_VERSION_NOT_NEW");
+});
+
+await test("E_VERSION_NOT_NEW — with no readable signed history the rule before 2026-12-17 holds", async () => {
+  const root = registryWith({ version: "0.2.0", sha256: OLD_BYTES });
+  const r = await run({ assets: [conformingAsset()], root, signedHistory: { ok: false, why: "no `signed` branch" } });
   assertBlockedWith(r, "E_VERSION_NOT_NEW");
 });
 
