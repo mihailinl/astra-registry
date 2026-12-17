@@ -519,6 +519,7 @@ export async function catalogueGate({ root, serial, head, limit }) {
     const restored = assetFilesFor(candidate, (a) => assets.get(a.rel) ??
       (head.sha ? blobRawAt({ root, ref: head.sha, path: a.rel }) : null));
     for (const [rel, file] of Object.entries(restored.files)) if (!assets.has(rel)) assets.set(rel, file);
+    failures.push(...restored.problems.map((p) => `a restored record names an asset that cannot be served (BOT-109): ${p}`));
   }
 
   // The generator's output, before signing. A necessary condition only:
@@ -576,6 +577,13 @@ export async function catalogueGate({ root, serial, head, limit }) {
 }
 
 /**
+ * The members of a catalogue entry `tools/build-index.mjs` derives from the
+ * listing's newest release (its `latest`): what `servedBytesProblems` copies
+ * from the head when it puts the newest release's signed record back.
+ */
+export const NEWEST_RELEASE_MEMBERS = Object.freeze(["version", "download_url", "platform_downloads", "capabilities", "updated_at", "staging"]);
+
+/**
  * A version `signed` ever listed keeps its bytes for ever (owner, 2026-12-17).
  *
  * Since that date `main` may replace the record of a version no signed
@@ -587,9 +595,10 @@ export async function catalogueGate({ root, serial, head, limit }) {
  * be served two sets of bytes under one version.
  *
  * **Where `signed`'s head lists the version, its signed record is put back**
- * — the release, and the whole listing entry when that version is the
- * listing's newest, since the entry's download members are the newest
- * release's — with a note and a page: the run still publishes every other
+ * — the release record only, in main's entry, and, when that version is
+ * main's newest and was the head's newest, `NEWEST_RELEASE_MEMBERS` from the
+ * head's entry (never the whole entry, which would undo main's later yanks,
+ * owner_id and releases) — with a note and a page: the run still publishes every other
  * listing, and a person decides what main should say. Carrying the whole
  * catalogue there (the first cut of this, review S3 of #554) let one author's
  * badly timed re-cut stop every author's publications until main was reverted.
@@ -642,14 +651,34 @@ export function servedBytesProblems({ root, candidate, head, readHistory = readS
         );
         continue;
       }
+      // Main's entry stays main's — its later yanks, owner_id, publisher and
+      // releases included; only this release's record is the head's. When it
+      // is the newest, the members the generator derives from the newest
+      // release come from the head too, and only from a head whose newest it
+      // was: any other head's members describe another release.
+      const newest = p.version === r.version;
+      const he = headEntry.get(p.id);
+      if (newest && he?.version !== r.version) {
+        failures.push(
+          `${p.id} ${r.version} was signed with other bytes than main now lists (${now}), and it is main's newest ` +
+          `release but not the newest of \`signed\`'s head (${he?.version ?? "absent"}), so the head has no download ` +
+          "members for it to put back. A signed version never changes its bytes: the served catalogue is carried " +
+          "until main's version file is put back.",
+        );
+        continue;
+      }
       if (out === candidate) out = structuredClone(candidate);
-      const entries = pluginsOf(out);
-      const newest = entries[i].version === r.version;
-      if (newest) entries[i] = structuredClone(headEntry.get(p.id));
-      else entries[i].releases = entries[i].releases.map((x) => (x?.version === r.version ? structuredClone(back) : x));
+      const entry = pluginsOf(out)[i];
+      entry.releases = entry.releases.map((x) => (x?.version === r.version ? structuredClone(back) : x));
+      if (newest) {
+        for (const k of NEWEST_RELEASE_MEMBERS) {
+          if (Object.hasOwn(he, k)) entry[k] = structuredClone(he[k]);
+          else delete entry[k];
+        }
+      }
       const what =
         `${p.id} ${r.version}: main lists bytes ${now}, and \`signed\`'s head signed ${digestKey(artifactDigests(back))}. ` +
-        `The signed ${newest ? "listing entry" : "release record"} is served again in its place; a signed version ` +
+        `The signed release record${newest ? " and its download members" : ""} are served again in its place; a signed version ` +
         "never changes its bytes. Put main's version file back to the signed bytes, or leave it: the bot refuses " +
         "every later re-cut of this version.";
       notes.push(what);
