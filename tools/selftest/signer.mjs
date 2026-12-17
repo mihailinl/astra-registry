@@ -653,29 +653,67 @@ export async function run() {
   });
   const servedRevocations = { signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } };
 
-  await test("a version `signed` ever listed with other bytes is refused, from the whole signed history", async () => {
-    const t = makeTree("served-bytes-history");
-    t.addListing("dice-roller");
-    t.commit("dice-roller 1.0.0 with bytes A");
-    // `signed`: an old catalogue listing 1.0.0 as A, and a head that no longer lists it at all.
+  /** Put `catalogues` on an orphan `signed` branch of the tree, oldest first, at refs/astra-signer/signed. */
+  const signedBranch = (t, catalogues) => {
     t.git("checkout", "-q", "--orphan", "signed");
     t.git("rm", "-q", "-rf", ".");
-    t.write("registry/v1/index.json", servedIndex("a".repeat(64)));
-    t.commit("signed: 1.0.0 = A");
-    t.write("registry/v1/index.json", { signed: { schema: "astra.registry.index/1", serial: 1, plugins: [] } });
-    t.commit("signed: an empty catalogue");
+    for (const doc of catalogues) {
+      t.write("registry/v1/index.json", doc);
+      t.commit("signed");
+    }
     t.git("update-ref", "refs/astra-signer/signed", "HEAD");
     t.git("checkout", "-q", "main");
-    const head = { ...headFrom({ index: { signed: { schema: "astra.registry.index/1", serial: 1, plugins: [] } }, revocations: servedRevocations }), ref: "refs/astra-signer/signed" };
+  };
 
-    const same = await catalogueGate({ root: t.dir, serial: 5, head, limit: 1048576 });
-    assert(!same.failures.some((f) => f.includes("was signed with other bytes")), `bytes A were refused: ${JSON.stringify(same.failures)}`);
+  await test("the race: a version the head signed as A and main now lists as B is served as A, paged, and nothing is carried", async () => {
+    // A signer run signed A while a publish replaced it with B. The head's
+    // record is put back, every other listing still publishes, and a person
+    // is paged; carrying the catalogue would stop every author over one re-cut.
+    const t = makeTree("served-bytes-race");
+    t.addListing("dice-roller");
+    const first = t.commit("dice-roller 1.0.0 with bytes A");
+    const headIndex = signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt: new Date("2026-09-19T00:00:00Z") });
+    const headList = signRevocations(
+      { $comment: "x", signatures: [], signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } },
+      { signer: signerFor(KEY_A), issuedAt: new Date("2026-09-19T00:00:00Z") },
+    );
+    signedBranch(t, [headIndex]);
+    const head = { ...headFrom({ index: headIndex, revocations: headList, sha: first }), ref: "refs/astra-signer/signed" };
 
     t.addListing("dice-roller", { sha256: "b".repeat(64) });
-    t.commit("the race: a publish replaced 1.0.0 with bytes B while a signer run signed A");
+    t.addListing("second-plugin");
+    const second = t.commit("the race's B, and another author's new listing");
+
+    const plan = await planRun({ root: t.dir, sourceCommit: second, head, now: "2026-09-19T01:00:00Z" });
+    assertEqual(plan.documents.index.decision, "changed", `the catalogue was not published: ${JSON.stringify(plan.gates.index.failures)}`);
+    const entries = plan.gates.index.candidate.signed.plugins;
+    const dice = entries.find((p) => p.id === "dice-roller");
+    assertEqual(dice.releases[0].artifacts["linux-x64"].sha256, "a".repeat(64), "the signed bytes were not put back");
+    assertEqual(stableStringify(dice), stableStringify(headIndex.signed.plugins.find((p) => p.id === "dice-roller")),
+      "the newest version's whole signed entry was not put back");
+    assert(entries.some((p) => p.id === "second-plugin"), "another author's listing did not publish");
+    assert(plan.alerts.some((a) => a.startsWith("RESTORED dice-roller 1.0.0")), `nobody was paged: ${JSON.stringify(plan.alerts)}`);
+    assert(!plan.alerts.some((a) => a.startsWith("CARRY")), `the catalogue was carried: ${JSON.stringify(plan.alerts)}`);
+  });
+
+  await test("a version only an OLDER signed catalogue listed, back on main with other bytes, still carries", async () => {
+    const t = makeTree("served-bytes-history");
+    t.addListing("dice-roller", { sha256: "b".repeat(64) });
+    t.commit("dice-roller 1.0.0 with bytes B");
+    const empty = { signed: { schema: "astra.registry.index/1", serial: 1, plugins: [] } };
+    signedBranch(t, [servedIndex("a".repeat(64)), empty]);
+    const head = { ...headFrom({ index: empty, revocations: servedRevocations }), ref: "refs/astra-signer/signed" };
     const gate = await catalogueGate({ root: t.dir, serial: 6, head, limit: 1048576 });
-    assertEqual(gate.ok, false, "a signed version's new bytes were accepted");
-    assert(gate.failures.some((f) => f.includes("dice-roller 1.0.0 was signed with other bytes")), JSON.stringify(gate.failures));
+    assertEqual(gate.ok, false, "a version signed as A long ago was signed as B");
+    assert(gate.failures.some((f) => f.includes("dice-roller 1.0.0 was signed with other bytes") && f.includes("older than")),
+      JSON.stringify(gate.failures));
+    // Bytes A pass.
+    const u = makeTree("served-bytes-history-same");
+    u.addListing("dice-roller");
+    u.commit("dice-roller 1.0.0 with bytes A");
+    signedBranch(u, [servedIndex("a".repeat(64)), empty]);
+    const same = await catalogueGate({ root: u.dir, serial: 6, head, limit: 1048576 });
+    assert(!same.failures.some((f) => f.includes("was signed with other bytes")), JSON.stringify(same.failures));
   });
 
   await test("with no signed history to read, a version's bytes are held to the head's catalogue", async () => {
@@ -684,11 +722,12 @@ export async function run() {
     t.commit("dice-roller 1.0.0 with bytes B");
     const head = headFrom({ index: servedIndex("a".repeat(64)), revocations: servedRevocations });
     const gate = await catalogueGate({ root: t.dir, serial: 5, head, limit: 1048576 });
-    assertEqual(gate.ok, false, "a version the head lists as A was signed as B");
-    assert(gate.failures.some((f) => f.includes("dice-roller 1.0.0 was signed with other bytes")), JSON.stringify(gate.failures));
     assert(gate.notes.some((n) => n.includes("signed history could not be read")), JSON.stringify(gate.notes));
+    assert(gate.alerts.some((a) => a.startsWith("RESTORED dice-roller 1.0.0")), JSON.stringify(gate.alerts));
+    assertEqual(gate.candidate.signed.plugins.find((p) => p.id === "dice-roller").releases[0].artifacts["linux-x64"].sha256,
+      "a".repeat(64), "the head's bytes were not put back");
     const unchanged = await catalogueGate({ root: t.dir, serial: 5, head: headFrom({ index: servedIndex("b".repeat(64)), revocations: servedRevocations }), limit: 1048576 });
-    assert(!unchanged.failures.some((f) => f.includes("was signed with other bytes")), JSON.stringify(unchanged.failures));
+    assertEqual(unchanged.alerts.length, 0, JSON.stringify(unchanged.alerts));
   });
 
   await test("an unchanged document is a no-op at 19 h and re-signed at 20 h", () => {
