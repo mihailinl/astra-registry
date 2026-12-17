@@ -386,7 +386,7 @@ And whether a person has to look at it.
 
 | Code | Level | Meaning | What to do |
 |---|---|---|---|
-| `E_VERSION_NOT_NEW` | error | That version is already listed, or is older than one that is | Releases go forward. Bump the version and cut a new release — a version that is republished with different bytes is how a downgrade attack starts. |
+| `E_VERSION_NOT_NEW` | error | That version is already published, or is older than one that is | A version you submit is reserved only once Astra users can see it; until then you can re-cut the same version. A published version can never change: bump the version and cut a new release — different bytes under a published version is how a downgrade attack starts. |
 | `E_VERSION_INCONSISTENT` | error | The release's bundles do not agree on a version | One release, one version, every target. Check the build matrix. |
 
 ### The events that block on a person

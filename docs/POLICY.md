@@ -178,6 +178,15 @@ with no human:
 
 Drop the last condition and it still publishes itself — after a delay.
 
+**A version is reserved once Astra users can see it** (2026-12-17), which is
+when a signed catalogue first lists it, not when it is accepted. Until then the
+author may re-cut the same version and the newest accepted release replaces
+the earlier record — unless a moderator marked it reviewed or it was yanked.
+A published version can never change: other bytes are refused
+`E_VERSION_NOT_NEW`, the same bytes are answered with the publication that
+already happened, and a version older than the newest published one is
+refused. A re-cut starts `unreviewed` like any new record.
+
 ### 2.1 Reviewed and not reviewed
 
 *New 2026-09-26 (contract 3.0.0, DEC-19).* Every version record added since

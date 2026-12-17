@@ -554,7 +554,11 @@ export const CODES = {
   },
 
   // ── versions and identity ──────────────────────────────────────────────────
-  E_VERSION_NOT_NEW: { level: "error", stage: "version", fix: "new_tag", title: "That version is already listed, or is older than one that is", remedy: "Releases go forward. Bump the version and cut a new release — a version that is republished with different bytes is how a downgrade attack starts." },
+  // Owner, 2026-12-17: a version is reserved once Astra users can see it — once
+  // a signed catalogue lists it (`bot/lib/signed-versions.mjs`) — and not when
+  // it is accepted. A re-cut of a never-signed version replaces it, so this code
+  // is about published versions and versions older than one.
+  E_VERSION_NOT_NEW: { level: "error", stage: "version", fix: "new_tag", title: "That version is already published, or is older than one that is", remedy: "A version you submit is reserved only once Astra users can see it; until then you can re-cut the same version. A published version can never change: bump the version and cut a new release — different bytes under a published version is how a downgrade attack starts." },
   E_VERSION_INCONSISTENT: { level: "error", stage: "version", fix: "new_tag", title: "The release's bundles do not agree on a version", remedy: "One release, one version, every target. Check the build matrix." },
   // These two are also declared in `POLICY_CODES`, and they are the only two
   // codes declared twice. They are policy events, not version findings —
