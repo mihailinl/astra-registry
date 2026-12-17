@@ -854,6 +854,16 @@ jobs:
           set -euo pipefail
           test -x bot/manifest-probe/target/release/astra-manifest-probe
 
+      # A version is taken once a signed catalogue has listed it (owner,
+      # 2026-12-17; bot/lib/signed-versions.mjs), and this checkout is `main`
+      # at depth 1, so the signer's branch is fetched beside it, whole. A failed
+      # fetch is not a failed job: the check then reads every version on `main`
+      # as published (the rule before that date), and the author can re-run.
+      - name: Fetch the signer's branch, for which versions are already published
+        run: |
+          git fetch --no-tags origin +refs/heads/signed:refs/remotes/origin/signed \
+            || echo "::warning::signed could not be fetched; every version on main counts as published in this run"
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           # By name, never by pattern — and not because this job is a write
