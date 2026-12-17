@@ -7740,8 +7740,8 @@
       "stage": "version",
       "fix": "new_tag",
       "panel_only": false,
-      "title": "That version is already published, or is older than one that is",
-      "remedy": "A version you submit is reserved only once Astra users can see it; until then you can re-cut the same version. A published version can never change: bump the version and cut a new release — different bytes under a published version is how a downgrade attack starts."
+      "title": "That version is already listed, or is older than one that is",
+      "remedy": "Releases go forward. Bump the version and cut a new release — a version that is republished with different bytes is how a downgrade attack starts."
     },
     {
       "code": "E_WORKFLOW_NOT_ALLOWED",
