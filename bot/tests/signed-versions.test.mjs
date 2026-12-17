@@ -259,3 +259,14 @@ test("the read is bounded: past a ceiling it is unreadable, and chunks of any si
     assert.match(h.why, why, what);
   }
 });
+
+test("the restore's digest spelling is the bot's: served-restore's artifactDigests equals release.mjs's", async () => {
+  const bot = (await import("../lib/policy/release.mjs")).artifactDigests;
+  const lib = (await import("../../tools/lib/served-restore.mjs")).artifactDigests;
+  for (const doc of [
+    { artifacts: { noarch: { sha256: sha("a") } } },
+    { artifacts: { "windows-x64": { sha256: sha("b") }, "linux-x64": { sha256: sha("c") } } },
+    { artifacts: { noarch: { url: "staging, no digest" } } },
+    {},
+  ]) assert.deepEqual(lib(doc), bot(doc), JSON.stringify(doc));
+});

@@ -83,9 +83,8 @@ import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
 import { REPO_ROOT } from "../lib/sources.mjs";
 import { runValidation } from "../validate.mjs";
 import { blobAt, blobRawAt, gitMaybe, revCount } from "./git.mjs";
-import { assetFilesFor } from "../lib/catalogue-assets.mjs";
-import { digestKey, readSignedHistory } from "../lib/signed-versions.mjs";
-import { artifactDigests } from "../../bot/lib/policy/release.mjs";
+import { readSignedHistory } from "../lib/signed-versions.mjs";
+import { restoreServedBytes, restoredAssets } from "../lib/served-restore.mjs";
 
 export const SIGNED_BRANCH = "signed";
 
@@ -514,12 +513,12 @@ export async function catalogueGate({ root, serial, head, limit }) {
   if (served.candidate !== candidate) {
     candidate = served.candidate;
     bytes = catalogueStringify(candidate);
-    // A restored entry may name an icon or README file the generator no
-    // longer read (BOT-109); its bytes are the head's, which served them.
-    const restored = assetFilesFor(candidate, (a) => assets.get(a.rel) ??
-      (head.sha ? blobRawAt({ root, ref: head.sha, path: a.rel }) : null));
-    for (const [rel, file] of Object.entries(restored.files)) if (!assets.has(rel)) assets.set(rel, file);
-    failures.push(...restored.problems.map((p) => `a restored record names an asset that cannot be served (BOT-109): ${p}`));
+    // Exactly the files the restored candidate names (BOT-109).
+    const restored = restoredAssets({
+      candidate, known: assets, fromHead: (rel) => (head.sha ? blobRawAt({ root, ref: head.sha, path: rel }) : null),
+    });
+    assets = restored.assets;
+    failures.push(...restored.problems);
   }
 
   // The generator's output, before signing. A necessary condition only:
@@ -577,115 +576,20 @@ export async function catalogueGate({ root, serial, head, limit }) {
 }
 
 /**
- * The members of a catalogue entry `tools/build-index.mjs` derives from the
- * listing's newest release (its `latest`): what `servedBytesProblems` copies
- * from the head when it puts the newest release's signed record back.
- */
-export const NEWEST_RELEASE_MEMBERS = Object.freeze(["version", "download_url", "platform_downloads", "capabilities", "updated_at", "staging"]);
-
-/**
- * A version `signed` ever listed keeps its bytes for ever (owner, 2026-12-17).
- *
- * Since that date `main` may replace the record of a version no signed
- * catalogue has listed yet: a re-cut of a release accepted while the signer
- * was behind. The publish job reads the signed history before every attempt,
- * but a signer run already in flight cannot be seen from there: the run reads
- * `main` with bytes A, the publish job replaces them with B, the run signs A,
- * and the next serial would sign the same (id, version) as B. Clients would
- * be served two sets of bytes under one version.
- *
- * **Where `signed`'s head lists the version, its signed record is put back**
- * — the release record only, in main's entry, and, when that version is
- * main's newest and was the head's newest, `NEWEST_RELEASE_MEMBERS` from the
- * head's entry (never the whole entry, which would undo main's later yanks,
- * owner_id and releases) — with a note and a page: the run still publishes every other
- * listing, and a person decides what main should say. Carrying the whole
- * catalogue there (the first cut of this, review S3 of #554) let one author's
- * badly timed re-cut stop every author's publications until main was reverted.
- * The bot already refuses any later re-cut of that version as taken.
- *
- * **Where only an OLDER signed catalogue listed it** — the head dropped the
- * version and main brought it back with other bytes — there is no record to
- * put back, and the catalogue is carried: near-impossible, and worth a stop.
- *
- * When the history cannot be read, the head's catalogue is the whole floor,
- * with a note.
+ * A version `signed` ever listed keeps its bytes for ever (owner, 2026-12-17;
+ * TRUST-51): `restoreServedBytes` (tools/lib/served-restore.mjs), the one
+ * function TRUST-4's regeneration applies too, against the head's catalogue and
+ * the whole signed history read from the head's own ref
+ * (`refs/astra-signer/signed`, which `fetchSignedHead` fetches whole). Where the
+ * head lists a raced version its signed release record is put back and the run
+ * pages `RESTORED`; where only an older catalogue did, the catalogue carries.
  *
  * @returns {{failures: string[], notes: string[], alerts: string[], candidate: object}}
- *   `candidate` is the input unless a record was put back, then a copy
  */
 export function servedBytesProblems({ root, candidate, head, readHistory = readSignedHistory }) {
-  const failures = [];
-  const notes = [];
-  const alerts = [];
-  if (!head?.present || !candidate) return { failures, notes, alerts, candidate };
-  const pluginsOf = (doc) => (doc?.signed ?? doc)?.plugins ?? [];
-  const headDoc = head.documents?.index ?? null;
-  const headEntry = new Map(pluginsOf(headDoc).filter((p) => typeof p?.id === "string").map((p) => [p.id, p]));
-  const headRelease = (id, version) =>
-    (Array.isArray(headEntry.get(id)?.releases) ? headEntry.get(id).releases : []).find((r) => r?.version === version) ?? null;
+  if (!head?.present || !candidate) return { failures: [], notes: [], alerts: [], candidate };
   const history = head.ref ? readHistory(root, { refs: [head.ref] }) : { ok: false, why: "the head names no ref to read history from" };
-  if (!history.ok) {
-    notes.push(`the signed history could not be read (${history.why}); a version's bytes are held to \`signed\`'s head only`);
-  }
-  const signedBytes = (id, version) => {
-    if (history.ok) return history.versions.get(`${id}@${version}`) ?? null;
-    const r = headRelease(id, version);
-    return r ? new Set([digestKey(artifactDigests(r))]) : null;
-  };
-
-  let out = candidate;
-  const plugins = pluginsOf(candidate);
-  for (let i = 0; i < plugins.length; i++) {
-    const p = plugins[i];
-    for (const r of Array.isArray(p?.releases) ? p.releases : []) {
-      const was = signedBytes(p.id, r?.version);
-      const now = digestKey(artifactDigests(r));
-      if (!was || was.has(now)) continue;
-      const back = headRelease(p.id, r.version);
-      if (!back) {
-        failures.push(
-          `${p.id} ${r.version} was signed with other bytes than main now lists (${now}), in a catalogue older ` +
-          "than `signed`'s head, which does not list it. A signed version never changes its bytes: the served " +
-          "catalogue is carried until main's version file is put back.",
-        );
-        continue;
-      }
-      // Main's entry stays main's — its later yanks, owner_id, publisher and
-      // releases included; only this release's record is the head's. When it
-      // is the newest, the members the generator derives from the newest
-      // release come from the head too, and only from a head whose newest it
-      // was: any other head's members describe another release.
-      const newest = p.version === r.version;
-      const he = headEntry.get(p.id);
-      if (newest && he?.version !== r.version) {
-        failures.push(
-          `${p.id} ${r.version} was signed with other bytes than main now lists (${now}), and it is main's newest ` +
-          `release but not the newest of \`signed\`'s head (${he?.version ?? "absent"}), so the head has no download ` +
-          "members for it to put back. A signed version never changes its bytes: the served catalogue is carried " +
-          "until main's version file is put back.",
-        );
-        continue;
-      }
-      if (out === candidate) out = structuredClone(candidate);
-      const entry = pluginsOf(out)[i];
-      entry.releases = entry.releases.map((x) => (x?.version === r.version ? structuredClone(back) : x));
-      if (newest) {
-        for (const k of NEWEST_RELEASE_MEMBERS) {
-          if (Object.hasOwn(he, k)) entry[k] = structuredClone(he[k]);
-          else delete entry[k];
-        }
-      }
-      const what =
-        `${p.id} ${r.version}: main lists bytes ${now}, and \`signed\`'s head signed ${digestKey(artifactDigests(back))}. ` +
-        `The signed release record${newest ? " and its download members" : ""} are served again in its place; a signed version ` +
-        "never changes its bytes. Put main's version file back to the signed bytes, or leave it: the bot refuses " +
-        "every later re-cut of this version.";
-      notes.push(what);
-      alerts.push(`RESTORED ${what}`);
-    }
-  }
-  return { failures, notes, alerts, candidate: out };
+  return restoreServedBytes({ candidate, headDoc: head.documents?.index ?? null, history });
 }
 
 /**

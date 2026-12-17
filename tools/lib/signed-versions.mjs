@@ -34,7 +34,7 @@ import fs from "node:fs";
 
 import { cleanEnv } from "./git-env.mjs";
 import { compareSemver, parseSemver } from "./semver.mjs";
-import { artifactDigests } from "../../bot/lib/policy/release.mjs";
+import { artifactDigests, digestKey } from "./served-restore.mjs";
 
 /** The signer's branch, in the order it is looked for: the CI checkout's remote ref first. */
 export const SIGNED_REFS = Object.freeze(["refs/remotes/origin/signed", "refs/heads/signed"]);
@@ -42,8 +42,8 @@ export const SIGNED_REFS = Object.freeze(["refs/remotes/origin/signed", "refs/he
 export const SIGNED_INDEX_PATH = "registry/v1/index.json";
 
 const key = (id, version) => `${id}@${version}`;
-/** One release's digests as one comparable string: `artifactDigests`' sorted `<platform>:<sha256>` list. */
-export const digestKey = (digests) => JSON.stringify([...(digests ?? [])].sort());
+/** One release's digests as one comparable string (tools/lib/served-restore.mjs). */
+export { digestKey };
 
 /**
  * A history built from catalogue documents, newest or oldest first — order

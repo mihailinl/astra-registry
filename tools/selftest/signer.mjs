@@ -721,7 +721,10 @@ export async function run() {
   // main's later yanks, owner_id, publisher and releases. Only the release
   // record is the head's, and the newest release's derived members only from
   // a head whose newest it was.
-  const rel = (version, sha256) => ({ version, artifacts: { "linux-x64": { sha256, url: `https://example.invalid/${version}` } } });
+  const rel = (version, sha256, published_at = `2026-09-1${version.at(-1)}T00:00:00Z`) => ({
+    version, published_at, capabilities: ["tools"],
+    artifacts: { "linux-x64": { sha256, size: 1, url: `https://example.invalid/${version}/${sha256.slice(0, 4)}` } },
+  });
   const entryOf = (over) => ({
     id: "dice-roller", name: "Dice Roller", owner_id: 1, version: "1.0.0", updated_at: "2026-09-01T00:00:00Z",
     download_url: "https://example.invalid/1.0.0", platform_downloads: { "linux-x64": "https://example.invalid/1.0.0" },
@@ -733,17 +736,24 @@ export async function run() {
     head: headFrom({ index: { signed: { schema: "astra.registry.index/1", serial: 1, plugins: [headEntry] } }, revocations: servedRevocations }),
   });
 
-  await test("a release yanked on main after the head is not served again when its older sibling is restored", () => {
+  await test("a release yanked on main after the head stays yanked: its older sibling is restored, derived from the head's record, and nothing carries", () => {
     // The head served 1.1.0 (Y) as newest and 1.0.0 as A. Main yanked Y, so
     // 1.0.0 is main's newest again, and a re-cut gave it B. The head's entry
-    // would serve Y; its download members describe Y, not 1.0.0.
+    // would serve Y; carrying would delay the yank until main is fixed. The
+    // newest members are derived from the head's 1.0.0 record instead.
     const head = entryOf({ version: "1.1.0", releases: [rel("1.1.0", "c".repeat(64)), rel("1.0.0", "a".repeat(64))] });
     const main = entryOf({ version: "1.0.0", releases: [rel("1.0.0", "b".repeat(64))] });
     const r = restoreAgainst(main, head);
-    assert(r.failures.some((f) => f.includes("dice-roller 1.0.0") && f.includes("not the newest of")), JSON.stringify(r.failures));
+    assertEqual(r.failures.length, 0, `the catalogue carried: ${JSON.stringify(r.failures)}`);
+    assert(r.alerts.some((a) => a.startsWith("RESTORED dice-roller 1.0.0")), JSON.stringify(r.alerts));
     const served = r.candidate.signed.plugins[0];
     assert(!served.releases.some((x) => x.version === "1.1.0"), "the yanked release came back");
     assertEqual(served.version, "1.0.0", "the entry's newest moved back to the yanked release");
+    assertEqual(served.releases[0].artifacts["linux-x64"].sha256, "a".repeat(64), "1.0.0 was not served with the signed bytes");
+    const url = `https://example.invalid/1.0.0/${"a".repeat(4)}`;
+    assertEqual(served.download_url, "", "a non-noarch artifact has no flat download_url");
+    assertEqual(served.platform_downloads["linux-x64"], url, "the download members are not the head record's");
+    assertEqual(served.updated_at, head.releases[1].published_at, "updated_at is not the head record's published_at");
   });
 
   await test("main's entry is kept when a release record is put back: a later owner_id, name and release stay main's", () => {
@@ -767,7 +777,8 @@ export async function run() {
     const n = restoreAgainst(newestMain, newestHead);
     assertEqual(n.failures.length, 0, JSON.stringify(n.failures));
     assertEqual(n.candidate.signed.plugins[0].owner_id, 2, "the head's owner_id replaced main's");
-    assertEqual(n.candidate.signed.plugins[0].updated_at, "2026-09-02T00:00:00Z", "the newest release's members were not the head's");
+    assertEqual(n.candidate.signed.plugins[0].updated_at, newestHead.releases[0].published_at, "the newest release's members were not the head's");
+    assertEqual(n.candidate.signed.plugins[0].platform_downloads["linux-x64"], newestHead.releases[0].artifacts["linux-x64"].url);
   });
 
   await test("with no signed history to read, a version's bytes are held to the head's catalogue", async () => {
