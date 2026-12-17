@@ -15,7 +15,7 @@ import test from "node:test";
 
 import {
   CONFIRM_AFTER_MS, MAX_NEW_EPISODES_PER_RUN, MIRROR_BASES, STATE_FILE, SUSPECT_TTL_MS,
-  applyObservations, checkObservations, noticeText, probeBack, probeGone, runProbe, versionsPhrase,
+  applyObservations, checkObservations, newBudget, noticeText, probeBack, probeGone, runProbe, versionsPhrase,
 } from "../lib/asset-gone.mjs";
 import { main } from "../moderation-run.mjs";
 import { buildIndex } from "../../tools/build-index.mjs";
@@ -136,7 +136,7 @@ test("a release is gone only when both mirrors and the GitHub download are 404 o
 
   const cases = [
     [{ [url]: 302 }, "gone", "the download redirects to other bytes (S3 review of #553)"],
-    [{ [m1]: { status: 200, headers: { "content-length": String(size + 1) } } }, "gone", "a mirror serves another length"],
+    [{ [m1]: { status: 200, headers: { "content-length": String(size + 1) }, body: Buffer.alloc(size + 1, 1) } }, "gone", "a mirror serves another length, and other bytes"],
     [{ [m1]: { status: 200, headers: { "content-length": String(size) } } }, "present", "the first mirror has the bytes"],
     [{ [m2]: { status: 200, headers: { "content-length": String(size) } } }, "present", "the second mirror has the bytes"],
     [{ [url]: 503 }, "unknown", "a 5xx on the download"],
@@ -305,6 +305,40 @@ test("a GitHub download is back only when it hashes to the pinned digest", async
   assert.equal(await probeBack(doc, { fetchImpl: network({ gone: mirrorsGone, status: { [url]: 503 } }).fetchImpl }), "unknown");
 });
 
+test("the digest decides, not the record's size: a right sha with a wrong size reads present", async () => {
+  const root = estate();
+  const bytes = Buffer.from("the bytes the mirror holds");
+  const doc = synthetic(root, bytes);
+  doc.artifacts.noarch.size = bytes.length + 5; // the record's size is wrong; its sha256 is right
+  const { url, sha256: sha } = doc.artifacts.noarch;
+  const [m1, m2] = MIRROR_BASES.map((b) => `${b}${sha}`);
+  const fetchImpl = network({
+    status: { [m1]: { status: 200, headers: { "content-length": String(bytes.length) }, body: bytes }, [m2]: 404, [url]: 404 },
+  }).fetchImpl;
+  assert.equal(await probeGone(doc, { fetchImpl }), "present", "the GitHub release is deleted, and the mirror copy still installs");
+  assert.equal(await probeBack(doc, { fetchImpl }), "back");
+});
+
+test("the hash budget is reserved before a download: past it a read is unknown, also for reads side by side", async () => {
+  const root = estate();
+  const bytes = Buffer.from("a release the mirror does not have");
+  const doc = synthetic(root, bytes);
+  const { url, sha256: sha } = doc.artifacts.noarch;
+  const mirrorsGone = { [`${MIRROR_BASES[0]}${sha}`]: 404, [`${MIRROR_BASES[1]}${sha}`]: 404 };
+  const served = network({ status: mirrorsGone, bodies: { [url]: bytes } }).fetchImpl;
+  assert.equal(await probeGone(doc, { fetchImpl: served, budget: newBudget(bytes.length - 1) }), "unknown");
+  assert.equal(await probeGone(doc, { fetchImpl: served, budget: newBudget(bytes.length) }), "present");
+  // Two reads at once with room for one: the second must not start on bytes the first reserved.
+  const slow = async (u, init) => {
+    await new Promise((r) => setTimeout(r, 20));
+    return served(u, init);
+  };
+  const budget = newBudget(bytes.length + Math.floor(bytes.length / 2));
+  const both = await Promise.all([probeGone(doc, { fetchImpl: slow, budget }), probeGone(doc, { fetchImpl: slow, budget })]);
+  assert.deepEqual(both.sort(), ["present", "unknown"]);
+  assert.equal(budget.left, Math.floor(bytes.length / 2), "what was read is spent, and nothing more");
+});
+
 test("a mirror 200 lifts only when its length is the pinned size, or its body hashes to the digest", async () => {
   const root = estate();
   const bytes = Buffer.from("the same bytes as were listed");
@@ -313,7 +347,8 @@ test("a mirror 200 lifts only when its length is the pinned size, or its body ha
   const [m1, m2] = MIRROR_BASES.map((b) => `${b}${sha}`);
   const back = (m1Answer) => probeBack(doc, { fetchImpl: network({ status: { [m1]: m1Answer, [m2]: 404, [url]: 404 } }).fetchImpl });
   assert.equal(await back({ status: 200, headers: { "content-length": String(size) } }), "back");
-  assert.equal(await back({ status: 200, headers: { "content-length": String(size + 7) } }), "gone", "another length is other bytes");
+  assert.equal(await back({ status: 200, headers: { "content-length": String(size + 7) }, body: Buffer.alloc(size + 7, 1) }), "gone",
+    "another length, and the body is other bytes");
   assert.equal(await back({ status: 200, body: bytes }), "back", "no length: the body is hashed, and it is the digest");
   assert.equal(await back({ status: 200, body: Buffer.from("other bytes, same length!!!!!") }), "gone", "no length, other bytes");
 });

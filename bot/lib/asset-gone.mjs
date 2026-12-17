@@ -156,10 +156,24 @@ export const newBudget = (bytes = HASH_BUDGET_BYTES) => ({ left: bytes });
 /**
  * The sha256 of a body read to at most `limit` bytes. `{status: null}` is no
  * answer; `sha256: null` is a body longer than `limit` (other bytes);
- * `over: true` is a body the run's budget cannot pay for.
+ * `over: true` is a body the run's budget cannot pay for. `limit` bytes are
+ * reserved from the budget before the request, and the part not read is
+ * given back after it.
  */
 async function hashBody(fetchImpl, url, { limit, timeoutMs, budget }) {
+  // Reserved before the first await, so reads running side by side cannot all
+  // pass the check and then spend the same bytes; what is not read is refunded.
   if (limit > budget.left) return { status: null, over: true };
+  budget.left -= limit;
+  const read = { bytes: 0 };
+  try {
+    return await hashWithin(fetchImpl, url, { limit, timeoutMs, read });
+  } finally {
+    budget.left += limit - Math.min(read.bytes, limit);
+  }
+}
+
+async function hashWithin(fetchImpl, url, { limit, timeoutMs, read }) {
   let res;
   try {
     res = await fetchImpl(url, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(timeoutMs * 8), headers: { "user-agent": "astra-registry-bot" } });
@@ -173,9 +187,9 @@ async function hashBody(fetchImpl, url, { limit, timeoutMs, budget }) {
   try {
     const hash = crypto.createHash("sha256");
     let seen = 0;
-    for await (const chunk of res.body) {
+    for await (const chunk of res.body ?? []) {
       seen += chunk.length;
-      budget.left -= chunk.length;
+      read.bytes = seen;
       if (seen > limit) { await drop(); return { status: res.status, sha256: null }; }
       hash.update(chunk);
     }
@@ -191,9 +205,10 @@ async function hashBody(fetchImpl, url, { limit, timeoutMs, budget }) {
  *
  *   mirror     `present` when a catalogue host serves the digest's path AND
  *              the bytes are the pinned ones (the declared length is the
- *              record's size, or, with no size or no length, the body hashes
- *              to the digest); `gone` when every host answers 404 or serves
- *              other bytes; else `unknown`.
+ *              record's size, or else the body hashes to the digest: a
+ *              record whose size is wrong does not make a good copy gone);
+ *              `gone` when every host answers 404 or serves other bytes;
+ *              else `unknown`.
  *   github     asked only when no mirror has it: `gone` on a 404 or on a
  *              download that is other bytes, `present` on the pinned bytes,
  *              else `unknown`.
@@ -211,8 +226,11 @@ export async function readArtifact(a, { fetchImpl = fetch, timeoutMs = READ_TIME
     const h = await headOf(fetchImpl, url, { timeoutMs });
     if (h.status === 200) {
       if (a.size !== null && h.length === a.size) { mirror = "present"; break; }
-      if (a.size !== null && h.length !== null) continue; // another length: not these bytes
-      const body = await hashBody(fetchImpl, url, { limit, timeoutMs, budget });
+      // Another length, or none: the digest decides, not the record's size,
+      // which can be wrong while the sha256 is right. Hashed up to the length
+      // the host declares (never past maxBytes), within the run's budget.
+      const declared = Number.isSafeInteger(h.length) && h.length >= 0 ? Math.min(h.length, maxBytes) : limit;
+      const body = await hashBody(fetchImpl, url, { limit: declared, timeoutMs, budget });
       if (body.sha256 === a.sha256) { mirror = "present"; break; }
       if (body.status === null || readOf(body.status) === "unknown") mirror = "unknown";
       continue;
