@@ -233,6 +233,13 @@ import {
 } from "./lib/operator-act.mjs";
 import { Refusal as ActRefusal, applyOperatorAct } from "./lib/operator-acts.mjs";
 import { reasonOf } from "./lib/service-decide.mjs";
+import {
+  STATE_FILE as ASSETS_STATE_FILE,
+  applyObservations as applyAssetObservations,
+  checkObservations as checkAssetObservations,
+  parseObservations as parseAssetObservations,
+  runProbe as runAssetProbe,
+} from "./lib/asset-gone.mjs";
 import { buildIndex } from "../tools/build-index.mjs";
 import { catalogueStringify, stableStringify } from "../tools/lib/canonical.mjs";
 import { validate } from "../tools/lib/jsonschema.mjs";
@@ -328,6 +335,10 @@ export const MODERATION_ALLOWLIST = Object.freeze([
   // One file, not a directory: the results the service answered as settled
   // (`bot/lib/settled.mjs`; ops entry 100).
   SETTLED_FILE,
+  // One file: the first sightings of a listed release seen gone
+  // (`bot/lib/asset-gone.mjs`). The act itself, `plugins/<id>/withheld.json`,
+  // is under `plugins/` above.
+  ASSETS_STATE_FILE,
 ]);
 
 /**
@@ -1021,7 +1032,10 @@ const UUID_IN_PATH = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4
  * No `Service-Decision:` trailer is written for them — a trailer says a commit
  * applies, holds or cancels a decision (BOT-81), and this one does none of that.
  */
-export function composeCommit({ compiled, held = [], submissions = [], documents = [], settled = [], acts = { paths: [], trailers: [] }, run, subject = null }) {
+export function composeCommit({
+  compiled, held = [], submissions = [], documents = [], settled = [], acts = { paths: [], trailers: [] },
+  assets = { paths: [], withheld: [], lifted: [] }, run, subject = null,
+}) {
   const paths = new Set();
   const decisions = [];
   // The owner's passkey acts this run applied (operator-acts design §4.4):
@@ -1057,6 +1071,10 @@ export function composeCommit({ compiled, held = [], submissions = [], documents
   // between the record landing and the service confirming it went red.
   for (const s of submissions) if (s.path && s.written !== false) paths.add(s.path);
   if (settled.length) paths.add(SETTLED_FILE);
+  // A release seen gone (`bot/lib/asset-gone.mjs`): the memory of a first
+  // sighting, and the `withheld.json` records it withheld or lifted, each a
+  // change of its own. No trailer: nobody decided it but this run's reads.
+  for (const p of assets.paths ?? []) paths.add(p);
   if (paths.size) for (const d of documents) paths.add(d);
 
   const bad = [...paths].filter((p) => !allowedPath(p));
@@ -1076,6 +1094,9 @@ export function composeCommit({ compiled, held = [], submissions = [], documents
     submissions.length ? `${submissions.length} terminal record(s)` : null,
     settled.length ? `${settled.length} settled result(s) recorded` : null,
     acts.paths?.length ? `${new Set((acts.trailers ?? []).filter(([k]) => k === "Operator-Act").map(([, v]) => v)).size} operator act(s)` : null,
+    assets.withheld?.length ? `${assets.withheld.reduce((n, w) => n + w.versions.length, 0)} release(s) withheld as gone` : null,
+    assets.lifted?.length ? `${assets.lifted.reduce((n, w) => n + w.versions.length, 0)} release(s) back` : null,
+    (assets.paths ?? []).includes(ASSETS_STATE_FILE) ? "release sightings recorded" : null,
   ].filter(Boolean).join(", ");
 
   // The body lists the paths with every UUID in them — a hold entry's and its
@@ -2822,12 +2843,36 @@ export async function main(argv = [], {
     }
     for (const p of refusedRows) log.error(`::warning::settled_row_refused: ${p}`);
     written.push(...actWrites.paths);
+    // A listed release seen gone (`bot/lib/asset-gone.mjs`): the `assets`
+    // job's reads, re-checked against this tree and applied only live, like
+    // every other write here. Never fatal: a takedown in this run must not wait
+    // on a probe, so a bad observation is a warning and is dropped.
+    const assetInput = parseAssetObservations(env.ASTRA_ASSET_OBSERVATIONS);
+    const assetChecked = checkAssetObservations(assetInput.list, { root, now });
+    const assets = live
+      ? applyAssetObservations({ root, observations: assetChecked.observations, now })
+      : { paths: [], suspected: [], cleared: [], withheld: [], lifted: [], deferred: [], problems: [] };
+    for (const p of [...assetInput.problems, ...assetChecked.problems, ...assets.problems]) {
+      log.error(`::warning::asset_observation: ${p}`);
+    }
+    for (const w of assets.withheld) {
+      log.log(`gone  ${w.id} ${w.versions.join(", ")} withheld; the catalogue's latest is ` +
+        `${w.stays_on ?? "none, so the listing leaves it"}; the author's notice is in plugins/${w.id}/withheld.json`);
+    }
+    for (const l of assets.lifted) log.log(`back  ${l.id} ${l.versions.join(", ")}: the same bytes are reachable again`);
+    for (const d of assets.deferred) log.log(`gone  not yet: ${d}`);
+    if (assets.suspected.length) log.log(`seen  gone once, read again after half an hour: ${assets.suspected.join(", ")}`);
+    if (!live && assetChecked.observations.length) {
+      log.log(`note  shadow: ${assetChecked.observations.length} release observation(s) are not applied (BOT-92)`);
+    }
+    written.push(...assets.paths);
     const composed = {
       compiled: [...(live ? compiledAll.compiled : []), ...releases.compiled, ...cancels.compiled, ...strays.compiled],
       held: holdsEntered.entered,
       submissions: terminal,
       settled: recorded,
       acts: actWrites,
+      assets,
       run: env.GITHUB_RUN_ID ?? "0",
     };
     let commit = composeCommit(composed);
@@ -2897,6 +2942,11 @@ export async function main(argv = [], {
       // and deferred (not announced; answered by a later run). Empty under
       // shadow, which withholds them all (BOT-92).
       acts: live ? acts : { applied: [], refused: [], deferred: [] },
+      // Releases seen gone (`bot/lib/asset-gone.mjs`): ids and versions only.
+      assets: {
+        suspected: assets.suspected, cleared: assets.cleared, withheld: assets.withheld,
+        lifted: assets.lifted, deferred: assets.deferred,
+      },
       ...(shadowWithheld ? { shadow_withheld: shadowWithheld } : {}),
     }, null, 2)}\n`);
     // **The handoff to the workflow's `apply` step, and its one rule: a
@@ -2950,6 +3000,24 @@ export async function main(argv = [], {
         `${compiledAll.refused.length} refused and ${recheck.submissions.length} terminal record(s) are withheld — none ` +
         "is written, listed for the commit, or posted (BOT-92)");
     }
+    return 0;
+  }
+
+  if (job === "assets") {
+    // The `assets` job (`bot/lib/asset-gone.mjs`): reads only. It holds no
+    // token, no write and no secret; it reads the tree and public URLs, and
+    // hands `commit` one single-line JSON list of observations — ids,
+    // versions, digests, a verdict and a time — which `commit` re-checks.
+    // A failed read is an `unknown` observation, never a failed job.
+    const out = arg(argv, "--out") ?? "moderation";
+    const { observations, problems } = await runAssetProbe({ root, fetchImpl });
+    for (const p of problems) log.error(`::warning::asset_probe: ${p}`);
+    fs.mkdirSync(out, { recursive: true });
+    fs.writeFileSync(path.join(out, "observations.json"), `${JSON.stringify(observations)}\n`);
+    const count = (v) => observations.filter((o) => o.verdict === v).length;
+    for (const o of observations.filter((x) => x.verdict !== "present")) log.log(`read  ${o.id}@${o.version} ${o.verdict}`);
+    log.log(`ok    ${observations.length} release(s) read: ${count("present")} present, ${count("gone")} gone, ` +
+      `${count("unknown")} unknown, ${count("back")} back`);
     return 0;
   }
 

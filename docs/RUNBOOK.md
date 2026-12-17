@@ -1054,6 +1054,27 @@ the next run until it lands. To set it: create the chat with the registry's bot
 in it, then `gh secret set ASTRA_ALERT_OWNER_CHAT_ID --env alerts -R
 mihailinl/astra-registry` and paste the chat id.
 
+### 7.15 A release whose archive is gone
+
+The moderation run withholds a listed version by itself when its release is
+gone: every artifact download and the release by its tag answer 404 on
+GitHub, and neither catalogue host's mirror has the archive, on two reads at
+least 30 minutes apart (`bot/lib/asset-gone.mjs`). A 5xx, a rate limit or a
+timeout never counts. It writes `plugins/<id>/withheld.json`, and the catalogue
+leaves those versions out, so the newest version still installable is the
+latest; a listing with none left leaves the catalogue as an all-yanked one
+does. The record carries the author's notice, in English and Russian, once per
+episode. It is not a yank and no person decides it, so there is no trailer and
+no moderation-log entry, and it counts toward no takedown bound.
+
+It lifts itself: a withheld version whose archive is reachable again as the
+same bytes (its sha256 on a mirror, or the GitHub download hashing to it)
+leaves the record in the next run. A new version is the latest at once. To
+lift one by hand, delete its entry (or the whole file) in a reviewed commit;
+if the archive is still gone, the run will withhold it again an hour later.
+More than three listings confirmed gone in one run is read as GitHub
+misbehaving: none is withheld, and the run says so.
+
 ## 8. Testing the chain without any real key
 
 Never rehearse with the production root. `tools/testkeys/` exists so you do not

@@ -531,6 +531,15 @@ jobs:
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node --test bot/tests/moderation-run.test.mjs
 
+      # A listed release whose archive is gone (bot/lib/asset-gone.mjs): two
+      # gone reads half an hour apart withhold it, a 5xx or a timeout never
+      # does, the previous version becomes latest, the same bytes back lift it,
+      # and the author's notice is written once. Replays dwertyfa-prime-ai and
+      # game-buddy as they stood on 2026-12-17, against a fake network.
+      - name: A release whose archive is gone, withheld and lifted
+        if: ${{ !cancelled() }}
+        run: node --test bot/tests/asset-gone.test.mjs
+
       # B-T3.11. BOT-90's conformance harness, against a stub service on
       # 127.0.0.1 that answers each way the real one could be wrong. It ran
       # only from service-conformance.yml's `suite` job until lane S3a found

@@ -25,6 +25,7 @@ name: Plugins moderation
 #   | job       | holds                          |
 #   |-----------|--------------------------------|
 #   | `list`    | a bot token                    |
+#   | `assets`  | nothing                        |
 #   | `alert`   | the alarm channel's credential |
 #   | `commit`  | `contents: write`              |
 #   | `report`  | a bot token                    |
@@ -352,6 +353,42 @@ jobs:
             say the run finished; a second poster here would keep the receiver
             quiet in exactly the runs where `settled` never ran.
 
+  # ── assets: is every listed release still downloadable? ─────────────────
+  #
+  # 2026-12-17: an author deleted the GitHub releases the signed catalogue's
+  # latest version pointed at, the archive mirror had no copy, and every
+  # update to that version failed while the mirror's alarm fired for ever.
+  # This job READS: per listed listing its newest release, older ones while
+  # each is gone, and every version a `plugins/<id>/withheld.json` names
+  # (bot/lib/asset-gone.mjs). It holds no token, no write, no secret and no
+  # environment, and it hands `commit` one output, `observations`: ids,
+  # versions, digests, a verdict and the time of each read. `commit` re-checks
+  # them against its own tree and decides; it withholds a version only on two
+  # gone reads half an hour apart, and lifts it when the same bytes are back.
+  # A failure here hands on nothing and stops nothing else in the run.
+  assets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: none
+    outputs:
+      observations: ${{ steps.read.outputs.observations }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Read every listed release, and every withheld one
+        id: read
+        run: |
+          set -euo pipefail
+          node bot/moderation-run.mjs --job assets --out moderation
+          echo "observations=$(cat moderation/observations.json)" >> "$GITHUB_OUTPUT"
+
   # ── commit: the only job that writes to `main` ────────────────────────────
   #
   # `contents: write` and therefore **no bot OIDC token** (BOT-2): one
@@ -371,7 +408,7 @@ jobs:
   # (BOT-81, M-T3.3). The service being down must not be able to keep a held
   # takedown from releasing.
   commit:
-    needs: [list, alert]
+    needs: [list, alert, assets]
     if: always() && !cancelled()
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -427,6 +464,9 @@ jobs:
           ASTRA_ACTS: ${{ needs.list.outputs.acts }}
           ASTRA_ANNOUNCED: ${{ needs.alert.outputs.announced }}
           ASTRA_LIST_RESULT: ${{ needs.list.result }}
+          # The `assets` job's reads (bot/lib/asset-gone.mjs), re-checked here
+          # against this tree; empty when that job failed, which changes nothing.
+          ASTRA_ASSET_OBSERVATIONS: ${{ needs.assets.outputs.observations }}
         run: node bot/moderation-run.mjs --job commit --out moderation
 
       # The gates, in the order the plan states, and every one of them is about
@@ -542,6 +582,9 @@ jobs:
           ASTRA_ACTS: ${{ needs.list.outputs.acts }}
           ASTRA_ANNOUNCED: ${{ needs.alert.outputs.announced }}
           ASTRA_LIST_RESULT: ${{ needs.list.result }}
+          # The `assets` job's reads (bot/lib/asset-gone.mjs), re-checked here
+          # against this tree; empty when that job failed, which changes nothing.
+          ASTRA_ASSET_OBSERVATIONS: ${{ needs.assets.outputs.observations }}
         run: |
           set -euo pipefail
           # The handoff's one rule: a zero-byte paths.txt and no message is
