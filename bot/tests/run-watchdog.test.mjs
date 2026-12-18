@@ -19,7 +19,7 @@ import test from "node:test";
 import { alertDecision } from "../alert.mjs";
 import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
-  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
+  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, LOST_JOB_MINUTES, lostDecision, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
   render, runAgeMinutes, silent, UNFINISHED,
 } from "../../tools/run-watchdog.mjs";
 
@@ -124,7 +124,7 @@ test("main, against a fake gh: a stale run is red and says so in the summary and
   const code = await main([], { GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec, now: NOW, write: (s) => { printed += s; } });
   assert.equal(code, 1);
   assert.match(fs.readFileSync(summary, "utf8"), /1 STALE run\(s\)/);
-  assert.equal(fs.readFileSync(output, "utf8"), "status=red\ncodes=A_RUN_STALE\nids=42\nheld=\n");
+  assert.equal(fs.readFileSync(output, "utf8"), "status=red\ncodes=A_RUN_STALE\nids=42\nheld=\nlost=\n");
   assert.equal(printed, fs.readFileSync(summary, "utf8"));
   assert.equal(calls.filter((u) => u.includes("/actions/runs?status=")).length, UNFINISHED.length);
   assert.ok(calls.every((u) => u.startsWith("repos/o/r/")), "asks the repository it runs in");
@@ -275,6 +275,9 @@ function world(over = {}) {
     mainFails: false,
     verdicts: { [HELD_SHA]: false, [MAIN_SHA]: true }, // sha -> root_acknowledged, or a function (sha) -> {status, text} / throws
     postFails: false,
+    forceFails: false, // the force-cancel POST is refused
+    jobs: undefined, // the run's jobs as the API lists them; two jobs, `publish` waiting, when unset
+    jobsTotal: undefined, // total_count of that list
     jobCreated: undefined, // the `publish` job's created_at; the run's created_at when unset
     jobsFail: false,
     signerRuns: [], // other sign.yml runs, as {id, status}
@@ -290,6 +293,7 @@ function world(over = {}) {
       w.posts.push(args.slice(1));
       if (args[3].endsWith("/dispatches") && w.dispatchFails) throw new Error("HTTP 422");
       if (args[3].endsWith("/cancel") && w.postFails) throw new Error("HTTP 409: Cannot cancel");
+      if (args[3].endsWith("/force-cancel") && w.forceFails) throw new Error("HTTP 409: Cannot force-cancel");
       return "";
     }
     const url = args[1];
@@ -300,6 +304,7 @@ function world(over = {}) {
     }
     if (/\/actions\/runs\/[0-9]+\/jobs\?per_page=100$/.test(url)) {
       if (w.jobsFail) throw new Error("HTTP 502");
+      if (w.jobs) return JSON.stringify({ total_count: w.jobsTotal ?? w.jobs.length, jobs: w.jobs });
       return JSON.stringify({ total_count: 2, jobs: [{ name: "alert-state", created_at: w.run.created_at }, { name: "publish", status: "waiting", created_at: w.jobCreated ?? w.run.created_at }] });
     }
     if (/\/actions\/workflows\/sign\.yml\/runs\?status=(pending|queued|requested|waiting|in_progress)&/.test(url)) {
@@ -625,4 +630,268 @@ test("sign.yml has a job named publish in environment publish: GATE_JOB and SIGN
   assert.match(jobs[GATE_JOB], /^ {4}environment: publish\s*$/m, `job ${GATE_JOB} is not in environment publish`);
   const inPublish = Object.keys(jobs).filter((j) => /^ {4}environment:\s*publish\s*$|^ {6}name:\s*publish\s*$/m.test(jobs[j]));
   assert.deepEqual(inPublish, [GATE_JOB], "exactly one job waits on environment publish, and it is the one whose age is the gate's wait");
+});
+
+// ── a run whose job GitHub never gave a runner (Signer 50102488474, 2026-12-17) ──
+
+const LOST_ID = 50102488474;
+const LOST_SHA = "d1c34d905a7d4040330bb7aa0c0aa607deeff8bb";
+
+/** The jobs of 50102488474 as the API listed them: two finished, `publish` queued for good. */
+const lostJobs = (minutes = 18 * 60, over = {}) => [
+  { name: "export-alert-state", status: "completed", conclusion: "success", runner_id: 1000865604, runner_name: "GitHub Actions 1000865604", steps: Array(7).fill({}), created_at: ago(minutes) },
+  { name: "alert-state", status: "completed", conclusion: "success", runner_id: 1000865605, runner_name: "GitHub Actions 1000865605", steps: Array(7).fill({}), created_at: ago(minutes) },
+  { name: "publish", status: "queued", conclusion: null, runner_id: null, runner_name: null, steps: [], created_at: ago(minutes), started_at: ago(minutes), ...over },
+];
+
+/** Signer run 50102488474: queued, approved by the gate (nothing pending), 18 hours with no runner. */
+function lostWorld(over = {}) {
+  return world({
+    run: { id: LOST_ID, name: "Signer", path: SIGNER_PATH, status: "queued", event: "workflow_run", head_sha: LOST_SHA, created_at: ago(18 * 60), run_started_at: ago(18 * 60), run_attempt: 1, html_url: `https://github.com/o/r/actions/runs/${LOST_ID}` },
+    environments: [],
+    jobs: lostJobs(),
+    verdicts: { [LOST_SHA]: true, [MAIN_SHA]: true }, // acknowledged: cancelDecision would refuse it, and is never asked
+    ...over,
+  });
+}
+
+async function cancelLost(w, ids = String(LOST_ID), env = {}) {
+  let printed = "";
+  const code = await main(["--cancel-lost", ids], { GITHUB_REPOSITORY: "o/r", ...env }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; } });
+  return { code, text: printed };
+}
+
+const CANCEL = (id) => ["-X", "POST", `repos/o/r/actions/runs/${id}/cancel`];
+const FORCE = (id) => ["-X", "POST", `repos/o/r/actions/runs/${id}/force-cancel`];
+
+test("lost: 50102488474's shape (approved, queued, no runner, no step, 18 h) is stale under A_RUN_STALE with its id, and a candidate", async () => {
+  const w = lostWorld();
+  const { code, out, text } = await watch(w);
+  assert.equal(code, 1);
+  assert.equal(out.codes, "A_RUN_STALE", "the existing code, so the alarm stays as it was");
+  assert.equal(out.ids, String(LOST_ID), "with its id, so a new lost run pages at once");
+  assert.equal(out.held, "");
+  assert.equal(out.lost, String(LOST_ID));
+  assert.match(text, /1 STALE run\(s\)/);
+  assert.ok(text.includes(`Signer #${LOST_ID} (workflow_run): queued for 18 h`));
+  assert.match(text, /LOST: job `publish` queued for 18 h with no runner and no step; no job is in progress and no deployment waits for an answer/);
+  assert.match(text, /to be cancelled by this run's `cancel-held` job, which re-checks every condition first \(force-cancel once, if the cancel is refused\)/);
+  assert.match(text, /1 of them LOST .*nothing for a person to do unless the cancel is refused/);
+  assert.doesNotMatch(text, /Re-run it, or cancel it/, "it is cancelled by itself, nothing to re-run");
+  assert.deepEqual(w.posts, [], "the watchdog job never cancels");
+});
+
+test("lost: cancel-lost cancels it, then dispatches sign.yml on main when no Signer is on its way", async () => {
+  const w = lostWorld({ signerRuns: [{ id: LOST_ID, status: "queued" }] }); // itself, still listed
+  const { code, text } = await cancelLost(w);
+  assert.equal(code, 0);
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID), DISPATCH], "the cancel, then the dispatch, and no force-cancel");
+  assert.match(text, new RegExp(`Signer #${LOST_ID}: job \`publish\` never got a runner \\(18 h\\): CANCELLED\\.`));
+  assert.match(text, /sign\.yml dispatched on main/);
+});
+
+test("lost: a Signer already on its way is left alone, and a run of another workflow is cancelled with no dispatch", async () => {
+  const on = lostWorld({ signerRuns: [{ id: 50200000000, status: "pending" }] });
+  const a = await cancelLost(on);
+  assert.deepEqual(on.posts, [CANCEL(LOST_ID)]);
+  assert.match(a.text, /already pending \(#50200000000\); nothing dispatched/);
+  const ingest = lostWorld({ run: { ...lostWorld().run, path: ".github/workflows/plugins-ingest.yml", name: "Plugins ingest" } });
+  const b = await cancelLost(ingest);
+  assert.deepEqual(ingest.posts, [CANCEL(LOST_ID)], "only a Signer run is followed by a dispatch");
+  assert.match(b.text, /Plugins ingest #50102488474: .*CANCELLED/);
+  assert.equal(b.code, 0);
+});
+
+test("lost: the rule is for every workflow the watchdog watches, not only Signer", async () => {
+  const w = lostWorld({ run: { ...lostWorld().run, path: ".github/workflows/moderation-coverage.yml", name: "Moderation coverage", status: "in_progress" } });
+  const { out, text } = await watch(w);
+  assert.equal(out.lost, String(LOST_ID), "`check` succeeded, `alert` never got a runner: the 2026-11-05 shape");
+  assert.match(text, /LOST: job `publish`/);
+});
+
+test("lost: a run with a job in progress is never cancelled, whatever else waits", async () => {
+  const jobs = [...lostJobs(), { name: "pages", status: "in_progress", runner_name: "GitHub Actions 7", runner_id: 7, steps: [{}], created_at: ago(3) }];
+  const w = lostWorld({ jobs });
+  const { out, text } = await watch(w);
+  assert.equal(out.lost, "");
+  assert.equal(out.codes, "A_RUN_STALE", "still stale and alarmed, only not cancelled");
+  assert.doesNotMatch(text, /LOST/);
+  const c = await cancelLost(w);
+  assert.deepEqual(w.posts, []);
+  assert.match(c.text, /not cancelled: job `pages` is in progress, so a step may be running/);
+  assert.equal(c.code, 0);
+});
+
+test("lost: a job that has waited 29 minutes is not lost, 30 is", async () => {
+  const run = { ...lostWorld().run, created_at: ago(18 * 60), run_started_at: ago(18 * 60) };
+  assert.equal(LOST_JOB_MINUTES, 30);
+  const young = lostWorld({ run, jobs: lostJobs(29) });
+  assert.equal((await watch(young)).out.lost, "", "the run is old, the job is not");
+  const c = await cancelLost(young);
+  assert.deepEqual(young.posts, []);
+  assert.match(c.text, /not cancelled: no job has waited 30 min or more with no runner and no step/);
+  assert.equal((await watch(lostWorld({ run, jobs: lostJobs(30) }))).out.lost, String(LOST_ID));
+  assert.equal((await watch(lostWorld({ run, jobs: lostJobs(31) }))).out.lost, String(LOST_ID));
+});
+
+test("lost: a job with a runner, a step, or fields that are not as GitHub states them is not lost", () => {
+  const job = lostJobs()[2];
+  assert.equal(Math.round(noRunnerMinutes(job, NOW)), 18 * 60);
+  assert.equal(Math.round(noRunnerMinutes({ ...job, status: "waiting" }, NOW)), 18 * 60, "a job waiting counts as queued");
+  for (const [name, over] of Object.entries({
+    "in progress": { status: "in_progress" }, "completed": { status: "completed" }, "pending": { status: "pending" },
+    "a runner name": { runner_name: "GitHub Actions 9" }, "a runner id": { runner_id: 9 },
+    "a step": { steps: [{ name: "Set up job" }] }, "no steps field": { steps: undefined }, "no created_at": { created_at: undefined },
+  })) assert.equal(noRunnerMinutes({ ...job, ...over }, NOW), null, name);
+  assert.equal(noRunnerMinutes({ ...job, runner_name: "" }, NOW) > 0, true, "an empty runner name is no runner");
+});
+
+test("lost: a run waiting on a deployment protection rule is the held case or the stale rule, never lost", async () => {
+  // Held: the gate has not answered, `pending_deployments` names `publish`. Its own rule takes it.
+  const held = world({ jobs: lostJobs(17 * 60), verdicts: { [HELD_SHA]: false, [MAIN_SHA]: true } });
+  const h = await watch(held);
+  assert.equal(h.out.codes, "A_SIGNER_GATE_HELD");
+  assert.equal(h.out.held, String(HELD_ID));
+  assert.equal(h.out.lost, "", "not also lost");
+  assert.doesNotMatch(h.text, /LOST/);
+  // The gate's verdict says it would not be cancelled: still not lost, only alarmed.
+  const kept = world({ jobs: lostJobs(17 * 60), verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } });
+  const k = await watch(kept);
+  assert.equal(k.out.lost, "");
+  assert.match(k.text, /not cancelled: the held commit's root IS acknowledged/);
+  // Another environment waits for an answer: the stale rule, with a pending deployment it is not lost.
+  const other = lostWorld({ run: { ...lostWorld().run, status: "waiting" }, environments: ["alerts"] });
+  const o = await watch(other);
+  assert.equal(o.out.codes, "A_RUN_STALE");
+  assert.equal(o.out.lost, "");
+  const c = await cancelLost(other);
+  assert.deepEqual(other.posts, []);
+  assert.match(c.text, /not cancelled: a deployment waits for an answer on environment alerts, which is not a lost job/);
+  // What it waits on cannot be read: never lost.
+  const blind = lostWorld({ pendingFails: true });
+  assert.equal((await watch(blind)).out.lost, "");
+  assert.match((await cancelLost(blind)).text, /not cancelled: what it waits on could not be read/);
+  assert.deepEqual(blind.posts, []);
+});
+
+test("lost: jobs that cannot be read in full leave the run alarmed and alone", async () => {
+  for (const over of [{ jobsFail: true }, { jobs: lostJobs(), jobsTotal: 101 }]) {
+    const w = lostWorld(over);
+    const { out } = await watch(w);
+    assert.equal(out.codes, "A_RUN_STALE");
+    assert.equal(out.lost, "");
+    const c = await cancelLost(w);
+    assert.deepEqual(w.posts, []);
+    assert.match(c.text, /not cancelled: its jobs could not be read in full/);
+  }
+  assert.equal(readJobs("o/r", 1, { exec: () => JSON.stringify({ jobs: "x" }) }), null);
+  assert.equal(readJobs("o/r", 1, { exec: () => "not json" }), null);
+});
+
+test("lost: a cancel GitHub refuses is followed by one force-cancel, and both outcomes are in the summary", async () => {
+  const accepted = lostWorld({ postFails: true, signerRuns: [{ id: LOST_ID, status: "queued" }] });
+  const a = await cancelLost(accepted);
+  assert.deepEqual(accepted.posts, [CANCEL(LOST_ID), FORCE(LOST_ID), DISPATCH], "cancel refused, force-cancel once, then the dispatch");
+  assert.match(a.text, /the cancel was refused \(HTTP 409: Cannot cancel\); the force-cancel was accepted: CANCELLED/);
+  assert.equal(a.code, 0);
+  const refused = lostWorld({ postFails: true, forceFails: true, signerRuns: [{ id: LOST_ID, status: "queued" }] });
+  const r = await cancelLost(refused);
+  assert.deepEqual(refused.posts, [CANCEL(LOST_ID), FORCE(LOST_ID)], "one force-cancel, never a second, and no dispatch for a run still standing");
+  assert.equal(r.code, 1, "a refusal stays red");
+  assert.match(r.text, /the cancel was refused \(HTTP 409: Cannot cancel\) and so was the force-cancel \(HTTP 409: Cannot force-cancel\)/);
+  assert.ok(r.text.includes(`gh run cancel ${LOST_ID}`));
+  assert.match(r.text, /ghosts/);
+});
+
+test("lost: this watchdog run and a known ghost are never cancelled", async () => {
+  const self = lostWorld();
+  const s = await cancelLost(self, String(LOST_ID), { GITHUB_RUN_ID: String(LOST_ID) });
+  assert.deepEqual(self.posts, []);
+  assert.match(s.text, /not cancelled: it is this watchdog run/);
+  const watching = await main([], { GITHUB_RUN_ID: String(LOST_ID), GITHUB_REPOSITORY: "o/r" }, { exec: lostWorld().exec, fetch: lostWorld().fetch, now: NOW, write: () => {} });
+  assert.equal(watching, 0, "not even judged by the verdict");
+  const ghostId = data.ghosts[0].id;
+  const ghost = lostWorld({ run: { ...lostWorld().run, id: ghostId } });
+  const g = await cancelLost(ghost, String(ghostId));
+  assert.deepEqual(ghost.posts, []);
+  assert.match(g.text, /not cancelled: it is a known ghost/);
+  const v = await watch(ghost);
+  assert.equal(v.out.lost, "", "a ghost is said once as a ghost, not lost");
+  assert.equal(v.code, 0);
+});
+
+test("lost: a run that changed since the watchdog looked is not cancelled", async () => {
+  for (const [name, reread, why] of [
+    ["finished", { ...lostWorld().run, status: "completed" }, /its status is completed/],
+    ["another run answered", { ...lostWorld().run, id: LOST_ID + 1 }, /GitHub answered with another run/],
+    ["another commit", { ...lostWorld().run, head_sha: MAIN_SHA }, /commit changed between two reads/],
+    ["a re-run that is young", { ...lostWorld().run, created_at: ago(5), run_started_at: ago(5), run_attempt: 2 }, /it is younger than 30 min/],
+  ]) {
+    const w = lostWorld({ reread });
+    const { text } = await cancelLost(w);
+    assert.deepEqual(w.posts, [], name);
+    assert.match(text, why, name);
+  }
+});
+
+test("lost: candidates that are not 1 to 10 run ids are not looked at", async () => {
+  for (const ids of ["", "1;2", "1,,2", "x", Array.from({ length: MAX_CANCEL_CANDIDATES + 1 }, (_, i) => i + 1).join(",")]) {
+    const w = lostWorld();
+    const { text } = await cancelLost(w, ids);
+    assert.deepEqual(w.posts, []);
+    assert.deepEqual(w.calls, [], `nothing read for ${JSON.stringify(ids)}`);
+    assert.match(text, /Nothing looked at/);
+  }
+});
+
+test("lostDecision is the only judge, and says the first condition that fails", () => {
+  const w = lostWorld();
+  const ok = { run: w.run, jobs: lostJobs(), pendingEnvironments: [], now: NOW };
+  assert.equal(lostDecision(ok).lost, true);
+  assert.deepEqual(lostDecision(ok).jobs.map((j) => j.name), ["publish"]);
+  for (const status of ["completed", "pending", "requested"]) assert.match(lostDecision({ ...ok, run: { ...w.run, status } }).why, /^its status is /, status);
+  assert.match(lostDecision({ ...ok, run: { ...w.run, created_at: ago(29), run_started_at: ago(29) } }).why, /younger than 30 min/, "never a run younger than the bound");
+  assert.match(lostDecision({ ...ok, jobs: null }).why, /could not be read in full/);
+  assert.match(lostDecision({ ...ok, pendingEnvironments: null }).why, /could not be read/);
+  assert.match(lostDecision({ ...ok, pendingEnvironments: undefined }).why, /could not be read/, "not asked is not empty");
+  assert.match(lostDecision({ ...ok, selfRunId: LOST_ID }).why, /this watchdog run/);
+  assert.match(lostDecision({ ...ok, ghostIds: new Set([LOST_ID]) }).why, /known ghost/);
+});
+
+test("lost: at most ten are handed to cancel-held, and at most twenty runs have their jobs read", async () => {
+  const many = Array.from({ length: 25 }, (_, i) => ({ id: 60000000000 + i, name: "Plugins ingest", path: ".github/workflows/plugins-ingest.yml", status: "queued", event: "schedule", head_sha: LOST_SHA, created_at: ago(120), run_started_at: ago(120), run_attempt: 1, html_url: `https://github.com/o/r/actions/runs/${60000000000 + i}` }));
+  const reads = [];
+  const exec = (_gh, args) => {
+    const url = args[1];
+    if (/\/actions\/runs\/[0-9]+\/jobs\?/.test(url)) { reads.push(url); return JSON.stringify({ total_count: 1, jobs: [lostJobs(120)[2]] }); }
+    if (url.endsWith("/pending_deployments")) return "[]";
+    if (url.includes("/actions/workflows/")) return JSON.stringify({ total_count: 1, workflow_runs: [{ updated_at: ago(5) }] });
+    if (url.includes("status=queued")) return JSON.stringify({ total_count: 25, workflow_runs: many });
+    return JSON.stringify({ total_count: 0, workflow_runs: [] });
+  };
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "wd-lost-"));
+  const output = path.join(dir, "out.txt");
+  let printed = "";
+  await main([], { GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec, now: NOW, write: (t) => { printed += t; } });
+  const out = Object.fromEntries(fs.readFileSync(output, "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
+  assert.equal(MAX_LOST_READS, 20);
+  assert.equal(reads.length, 20, "the jobs of twenty runs, not twenty-five");
+  assert.equal(out.lost.split(",").length, 10);
+  assert.equal(out.ids.split(",").length, 25, "all twenty-five are still alarmed, each with its id");
+  assert.match(printed, /not cancelled in this pass: more than 10 lost runs/);
+  assert.match(printed, /25 stale runs, the jobs of the first 20 were read/);
+});
+
+test("lost: the cancel-held job has a second step for it, with the same limits", () => {
+  const src = workflowFile("run-watchdog.yml");
+  const job = /\n  cancel-held:\n([\s\S]*)$/.exec(src)[1];
+  assert.match(job, /if: always\(\) && !cancelled\(\) && \(needs\.watchdog\.outputs\.held != '' \|\| needs\.watchdog\.outputs\.lost != ''\)/);
+  assert.match(job, /node tools\/run-watchdog\.mjs --cancel-lost "\$LOST"/);
+  assert.match(job, /LOST: \$\{\{ needs\.watchdog\.outputs\.lost \}\}/);
+  assert.match(job, /if: needs\.watchdog\.outputs\.held != ''/, "the held step runs only for a held candidate");
+  assert.match(job, /if: \$\{\{ !cancelled\(\) && needs\.watchdog\.outputs\.lost != '' \}\}/, "the lost step runs even when the held step failed");
+  assert.equal([...job.matchAll(/\^\[0-9\]\{1,20\}\(,\[0-9\]\{1,20\}\)\{0,9\}\$/g)].length, 2, "both ids lists are checked as digits, up to ten");
+  assert.doesNotMatch(job, /environment:|secrets\./);
+  assert.equal(src.match(/actions: write/g).length, 1, "still one job, and only it, writes to actions");
+  assert.match(/\n  watchdog:\n([\s\S]*?)\n  alert-state:/.exec(src)[1], /lost: \$\{\{ steps\.verdict\.outputs\.lost \}\}/);
 });

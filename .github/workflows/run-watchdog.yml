@@ -17,7 +17,9 @@
 #     bound?
 #
 # RED means a person looks: docs/RUNBOOK.md, "A run that hangs". The verdict is
-# on the run's summary page.
+# on the run's summary page. One kind of stale run needs no person: when a job
+# of the run never got a runner for 30 minutes (and none of its jobs is in
+# progress), the `cancel-held` job below cancels the run itself.
 #
 # ── WHY THE VERDICT JOB IS NOT THE ALARM ────────────────────────────────────
 #
@@ -94,6 +96,7 @@ jobs:
       codes: ${{ steps.verdict.outputs.codes }}
       ids: ${{ steps.verdict.outputs.ids }}
       held: ${{ steps.verdict.outputs.held }}
+      lost: ${{ steps.verdict.outputs.lost }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -267,8 +270,10 @@ jobs:
           key: run-watchdog-alert
           state: ${{ needs.alert.outputs.next_state }}
 
-  # A Signer the TRUST-31 gate will never release (A_SIGNER_GATE_HELD).
+  # The only job that may cancel anything, in two steps (A_SIGNER_GATE_HELD, and
+  # a run whose job never got a runner).
   #
+  # **A Signer the TRUST-31 gate will never release.**
   # Signer run 49413588128 (1b0bbe01) waited on environment `publish` from
   # 2026-12-14 22:53Z: the gate App approves only a commit whose root the owner
   # acknowledged, and sends nothing otherwise, by contract. After the owner
@@ -276,19 +281,32 @@ jobs:
   # `cancel-in-progress: false` let the run hold the slot: 99 later Signer runs
   # cancelled before starting, nothing signed for 17 hours.
   #
-  # This job cancels such a run, and only when every condition holds again
+  # The first step cancels such a run, and only when every condition holds again
   # here (tools/run-watchdog.mjs `cancelDecision`): still waiting on
   # `publish`, a sign.yml run, older than `gate_held_minutes`, its commit's
   # verdict `root_acknowledged: false`, main's head another commit whose
   # verdict is `root_acknowledged: true`. The held run can never receive the
   # key, and the replacement at main will be approved. After a cancel, when no
   # other Signer run is on its way, it dispatches sign.yml on main, so signing
-  # resumes now and not at the next cron. It is the only job that
-  # may write to actions, it takes from the watchdog job no more than the candidate
-  # ids (digits, checked here), and it reads everything else again itself.
+  # resumes now and not at the next cron.
+  #
+  # **A run whose job GitHub never gave a runner.**
+  # Signer run 50102488474 (2026-12-17 16:33Z): the gate approved its `publish`
+  # job, and GitHub never started it. Job `queued`, no runner, no step, for 18
+  # hours; 15 later Signer runs cancelled behind it. The held rule cannot take
+  # it (its root IS acknowledged), so the second step cancels it, in every
+  # workflow, when `lostDecision` still says so here: the run is queued,
+  # in progress or waiting; a job `queued` or `waiting` has had no runner and no
+  # step for 30 minutes; no job of the run is in progress; no deployment waits
+  # for an answer. Nothing was ever on a runner, so no step is interrupted and
+  # no key was handed out. A cancel GitHub refuses is followed by one
+  # force-cancel; for a Signer the same dispatch as above.
+  #
+  # The job takes from the watchdog job no more than candidate ids (digits,
+  # checked here) and reads everything else again itself.
   cancel-held:
     needs: watchdog
-    if: always() && !cancelled() && needs.watchdog.outputs.held != ''
+    if: always() && !cancelled() && (needs.watchdog.outputs.held != '' || needs.watchdog.outputs.lost != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -307,6 +325,7 @@ jobs:
         with:
           node-version: '22'
       - name: Cancel a Signer the gate will never release, when every condition still holds
+        if: needs.watchdog.outputs.held != ''
         env:
           GH_TOKEN: ${{ github.token }}
           HELD: ${{ needs.watchdog.outputs.held }}
@@ -317,3 +336,18 @@ jobs:
             exit 1
           fi
           node tools/run-watchdog.mjs --cancel-held "$HELD"
+      # Its own step, run even when the one above failed: a refused cancel of a
+      # held Signer is no reason to leave a lost run standing. GITHUB_RUN_ID is
+      # this run's, which the tool never cancels.
+      - name: Cancel a run whose job never got a runner, when it still has not
+        if: ${{ !cancelled() && needs.watchdog.outputs.lost != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOST: ${{ needs.watchdog.outputs.lost }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$LOST" =~ ^[0-9]{1,20}(,[0-9]{1,20}){0,9}$ ]]; then
+            echo "::error::the watchdog's lost output is not up to 10 comma-separated run ids; nothing is cancelled"
+            exit 1
+          fi
+          node tools/run-watchdog.mjs --cancel-lost "$LOST"

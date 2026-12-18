@@ -998,6 +998,20 @@ a force-cancel), it is a ghost: do not retry; add its id to `ghosts` in
 support to purge it. For the six known ghosts (37655506182, 39698520903,
 39698355160, 42066476714, 42066736817, 42066989559) nothing is to be done.
 
+**A run whose job never got a runner (LOST).** Signer run 50102488474
+(2026-12-17 16:33Z): the gate approved its `publish` job and GitHub never
+started it (queued, no runner, no step, 18 hours), and 15 later Signer runs were
+cancelled behind it. The held rule could not take it (its root IS acknowledged).
+The watchdog now cancels such a run itself, in every workflow: when a job has
+been `queued` or `waiting` for 30 minutes with no runner and no step, no job of
+the run is in progress, and no deployment waits for an answer, its `cancel-held`
+job cancels the run (after reading all of it again), and a Signer is dispatched
+on main when none is on its way. The summary marks the run `LOST` and says what
+was done; the alarm is the ordinary `A_RUN_STALE` with the run's id. Nothing for
+a person to do unless the cancel is refused: the job then tries one
+force-cancel, and if that is refused too the summary names `gh run cancel <id>`,
+and the ghost rule above applies.
+
 **Ingest and moderation hold no workflow-level group (since fix No. 2).** In
 `Plugins ingest` and `Plugins moderation` only the job that pushes to `main`
 (`publish`, `commit`) is in a group, and that group queues (`queue: max`) and
