@@ -44,8 +44,10 @@
 //     cannot interrupt a step or leave a key anywhere; `--cancel-lost` (the
 //     `cancel-held` job again) does it, and for a Signer dispatches the next.
 //     It first waits until two minutes after the watchdog read the jobs and
-//     needs the same jobs still unstarted, and it never force-cancels a run
-//     whose `always()` cleanup jobs are running (`cancelAndConfirm`).
+//     needs the same jobs still unstarted, and it force-cancels only a run
+//     that ignored the cancel: the same jobs still queued, none in progress,
+//     no job id new since (`cancelAndConfirm`; `always()` cleanup jobs run
+//     after an ordinary cancel).
 // The known ghosts in the data file are runs GitHub will neither cancel nor
 // delete; they are said once and are never stale. A ghost row with
 // `cancel_tried: false` is one nobody has asked GitHub to cancel yet: it is
@@ -615,17 +617,19 @@ const defaultClock = () => new Date();
  * `CANCEL_SETTLE_MS`, read the run once. A cancel is not a kill: jobs with
  * `always()` (a heartbeat, a page, an alert-state save) still run after it, and
  * the run stays `in_progress` for as long as they do. So a run that is not
- * `completed` is force-cancelled only when its jobs are read again and none is
- * `in_progress` and none was created at or after the cancel; otherwise
- * "cleanup jobs running", not red, and a later pass looks again. A cancel
- * GitHub REFUSED is force-cancelled at once. After a force-cancel, wait and
- * read again.
+ * `completed` is force-cancelled only when GitHub ignored the cancel: its jobs
+ * are read again and every job the watchdog saw lost (`wanted`) still reads
+ * `queued` with no conclusion, no job is `in_progress`, and no job has an id
+ * that was not in the list read before the cancel (`before`, a set of ids, no
+ * clock). Otherwise "cleanup jobs running" or "the lost job ended", not red,
+ * and a later pass looks again. A cancel GitHub REFUSED is force-cancelled at
+ * once. After a force-cancel, wait and read again.
  * `{ended}`: the last read showed `completed`; `{failed}`: the run is not
  * ended and GitHub refused or ignored both calls with nothing left running;
  * neither: waiting on something (cleanup jobs, an unreadable run), the next
  * pass says.
  */
-export async function cancelAndConfirm(repo, id, { exec, sleep = defaultSleep, clock = defaultClock }) {
+export async function cancelAndConfirm(repo, id, { exec, sleep = defaultSleep, before = new Set(), wanted = [] }) {
   const base = `repos/${repo}/actions/runs/${id}`;
   const settle = async () => {
     await sleep(CANCEL_SETTLE_MS);
@@ -634,7 +638,6 @@ export async function cancelAndConfirm(repo, id, { exec, sleep = defaultSleep, c
       return String(after.id) !== String(id) ? "another run" : after.status === "completed" ? "completed" : String(after.status ?? "unknown");
     } catch { return null; }
   };
-  const postedAt = Math.floor(clock().getTime() / 1000) * 1000; // `created_at` has whole seconds: "at or after" must not miss the same second
   const refused = post(exec, `${base}/cancel`);
   let first;
   if (refused === null) {
@@ -643,8 +646,12 @@ export async function cancelAndConfirm(repo, id, { exec, sleep = defaultSleep, c
     if (first === null) return { line: "the cancel was accepted, but the run could not be read again; the next pass says whether it ended." };
     const jobs = readJobs(repo, id, { exec });
     if (jobs === null) return { line: `the cancel was accepted and the run still reads ${first}, and its jobs could not be read; nothing is force-cancelled on a guess, the next pass says.` };
-    const busy = jobs.filter((j) => j?.status === "in_progress" || !(Date.parse(j?.created_at ?? "") < postedAt)).map((j) => `\`${j?.name ?? "?"}\``);
-    if (busy.length > 0) return { line: `the cancel was accepted; cleanup jobs running (${busy.join(", ")}), so no force-cancel; a later pass looks again.` };
+    const names = (list) => list.map((j) => `\`${j?.name ?? "?"}\``).join(", ");
+    const busy = jobs.filter((j) => j?.status === "in_progress" || !before.has(j?.id));
+    if (busy.length > 0) return { line: `the cancel was accepted; cleanup jobs running (${names(busy)}), so no force-cancel; a later pass looks again.` };
+    // GitHub ignored the cancel only if the jobs it was asked about still read queued, with no conclusion.
+    const ended = wanted.filter((jid) => { const j = jobs.find((x) => x?.id === jid); return !j || j.status !== "queued" || Boolean(j.conclusion); });
+    if (wanted.length === 0 || ended.length > 0) return { line: `the cancel was accepted and the lost job no longer reads queued (${wanted.length === 0 ? "none named" : `job ${ended.join(", ")}`}), so the run is ending and nothing is force-cancelled; a later pass looks again.` };
   }
   const said = refused === null ? `the cancel was accepted, but the run still reads ${first} after ${CANCEL_SETTLE_MS / 1000} s with nothing running` : `the cancel was refused (${refused})`;
   const forceRefused = post(exec, `${base}/force-cancel`);
@@ -713,10 +720,11 @@ export async function cancelLost(repo, idsText, { exec, now, ghostIds = new Set(
   const cancelledSigners = [];
   for (const id of ids) {
     let run = null;
+    let facts = null;
     let decision;
     try {
       const first = ghJson([`repos/${repo}/actions/runs/${id}`], { exec });
-      const facts = readLostFacts(repo, id, { exec, now });
+      facts = readLostFacts(repo, id, { exec, now });
       // Immediately before the cancel: the run, again.
       run = ghJson([`repos/${repo}/actions/runs/${id}`], { exec });
       decision = String(run.id) !== id || String(first.id) !== id ? { lost: false, why: "GitHub answered with another run" }
@@ -733,7 +741,7 @@ export async function cancelLost(repo, idsText, { exec, now, ghostIds = new Set(
       continue;
     }
     const what = `${run.name ?? "run"} #${id}: ${decision.jobs.map((j) => `job \`${j.name}\` never got a runner (${hours(Math.round(j.minutes))})`).join(", ")}`;
-    const result = await cancelAndConfirm(repo, id, { exec, sleep, clock });
+    const result = await cancelAndConfirm(repo, id, { exec, sleep, before: new Set(facts.jobs.map((j) => j?.id)), wanted: wanted.get(id) });
     if (result.ended) {
       cancelled.push(id);
       if (run.path === SIGNER_PATH) cancelledSigners.push(id);

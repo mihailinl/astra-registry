@@ -1013,10 +1013,20 @@ jobs must still be `queued` with no runner and no step (a job a `queue: max`
 group has just released gets its runner within about a minute). It says
 "CANCELLED" only when the run reads `completed` five seconds after the cancel.
 A cancel is not a kill: the run's `always()` jobs (a heartbeat, a page, a state
-save) still run after it. While any job is in progress, or one began after the
-cancel, nothing is force-cancelled and the summary says "cleanup jobs running";
-a later pass looks again. A cancel GitHub refuses, or one that leaves the run
-standing with nothing running, gets one force-cancel. The summary marks the run `LOST` and says what
+save) still run after it. It force-cancels only when GitHub ignored the cancel:
+the jobs it was handed still read `queued` with no conclusion, no job is in
+progress, and no job has an id that was not in the list read before the cancel.
+Otherwise nothing is force-cancelled and the summary says "cleanup jobs running"
+or "the lost job no longer reads queued"; a later pass looks again. A cancel
+GitHub refuses gets one force-cancel at once.
+
+The workflow's concurrency is per job (it was one group for the whole run, and
+a newer watchdog run, which comes every few minutes, cancelled the older one
+with its `cancel-held` job in the middle of the two-minute wait: more than half
+of the runs ended that way on 2026-12-18). `watchdog`, `alert-state` and `alert`
+cancel in progress, so an `alerts` job that never got a runner is still ended by
+the next run; `alert-save` and `cancel-held` never do, so a save or a cancel in
+progress is never killed. The summary marks the run `LOST` and says what
 was done; the alarm is the ordinary `A_RUN_STALE` with the run's id. Nothing for
 a person to do unless the cancel is refused: the job then tries one
 force-cancel, and if that is refused too the summary names `gh run cancel <id>`,

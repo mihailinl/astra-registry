@@ -30,8 +30,8 @@
 # other check uses, and it can fail to start: the failure this workflow exists
 # for is a job in environment `alerts` that never gets a runner. If the verdict
 # lived in that job, the watchdog would hang the way the thing it watches did.
-# A cancelled run (the next watchdog run replaces an unfinished one) sends
-# nothing; the replacement says it.
+# A watchdog or alert job that a newer run cancelled sends nothing; the
+# replacement says it.
 #
 # **The heartbeat (fix No. 2).** The alert job posts receiver check
 # `run-watchdog` (bot/lib/alert-checks.mjs) after the alarm, like every other
@@ -76,18 +76,35 @@ permissions:
   actions: read
   contents: read
 
-# Replaces: a verdict from ten minutes ago is worth nothing next to a new one,
-# and the watchdog writes nothing and holds no key. This is the one workflow
-# where cancelling is the point: an `alerts` job that never gets a runner is
-# cancelled by the next run, which asks the question again.
-concurrency:
-  group: run-watchdog
-  cancel-in-progress: true
+# ── CONCURRENCY IS PER JOB, NOT PER WORKFLOW ───────────────────────────────
+#
+# This is the one workflow where cancelling is the point: a verdict from ten
+# minutes ago is worth nothing next to a new one, and an `alerts` job that never
+# gets a runner must be cancelled by the next run, which asks the question
+# again. It used to be one workflow-level group with `cancel-in-progress: true`,
+# and that cancelled the WHOLE old run, whatever it was doing: measured on
+# 2026-12-18, more than half of the watchdog runs ended cancelled by the next
+# one (the wakers fire every few minutes), so the `cancel-held` job, which waits
+# two minutes before it cancels a lost run, almost never reached its POST, and
+# an `alert-save` could be killed mid-save. Now each job has its own group:
+#
+#   watchdog      run-watchdog             cancels in progress (read-only, quick)
+#   alert-state   run-watchdog-alert-state cancels in progress
+#   alert         run-watchdog-alert       cancels in progress: the property above
+#   alert-save    run-watchdog-alert-save  never cancels one that is saving
+#   cancel-held   run-watchdog-cancel      never cancels one that is acting; one
+#                                          runs at a time, the newest waits
+#
+# A job of an older run that a newer one cancelled leaves that run alive, so the
+# jobs after it do not run on its missing outputs (see `alert`'s `if:`).
 
 jobs:
   watchdog:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    concurrency:
+      group: run-watchdog
+      cancel-in-progress: true
     permissions:
       actions: read
       contents: read
@@ -121,6 +138,9 @@ jobs:
   alert-state:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    concurrency:
+      group: run-watchdog-alert-state
+      cancel-in-progress: true
     permissions:
       contents: read
       id-token: none
@@ -153,9 +173,16 @@ jobs:
   # nothing.
   alert:
     needs: [watchdog, alert-state]
-    if: always() && !cancelled()
+    # `always()`: a red verdict job is what this reports. Not when either job it
+    # needs was cancelled (a newer run replaced it): the alarm would then go out
+    # on outputs that do not exist, as A_WATCHDOG_BLIND, and "a cancelled run
+    # sends nothing; the replacement says it".
+    if: always() && !cancelled() && needs.watchdog.result != 'cancelled' && needs.alert-state.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    concurrency:
+      group: run-watchdog-alert
+      cancel-in-progress: true
     environment: alerts
     permissions:
       contents: read
@@ -247,6 +274,11 @@ jobs:
     if: always() && needs.alert.outputs.state_changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # Never cancelled mid-save: a newer run's save waits (and replaces a still
+    # older one that has not started), so the state it writes is whole.
+    concurrency:
+      group: run-watchdog-alert-save
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: none
@@ -305,9 +337,10 @@ jobs:
   # be queued with no runner then (a job a `queue: max` group just released
   # gets one within about a minute). It says the run is cancelled only when it
   # reads completed afterwards. A cancel leaves `always()` jobs running (a
-  # heartbeat, a page, a state save): while any is running, or one began after
-  # the cancel, nothing is force-cancelled; a cancel GitHub refuses, or one
-  # that leaves nothing running and the run standing, gets one force-cancel.
+  # heartbeat, a page, a state save): while any job is running, or has an id
+  # that was not there before the cancel, or a job the watchdog saw no longer
+  # reads queued, nothing is force-cancelled; a cancel GitHub refuses, or one it
+  # ignored (the same jobs still queued, nothing new), gets one force-cancel.
   # For a Signer the same dispatch as above.
   #
   # The job takes from the watchdog job no more than candidate ids (digits,
@@ -319,6 +352,11 @@ jobs:
     # The lost step waits until two minutes after the watchdog read the jobs
     # (at most 150 s), then up to ten runs of 5 to 10 s each: well inside ten.
     timeout-minutes: 10
+    # One at a time, never killed mid-act by a newer run (that was the workflow
+    # group's doing); a newer run's job waits, and a still newer one replaces it.
+    concurrency:
+      group: run-watchdog-cancel
+      cancel-in-progress: false
     permissions:
       actions: write
       contents: read

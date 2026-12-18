@@ -175,7 +175,7 @@ test("the watchdog's own workflow: its triggers, permissions, timeout, concurren
   assert.deepEqual(cronsOf(src), ["*/10 * * * *"]);
   assert.match(src, /workflow_run:\n\s+workflows: \[[^\]]*\]\n\s+types: \[completed\]/);
   assert.match(src, /^permissions:\n  actions: read\n  contents: read\n/m);
-  assert.match(src, /concurrency:\n  group: run-watchdog\n  cancel-in-progress: true/);
+  assert.doesNotMatch(src, /^concurrency:/m, "no workflow-level group: it cancelled the whole old run, cancel-held included");
   const watched = /workflows: \[([^\]]*)\]/.exec(src)[1].split(",").map((s) => s.trim().replace(/^'|'$/g, ""));
   assert.ok(!watched.includes("Run watchdog"), "it must not wake itself");
   for (const name of watched) assert.ok(fs.readdirSync(path.join(ROOT, ".github", "workflows")).some((f) => new RegExp(`^name: ${name.replace(/[()]/g, "\\$&")}\\s*$`, "m").test(workflowFile(f))), `no workflow is named ${name}`);
@@ -1124,20 +1124,30 @@ test("S2: an always() cleanup job that appears after the cancel means no force-c
   assert.equal(c.code, 0);
   assert.match(c.text, /the cancel was accepted; cleanup jobs running \(`settled`\), so no force-cancel; a later pass looks again\./);
   assert.doesNotMatch(c.text, /CANCELLED/);
-  // A job created in the very second of the cancel is "at or after" it: created_at has no fraction of a second.
-  const sameSecond = lostWorld({ endsOn: "never", jobsAfter: [...lostJobs(), afterCancel("alert-save", { created_at: NOW.toISOString(), status: "completed" })] });
-  await cancelLost(sameSecond);
-  assert.deepEqual(sameSecond.posts, [CANCEL(LOST_ID)], "even a job already completed that began with the cancel");
+  // No clock: a job with an id that was not there before the cancel stops the force, whatever its created_at says.
+  const oldStamp = lostWorld({ endsOn: "never", jobsAfter: [...lostJobs(), afterCancel("alert-save", { id: 900000000002, status: "completed", conclusion: "success", created_at: ago(600) })] });
+  await cancelLost(oldStamp);
+  assert.deepEqual(oldStamp.posts, [CANCEL(LOST_ID)], "a new id is a new job, even one stamped long ago");
 });
 
-test("S2: a job created in the second of the cancel is after it, though created_at has no fraction", async () => {
-  // The cancel at 12:00:00.600; GitHub writes the cleanup job's created_at as 12:00:00Z.
-  const w = lostWorld({ endsOn: "never", jobsAfter: [...lostJobs(), afterCancel("settled", { created_at: NOW.toISOString().replace(".000", "") })] });
-  const out = await cancelAndConfirm("o/r", LOST_ID, { exec: w.exec, sleep: w.sleep, clock: () => new Date(NOW.getTime() + 600) });
-  assert.deepEqual(w.posts, [CANCEL(LOST_ID)]);
-  assert.match(out.line, /cleanup jobs running \(`settled`\)/);
-  assert.equal(out.ended, undefined);
-  assert.equal(out.failed, undefined);
+test("S2: cancelAndConfirm compares job ids before and after the cancel, and the jobs the watchdog saw", async () => {
+  const run = (jobsAfter, args) => {
+    const w = lostWorld({ endsOn: "never", jobsAfter });
+    return cancelAndConfirm("o/r", LOST_ID, { exec: w.exec, sleep: w.sleep, ...args }).then((out) => ({ w, out }));
+  };
+  const before = new Set(lostJobs().map((j) => j.id));
+  const forced = await run(lostJobs(), { before, wanted: [PUBLISH_JOB] });
+  assert.deepEqual(forced.w.posts, [CANCEL(LOST_ID), FORCE(LOST_ID)], "the same jobs, still queued: GitHub ignored the cancel");
+  const none = await run(lostJobs(), { before, wanted: [] });
+  assert.deepEqual(none.w.posts, [CANCEL(LOST_ID)], "no job named: nothing to compare, nothing forced");
+  assert.match(none.out.line, /none named/);
+  // A job that was already there (an `always()` one waiting for its turn) starts running: not ignored, not forced.
+  const waiting = { id: 900000000003, name: "alert-save", status: "queued", conclusion: null, runner_name: null, runner_id: null, steps: [], created_at: ago(600) };
+  const started = await run([...lostJobs(), { ...waiting, status: "in_progress", runner_name: "GitHub Actions 3", runner_id: 3, steps: [{}] }], { before: new Set([...before, waiting.id]), wanted: [PUBLISH_JOB] });
+  assert.deepEqual(started.w.posts, [CANCEL(LOST_ID)], "an old job id in progress means no force");
+  assert.match(started.out.line, /cleanup jobs running \(`alert-save`\)/);
+  const unknown = await run(lostJobs(), {});
+  assert.deepEqual(unknown.w.posts, [CANCEL(LOST_ID)], "no ids from before the cancel: every job is new");
 });
 
 test("S2: a job in progress means no force-cancel", async () => {
@@ -1226,4 +1236,62 @@ test("F1: the watchdog hands over the lost job ids and when it read them", async
   const oneMoved = lostWorld({ jobs: [...lostJobs(), { ...lostJobs()[2], id: PUBLISH_JOB + 1, name: "pages", status: "in_progress" }] });
   await cancelLost(oneMoved, `${LOST_ID}:${PUBLISH_JOB}+${PUBLISH_JOB + 1}`);
   assert.deepEqual(oneMoved.posts, [], "one of them started: nothing");
+});
+
+// ── review of 528c17a6: force only when GitHub ignored the cancel, by job ids ──
+
+test("S2: the job the watchdog saw now reads cancelled (or is gone): the run is ending, no force-cancel", async () => {
+  for (const [name, jobsAfter] of [
+    ["completed with a conclusion", lostJobs(18 * 60, { status: "completed", conclusion: "cancelled" })],
+    ["still reading queued but with a conclusion", lostJobs(18 * 60, { conclusion: "cancelled" })],
+    ["gone from the list", lostJobs().slice(0, 2)],
+  ]) {
+    const w = lostWorld({ endsOn: "never", jobsAfter });
+    const c = await cancelLost(w);
+    assert.deepEqual(w.posts, [CANCEL(LOST_ID)], name);
+    assert.equal(c.code, 0, name);
+    assert.match(c.text, new RegExp(`the cancel was accepted and the lost job no longer reads queued \\(job ${PUBLISH_JOB}\\), so the run is ending and nothing is force-cancelled`), name);
+    assert.doesNotMatch(c.text, /CANCELLED/, name);
+  }
+});
+
+test("S2: a new job id after the cancel means no force-cancel; the same ids, still queued, mean force", async () => {
+  const fresh = lostWorld({ endsOn: "never", jobsAfter: [...lostJobs(), afterCancel("settled", { id: PUBLISH_JOB + 77 })] });
+  await cancelLost(fresh);
+  assert.deepEqual(fresh.posts, [CANCEL(LOST_ID)]);
+  const ignored = lostWorld({ endsOn: "force", jobsAfter: lostJobs() });
+  const c = await cancelLost(ignored);
+  assert.deepEqual(ignored.posts.slice(0, 2), [CANCEL(LOST_ID), FORCE(LOST_ID)]);
+  assert.match(c.text, /with nothing running; the force-cancel was accepted/);
+});
+
+// The workflow's concurrency: per job, so a newer run cannot kill an old run's cancel-held or alert-save.
+function jobBlock(src, name) {
+  const heads = [...src.matchAll(/^  ([a-z-]+):\s*$/gm)].filter((m) => m.index > src.indexOf("\njobs:\n"));
+  const at = heads.findIndex((m) => m[1] === name);
+  assert.ok(at >= 0, `run-watchdog.yml has no job ${name}`);
+  return src.slice(heads[at].index, heads[at + 1]?.index);
+}
+
+test("concurrency is per job: watchdog and the alerts cancel in progress, alert-save and cancel-held never do, and no group is shared", () => {
+  const src = workflowFile("run-watchdog.yml");
+  assert.doesNotMatch(src, /^concurrency:/m);
+  const want = {
+    watchdog: ["run-watchdog", "true"],
+    "alert-state": ["run-watchdog-alert-state", "true"],
+    alert: ["run-watchdog-alert", "true"],
+    "alert-save": ["run-watchdog-alert-save", "false"],
+    "cancel-held": ["run-watchdog-cancel", "false"],
+  };
+  const groups = [];
+  for (const [job, [group, cancel]] of Object.entries(want)) {
+    const body = jobBlock(src, job);
+    assert.match(body, new RegExp(`\n    concurrency:\n      group: ${group}\n      cancel-in-progress: ${cancel}\n`), `${job}: group ${group}, cancel-in-progress ${cancel}`);
+    groups.push(group);
+  }
+  assert.equal(new Set(groups).size, groups.length, "one group per job: jobs of one run never cancel each other");
+  const alert = jobBlock(src, "alert");
+  assert.match(alert, /environment: alerts/);
+  assert.match(alert, /if: always\(\) && !cancelled\(\) && needs\.watchdog\.result != 'cancelled' && needs\.alert-state\.result != 'cancelled'/, "no alarm on the outputs of a job a newer run cancelled");
+  assert.match(jobBlock(src, "alert-save"), /needs: alert\n/);
 });
