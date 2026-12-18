@@ -534,7 +534,9 @@ export const PREPARED_SCHEMA = "astra.registry.signer-prepared/1";
 export const PREPARED_PLAN = "plan.json";
 export const PREPARED_INDEX = "index.json";
 export const PREPARED_ASSETS = "assets";
-const PREPARED_MEMBERS = ["failures", "notes", "ok", "schema", "serial", "source_commit"];
+// `alerts`: the prepare job's pages that are not carries (TRUST-51's RESTORED,
+// contract 6.52.0); the publish job pages them as it pages its own.
+const PREPARED_MEMBERS = ["alerts", "failures", "notes", "ok", "schema", "serial", "source_commit"];
 /** Bounds on what is read at all. The catalogue's own cap is policy/limits.json's, checked on the signed bytes. */
 export const PREPARED_PLAN_MAX_BYTES = 1024 * 1024;
 export const PREPARED_INDEX_MAX_BYTES = 4 * 1024 * 1024;
@@ -614,8 +616,8 @@ export function readTree(dir, { limit = Infinity } = {}) {
 
 /**
  * The prepare job's artifact, read as data: a catalogue gate in the shape
- * `planSigning` takes (`ok`, `failures`, `notes`, `candidate`, `assets`,
- * `serial`).
+ * `planSigning` takes (`ok`, `failures`, `notes`, `alerts`, `candidate`,
+ * `assets`, `serial`).
  *
  * Every way the artifact can be wrong is a failed gate, never a thrown error
  * and never a refused run: absent (the prepare job failed, or uploaded
@@ -631,7 +633,7 @@ export function readTree(dir, { limit = Infinity } = {}) {
  */
 export function readPrepared(dir, { sourceCommit }) {
   const refused = (why) => ({
-    ok: false, failures: [`the prepare job's artifact is refused: ${why}`], notes: [], candidate: null,
+    ok: false, failures: [`the prepare job's artifact is refused: ${why}`], notes: [], alerts: [], candidate: null,
     assets: new Map(), serial: null,
   });
   if (!dir || !fs.existsSync(dir)) return refused(`there is none at ${dir} (the prepare job failed or uploaded nothing)`);
@@ -655,6 +657,7 @@ export function readPrepared(dir, { sourceCommit }) {
   if (plan === null || typeof plan !== "object" || Array.isArray(plan) ||
       JSON.stringify(Object.keys(plan).sort()) !== JSON.stringify(PREPARED_MEMBERS) ||
       plan.schema !== PREPARED_SCHEMA || typeof plan.ok !== "boolean" || !lines(plan.failures) || !lines(plan.notes) ||
+      !lines(plan.alerts) ||
       !(Number.isSafeInteger(plan.serial) && plan.serial >= 0) || !/^[0-9a-f]{40}$/.test(String(plan.source_commit))) {
     return refused(`${PREPARED_PLAN} is not ${PREPARED_SCHEMA}: exactly {${PREPARED_MEMBERS.join(", ")}}`);
   }
@@ -663,12 +666,13 @@ export function readPrepared(dir, { sourceCommit }) {
       "Index-Source-Commit is the run's own commit, or it is not signed)");
   }
   const notes = plan.notes.map(inertLine);
+  const alerts = plan.alerts.map(inertLine);
   if (!plan.ok) {
     if (files[PREPARED_INDEX] || Object.keys(files).some((r) => ASSET_PATH_RE.test(r))) {
       return refused("its plan says the catalogue failed its gates, and it carries a catalogue anyway");
     }
     const failures = plan.failures.map(inertLine);
-    return { ok: false, failures: failures.length ? failures : ["the prepare job says the catalogue failed and names no reason"], notes, candidate: null, assets: new Map(), serial: plan.serial };
+    return { ok: false, failures: failures.length ? failures : ["the prepare job says the catalogue failed and names no reason"], notes, alerts, candidate: null, assets: new Map(), serial: plan.serial };
   }
   if (!files[PREPARED_INDEX]) return refused(`its plan says the catalogue passed, and it has no ${PREPARED_INDEX}`);
   if (files[PREPARED_INDEX].length > PREPARED_INDEX_MAX_BYTES) return refused(`${PREPARED_INDEX} passes ${PREPARED_INDEX_MAX_BYTES} bytes`);
@@ -699,7 +703,7 @@ export function readPrepared(dir, { sourceCommit }) {
     if (!named.has(at)) return refused(`it carries ${inertLine(rel)}, which the catalogue does not name`);
     assets.set(at, bytes);
   }
-  return { ok: true, failures: [], notes, candidate, assets, serial: plan.serial };
+  return { ok: true, failures: [], notes, alerts, candidate, assets, serial: plan.serial };
 }
 
 /** How deep a prepared catalogue may nest. The generator's deepest path is a handful of levels. */
@@ -879,7 +883,8 @@ export function planSigning({
   } catch (e) {
     gates.index = {
       ok: false, failures: [`the prepared catalogue could not be judged (${inertLine(e?.message ?? e)})`],
-      notes: (catalogue?.notes ?? []).map(inertLine), candidate: null, assets: new Map(), serial: serials.index,
+      notes: (catalogue?.notes ?? []).map(inertLine), alerts: Array.isArray(catalogue?.alerts) ? catalogue.alerts : [],
+      candidate: null, assets: new Map(), serial: serials.index,
     };
     indexDecision = decideIndex(gates.index);
   }
@@ -896,7 +901,9 @@ export function planSigning({
     }),
   };
 
-  const alerts = [];
+  // The catalogue gate's own pages first (TRUST-51's RESTORED: the run
+  // publishes, and somebody has to look), then one per carry.
+  const alerts = (gates.index.alerts ?? []).map(inertLine);
   const refusals = [];
   for (const result of Object.values(documents)) {
     if (result.decision === "carry") alerts.push(carryAlert(result));

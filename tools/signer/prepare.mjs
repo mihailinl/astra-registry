@@ -69,6 +69,7 @@ export function writePrepared(dir, { sourceCommit, gate }) {
     ok,
     failures: ok ? [] : (gate.failures.length ? gate.failures : ["the catalogue was not built"]),
     notes: gate.notes,
+    alerts: gate.alerts ?? [],
   };
   fs.writeFileSync(path.join(dir, PREPARED_PLAN), `${JSON.stringify(plan, null, 2)}\n`);
   if (!ok) return plan;

@@ -68,7 +68,7 @@ test("the prepare job's artifact reads back as the catalogue it wrote, and only 
   const dir = artifact();
   assert.deepEqual(fs.readdirSync(dir).sort(), ["assets", "index.json", "plan.json"]);
   const plan = JSON.parse(fs.readFileSync(path.join(dir, "plan.json"), "utf8"));
-  assert.deepEqual(Object.keys(plan).sort(), ["failures", "notes", "ok", "schema", "serial", "source_commit"]);
+  assert.deepEqual(Object.keys(plan).sort(), ["alerts", "failures", "notes", "ok", "schema", "serial", "source_commit"]);
   assert.equal(plan.schema, PREPARED_SCHEMA);
   const read = readPrepared(dir, { sourceCommit: SHA });
   assert.equal(read.ok, true, read.failures.join("; "));
@@ -88,6 +88,17 @@ test("the prepare job's artifact reads back as the catalogue it wrote, and only 
   assert.deepEqual(fs.readdirSync(failed), ["plan.json"]);
   const r = readPrepared(failed, { sourceCommit: SHA });
   assert.deepEqual([r.ok, r.failures], [false, ["the catalogue does not generate: boom"]]);
+});
+
+test("the prepare job's pages cross the artifact, inert, whether the catalogue passed or failed (TRUST-51's RESTORED)", () => {
+  const page = "RESTORED dice-roller 1.0.0: main lists other bytes\n::error::x";
+  const passed = readPrepared(artifact({ alerts: [page] }), { sourceCommit: SHA });
+  assert.equal(passed.ok, true, passed.failures.join("; "));
+  assert.deepEqual(passed.alerts, ["RESTORED dice-roller 1.0.0: main lists other bytes : :error: :x"]);
+  const failed = readPrepared(artifact({ ok: false, failures: ["x"], candidate: null, assets: new Map(), alerts: [page] }), { sourceCommit: SHA });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.alerts.length, 1);
+  assert.deepEqual(readPrepared(artifact(), { sourceCommit: SHA }).alerts, []);
 });
 
 test("every way an artifact can be wrong is a refused catalogue, never a thrown error", () => {
@@ -123,10 +134,12 @@ test("every way an artifact can be wrong is a refused catalogue, never a thrown 
   }), /neither a regular file nor a directory/);
   assert.match(refusedFor((d) => fs.rmSync(path.join(d, "plan.json"))), /no plan\.json/);
   assert.match(refusedFor((d) => write(d, "plan.json", "not json")), /plan\.json is not JSON/);
-  assert.match(refusedFor((d) => plan(d, (p) => { p.list = []; })), /exactly \{failures, notes, ok, schema, serial, source_commit\}/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.list = []; })), /exactly \{alerts, failures, notes, ok, schema, serial, source_commit\}/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.schema = "astra.registry.signer-prepared/2"; })), /is not astra\.registry\.signer-prepared\/1/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.serial = -1; })), /is not astra/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.notes = [5]; })), /is not astra/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.alerts = [5]; })), /is not astra/);
+  assert.match(refusedFor((d) => plan(d, (p) => { delete p.alerts; })), /exactly \{alerts, failures/);
   assert.match(refusedFor((d) => write(d, "plan.json", " ".repeat(1024 * 1024 + 1))), /passes/);
   assert.match(refusedFor((d) => fs.rmSync(path.join(d, "index.json"))), /has no index\.json/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.ok = false; })), /carries a catalogue anyway/);
