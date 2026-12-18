@@ -17,7 +17,9 @@
 #     bound?
 #
 # RED means a person looks: docs/RUNBOOK.md, "A run that hangs". The verdict is
-# on the run's summary page.
+# on the run's summary page. One kind of stale run needs no person: when a job
+# of the run never got a runner for 30 minutes (and none of its jobs is in
+# progress), the `cancel-held` job below cancels the run itself.
 #
 # ── WHY THE VERDICT JOB IS NOT THE ALARM ────────────────────────────────────
 #
@@ -28,8 +30,8 @@
 # other check uses, and it can fail to start: the failure this workflow exists
 # for is a job in environment `alerts` that never gets a runner. If the verdict
 # lived in that job, the watchdog would hang the way the thing it watches did.
-# A cancelled run (the next watchdog run replaces an unfinished one) sends
-# nothing; the replacement says it.
+# A watchdog or alert job that a newer run cancelled sends nothing; the
+# replacement says it.
 #
 # **The heartbeat (fix No. 2).** The alert job posts receiver check
 # `run-watchdog` (bot/lib/alert-checks.mjs) after the alarm, like every other
@@ -50,10 +52,23 @@ on:
   # wakers are the workflows that finish often; their completion is a free
   # wake-up. The names are display names (`name:` in each file), and this
   # workflow is deliberately not in the list: it would wake itself.
+  #
+  # **Only wakers that are never themselves woken by `workflow_run`**
+  # (bot/tests/run-watchdog.test.mjs holds it). A `workflow_run` run whose
+  # triggering run was a `workflow_run` run gets "Cache mode: read" (measured
+  # 2026-12-15: every such run-watchdog run read-only; those woken by an
+  # ingest or moderation dispatch, and Detectors woken the same way, write),
+  # so its `alert-save` cannot save the alarm state. Signer, Moderation coverage
+  # and Registry index were wakers, and they are woken by `workflow_run`. Their
+  # runs came last in each burst and cancelled (cancel-in-progress) the runs
+  # that could save. From 2026-12-15 10:31Z no run saved, so the state kept a
+  # 24-hour-old `last_sent` and the alarm repeated on every run. The
+  # 99 cancelled Signer runs each woke the watchdog too. Ingest and moderation
+  # are dispatched every few minutes, so they still wake it often.
   schedule:
     - cron: '*/10 * * * *'
   workflow_run:
-    workflows: ['Plugins ingest', 'Plugins moderation', 'Operator', 'Signer', 'Moderation coverage', 'Registry index (unsigned check)']
+    workflows: ['Plugins ingest', 'Plugins moderation', 'Operator']
     types: [completed]
   workflow_dispatch:
 
@@ -61,26 +76,53 @@ permissions:
   actions: read
   contents: read
 
-# Replaces: a verdict from ten minutes ago is worth nothing next to a new one,
-# and the watchdog writes nothing and holds no key. This is the one workflow
-# where cancelling is the point: an `alerts` job that never gets a runner is
-# cancelled by the next run, which asks the question again.
-concurrency:
-  group: run-watchdog
-  cancel-in-progress: true
+# ── CONCURRENCY IS PER JOB, NOT PER WORKFLOW ───────────────────────────────
+#
+# This is the one workflow where cancelling is the point: a verdict from ten
+# minutes ago is worth nothing next to a new one, and an `alerts` job that never
+# gets a runner must be cancelled by the next run, which asks the question
+# again. It used to be one workflow-level group with `cancel-in-progress: true`,
+# and that cancelled the WHOLE old run, whatever it was doing: measured on
+# 2026-12-18, more than half of the watchdog runs ended cancelled by the next
+# one (the wakers fire every few minutes), so the `cancel-held` job, which waits
+# two minutes before it cancels a lost run, almost never reached its POST, and
+# an `alert-save` could be killed mid-save. Now each job has its own group:
+#
+#   watchdog      run-watchdog             cancels in progress (read-only, quick)
+#   alert-state   run-watchdog-alert-state cancels in progress
+#   alert         run-watchdog-alert       cancels in progress: the property above
+#   alert-save    run-watchdog-alert-save  never cancels one that is saving
+#   cancel-held   run-watchdog-cancel      never cancels one that is acting; one
+#                                          runs at a time, the newest waits
+#
+# A job of an older run that a newer one cancelled leaves that run alive, so the
+# jobs after it do not run on its missing outputs (see `alert`'s `if:`).
 
 jobs:
   watchdog:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    concurrency:
+      group: run-watchdog
+      cancel-in-progress: true
     permissions:
       actions: read
       contents: read
     outputs:
       status: ${{ steps.verdict.outputs.status }}
       codes: ${{ steps.verdict.outputs.codes }}
+      ids: ${{ steps.verdict.outputs.ids }}
+      held: ${{ steps.verdict.outputs.held }}
+      lost: ${{ steps.verdict.outputs.lost }}
+      read_at: ${{ steps.verdict.outputs.read_at }}
+    # Every step has a timeout below the job's. A job that runs out its own
+    # `timeout-minutes` reads `cancelled`, and `alert` does not report a job that
+    # reads `cancelled` (a newer run replaced it); a step that hangs past its own
+    # fails the step, and the job ends `failure`, which `alert` reports as
+    # A_WATCHDOG_BLIND.
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -89,12 +131,14 @@ jobs:
             tools/run-watchdog-data.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        timeout-minutes: 1
         with:
           node-version: '22'
       # The tool's exit code IS the job's: 1 when anything is stale or silent,
       # 2 when it could not ask. Both are red here, and both go to the alarm.
       - name: The verdict
         id: verdict
+        timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
         run: node tools/run-watchdog.mjs
@@ -102,13 +146,19 @@ jobs:
   alert-state:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    concurrency:
+      group: run-watchdog-alert-state
+      cancel-in-progress: true
     permissions:
       contents: read
       id-token: none
     outputs:
       state: ${{ steps.state.outputs.state }}
+    # Step timeouts below the job's, for the reason given at `watchdog`: a hang
+    # must read `failure`, never `cancelled`.
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -120,10 +170,12 @@ jobs:
             tools/lib/ids.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        timeout-minutes: 1
         with:
           node-version: '22'
       - uses: ./.github/actions/alert-state
         id: state
+        timeout-minutes: 4
         with:
           mode: restore
           key: run-watchdog-alert
@@ -134,9 +186,16 @@ jobs:
   # nothing.
   alert:
     needs: [watchdog, alert-state]
-    if: always() && !cancelled()
+    # `always()`: a red verdict job is what this reports. Not when either job it
+    # needs was cancelled (a newer run replaced it): the alarm would then go out
+    # on outputs that do not exist, as A_WATCHDOG_BLIND, and "a cancelled run
+    # sends nothing; the replacement says it".
+    if: always() && !cancelled() && needs.watchdog.result != 'cancelled' && needs.alert-state.result != 'cancelled'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    concurrency:
+      group: run-watchdog-alert
+      cancel-in-progress: true
     environment: alerts
     permissions:
       contents: read
@@ -168,16 +227,31 @@ jobs:
           node-version: '22'
       # From the verdict job's OUTPUTS, never an artifact. When the verdict job
       # could not ask at all (no outputs), that is red with its own code.
+      #
+      # The run ids go in as `ids`, because the alarm state is keyed by (check,
+      # code, id): without them the pair `A_RUN_STALE|` stood red from 11-23 for
+      # a ghost, and Signer 49413588128, held from 2026-12-14 22:53Z, was "the
+      # same red" and paged nothing new. Digits only, checked here; a list that
+      # is not one is dropped with a warning and the codes still page.
       - name: The verdict this run reached
         env:
           STATUS: ${{ needs.watchdog.outputs.status || 'red' }}
           CODES: ${{ needs.watchdog.outputs.codes }}
+          IDS: ${{ needs.watchdog.outputs.ids }}
         run: |
           set -euo pipefail
           codes=""
+          ids=""
           if [ "$STATUS" = red ]; then
             [ -n "$CODES" ] || CODES="A_WATCHDOG_BLIND"
             for c in ${CODES//,/ }; do codes="${codes:+$codes,}\"$c\""; done
+            if [ -n "$IDS" ]; then
+              if [[ "$IDS" =~ ^[0-9]{1,20}(,[0-9]{1,20}){0,39}$ ]]; then
+                for i in ${IDS//,/ }; do ids="${ids:+$ids,}\"$i\""; done
+              else
+                echo "::warning::the watchdog's ids output is not up to 40 comma-separated run ids; the alarm goes out without them"
+              fi
+            fi
           fi
           cat > verdict.json <<JSON
           {
@@ -185,17 +259,26 @@ jobs:
             "check": "run-watchdog",
             "status": "$STATUS",
             "codes": [$codes],
+            "ids": [$ids],
             "run": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           }
           JSON
           if [ -z "$codes" ]; then
             grep -v '"codes": \[\]' verdict.json > verdict.tmp && mv verdict.tmp verdict.json
           fi
+          if [ -z "$ids" ]; then
+            grep -v '"ids": \[\]' verdict.json > verdict.tmp && mv verdict.tmp verdict.json
+          fi
           cat verdict.json
+      # A run woken by a run that was itself woken by `workflow_run` cannot
+      # save the state (see `on:`). The wakers above make that never happen;
+      # if it does, such a run still pages a first red or a new run id, and
+      # leaves the 24-hour repeat and "resolved" to a run that can save.
       - uses: ./.github/actions/alert
         id: alarm
         with:
           state: ${{ needs.alert-state.outputs.state }}
+          state-saves: ${{ !(github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_run') }}
           verdict: verdict.json
           check: run-watchdog
 
@@ -204,6 +287,11 @@ jobs:
     if: always() && needs.alert.outputs.state_changed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # Never cancelled mid-save: a newer run's save waits (and replaces a still
+    # older one that has not started), so the state it writes is whole.
+    concurrency:
+      group: run-watchdog-alert-save
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: none
@@ -227,3 +315,111 @@ jobs:
           mode: save
           key: run-watchdog-alert
           state: ${{ needs.alert.outputs.next_state }}
+
+  # The only job that may cancel anything, in two steps (A_SIGNER_GATE_HELD, and
+  # a run whose job never got a runner).
+  #
+  # **A Signer the TRUST-31 gate will never release.**
+  # Signer run 49413588128 (1b0bbe01) waited on environment `publish` from
+  # 2026-12-14 22:53Z: the gate App approves only a commit whose root the owner
+  # acknowledged, and sends nothing otherwise, by contract. After the owner
+  # acknowledged a later root, 1b0bbe01's could never be, and sign.yml's
+  # `cancel-in-progress: false` let the run hold the slot: 99 later Signer runs
+  # cancelled before starting, nothing signed for 17 hours.
+  #
+  # The first step cancels such a run, and only when every condition holds again
+  # here (tools/run-watchdog.mjs `cancelDecision`): still waiting on
+  # `publish`, a sign.yml run, older than `gate_held_minutes`, its commit's
+  # verdict `root_acknowledged: false`, main's head another commit whose
+  # verdict is `root_acknowledged: true`. The held run can never receive the
+  # key, and the replacement at main will be approved. After a cancel, when no
+  # other Signer run is on its way, it dispatches sign.yml on main, so signing
+  # resumes now and not at the next cron.
+  #
+  # **A run whose job GitHub never gave a runner.**
+  # Signer run 50102488474 (2026-12-17 16:33Z): the gate approved its `publish`
+  # job, and GitHub never started it. Job `queued`, no runner, no step, for 18
+  # hours; 15 later Signer runs cancelled behind it. The held rule cannot take
+  # it (its root IS acknowledged), so the second step cancels it, in every
+  # workflow, when `lostDecision` still says so here: the run is queued,
+  # in progress or waiting, and neither it nor a job has changed for 30
+  # minutes; a job `queued` has had no runner and no step; no job of the run is
+  # in progress; no deployment waits for an answer. Nothing was ever on a
+  # runner, so no step is interrupted and no key was handed out. It waits until
+  # two minutes after the watchdog read the jobs, and the same jobs must still
+  # be queued with no runner then (a job a `queue: max` group just released
+  # gets one within about a minute). It says the run is cancelled only when it
+  # reads completed afterwards. A cancel leaves `always()` jobs running (a
+  # heartbeat, a page, a state save): while any job is running, or has an id
+  # that was not there before the cancel, or a job the watchdog saw no longer
+  # reads queued, nothing is force-cancelled; a cancel GitHub refuses, or one it
+  # ignored (the same jobs still queued, nothing new), gets one force-cancel.
+  # For a Signer the same dispatch as above.
+  #
+  # The job takes from the watchdog job no more than candidate ids (digits,
+  # checked here) and reads everything else again itself.
+  cancel-held:
+    needs: watchdog
+    if: always() && !cancelled() && (needs.watchdog.outputs.held != '' || needs.watchdog.outputs.lost != '')
+    runs-on: ubuntu-24.04
+    # The lost step waits until two minutes after the watchdog read the jobs
+    # (at most 150 s), then up to ten runs of at most 30 s each (5 s, 20 s more,
+    # a force-cancel's 5 s): 7.5 minutes at the very worst, inside ten.
+    timeout-minutes: 10
+    # One at a time, never killed mid-act by a newer run (that was the workflow
+    # group's doing); a newer run's job waits, and a still newer one replaces it.
+    concurrency:
+      group: run-watchdog-cancel
+      cancel-in-progress: false
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/run-watchdog.mjs
+            tools/run-watchdog-data.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Cancel a Signer the gate will never release, when every condition still holds
+        if: needs.watchdog.outputs.held != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HELD: ${{ needs.watchdog.outputs.held }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$HELD" =~ ^[0-9]{1,20}(,[0-9]{1,20}){0,9}$ ]]; then
+            echo "::error::the watchdog's held output is not up to 10 comma-separated run ids; nothing is cancelled"
+            exit 1
+          fi
+          node tools/run-watchdog.mjs --cancel-held "$HELD"
+      # Its own step, run even when the one above failed: a refused cancel of a
+      # held Signer is no reason to leave a lost run standing. GITHUB_RUN_ID is
+      # this run's, which the tool never cancels. The candidates are
+      # `<run id>:<job id>+<job id>` pairs and the read time an ISO UTC time,
+      # both checked here and again by the tool; the tool waits until two
+      # minutes after that read and cancels only when the same jobs are still
+      # queued with no runner and no step.
+      - name: Cancel a run whose job never got a runner, when it still has not
+        if: ${{ !cancelled() && needs.watchdog.outputs.lost != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOST: ${{ needs.watchdog.outputs.lost }}
+          READ_AT: ${{ needs.watchdog.outputs.read_at }}
+        run: |
+          set -euo pipefail
+          pair='[0-9]{1,20}:[0-9]{1,20}(\+[0-9]{1,20}){0,4}'
+          if ! [[ "$LOST" =~ ^$pair(,$pair){0,9}$ ]]; then
+            echo "::error::the watchdog's lost output is not up to 10 comma-separated run:job pairs; nothing is cancelled"
+            exit 1
+          fi
+          if ! [[ "$READ_AT" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?Z$ ]]; then
+            echo "::error::the watchdog's read_at output is not an ISO UTC time; nothing is cancelled"
+            exit 1
+          fi
+          node tools/run-watchdog.mjs --cancel-lost "$LOST" --read-at "$READ_AT"

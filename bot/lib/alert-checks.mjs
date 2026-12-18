@@ -532,8 +532,9 @@ export const CHECKS = [
     armed_at: null,
     signals: ["success"],
     // The alarms only the owner can act on (bot/alert.mjs `ownerCodes`): a run
-    // GitHub will not end, a bot workflow that stopped succeeding.
-    owner_codes: ["A_RUN_STALE", "A_WORKFLOW_SILENT"],
+    // GitHub will not end, a bot workflow that stopped succeeding, a Signer
+    // the TRUST-31 gate will not release (acknowledge the root, or cancel it).
+    owner_codes: ["A_RUN_STALE", "A_WORKFLOW_SILENT", "A_SIGNER_GATE_HELD"],
   },
   // ── the four the plugins service posts to ──────────────────────────────────
   //

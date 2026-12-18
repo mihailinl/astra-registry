@@ -970,7 +970,11 @@ a healthy running run can report `queued`, and a young one is fine.
 
 **What the watchdog says.** `.github/workflows/run-watchdog.yml` runs every ten
 minutes and after each of the frequent workflows (GitHub delivers this
-repository's crons only every few hours, so the wakers matter). Its summary
+repository's crons only every few hours, so the wakers matter). A waker
+must not itself be woken by `workflow_run`. A run woken that way gets a
+read-only Actions cache and cannot save the alarm state. On 2026-12-15 that
+made the same alarm repeat on every run from 10:31Z, so Signer, Moderation
+coverage and Registry index are no longer wakers. Its summary
 page lists each stale run with its age, each workflow with no successful run
 inside its bound (`tools/run-watchdog-data.mjs`: 16 h ingest and moderation, 12 h
 coverage, signer, detectors and the index, 36 h served-set and the daily ones),
@@ -993,6 +997,50 @@ a force-cancel), it is a ghost: do not retry; add its id to `ghosts` in
 `tools/run-watchdog-data.mjs` so it is reported once and not as stale, and ask
 support to purge it. For the six known ghosts (37655506182, 39698520903,
 39698355160, 42066476714, 42066736817, 42066989559) nothing is to be done.
+
+**A run whose job never got a runner (LOST).** Signer run 50102488474
+(2026-12-17 16:33Z): the gate approved its `publish` job and GitHub never
+started it (queued, no runner, no step, 18 hours), and 15 later Signer runs were
+cancelled behind it. The held rule could not take it (its root IS acknowledged).
+The watchdog now cancels such a run itself, in every workflow: when a job has
+been `queued` for 30 minutes with no runner and no step (a job `waiting` is on a
+protection rule, which the held path owns), the run itself has not been updated
+for 30 minutes, no job of the run is in progress, and no deployment waits for an
+answer, its `cancel-held` job cancels the run (after reading all of it again),
+and a Signer is dispatched on main when none is on its way. Before it cancels
+it waits until two minutes after the watchdog job read the jobs, and the same
+jobs must still be `queued` with no runner and no step (a job a `queue: max`
+group has just released gets its runner within about a minute). It says
+"CANCELLED" only when the run reads `completed`, five seconds after the cancel
+or twenty seconds after that (a slow cancel is not an ignored one).
+A cancel is not a kill: the run's `always()` jobs (a heartbeat, a page, a state
+save) still run after it. It force-cancels only when GitHub ignored the cancel,
+at both of those looks: the jobs it was handed still read `queued` with no
+conclusion, no job is in progress, and no job has an id that was not in the
+list read before the cancel.
+Otherwise nothing is force-cancelled and the summary says "cleanup jobs running"
+or "the lost job no longer reads queued"; a later pass looks again. A cancel
+GitHub refuses gets one force-cancel at once.
+
+The workflow's concurrency is per job (it was one group for the whole run, and
+a newer watchdog run, which comes every few minutes, cancelled the older one
+with its `cancel-held` job in the middle of the two-minute wait: more than half
+of the runs ended that way on 2026-12-18). `watchdog`, `alert-state` and `alert`
+cancel in progress, so an `alerts` job that never got a runner is still ended by
+the next run; `alert-save` and `cancel-held` never do, so a save or a cancel in
+progress is never killed. The summary marks the run `LOST` and says what
+was done; the alarm is the ordinary `A_RUN_STALE` with the run's id. Nothing for
+a person to do unless the cancel is refused: the job then tries one
+force-cancel, and if that is refused too the summary names `gh run cancel <id>`,
+and the ghost rule above applies. The same goes for a ghost row with
+`cancel_tried: false` in `tools/run-watchdog-data.mjs` (nobody has asked GitHub
+yet) that has a job with no runner: it is cancelled the same way, and pages
+nothing, since a ghost is never stale. If GitHub refuses the cancel and the
+force-cancel, the `cancel-held` job is red and a person sets that row's
+`cancel_tried` to `true`; from then on it is a known ghost and is left alone.
+The five 2026-12-07 incident rows have no jobs at all, so they never qualify:
+for them the summary keeps the old advice, `gh run cancel <id>` for each, then
+drop the row.
 
 **Ingest and moderation hold no workflow-level group (since fix No. 2).** In
 `Plugins ingest` and `Plugins moderation` only the job that pushes to `main`
@@ -1030,6 +1078,32 @@ runs can each alert for the same decision. `Signer` keeps its workflow-level gro
 cancels it; the watchdog is how somebody finds out in 30 minutes instead of
 five days.
 
+**A Signer held by the TRUST-31 gate (`A_SIGNER_GATE_HELD`).** sign.yml's
+`publish` environment has a custom deployment protection rule, the
+`astra-trust-31-gate` App of the plugins service. It approves a run only when
+`GET https://api.minice.ai/plugins/v1/trust31/verdict?sha=<commit>` says
+`root_acknowledged: true`, and otherwise sends nothing, by contract. So a
+Signer run at a commit whose root is not the acknowledged one waits on
+`publish` for ever and holds the Signer's group: Signer run 49413588128
+(1b0bbe01) waited from 2026-12-14 22:53Z after the owner acknowledged a later
+root (#546 with #539), 99 later Signer runs were cancelled before starting,
+and nothing was signed for 17 hours. The watchdog names such a run once its
+`publish` job has waited 20 minutes (`gate_held_minutes`; time spent queued
+behind another Signer run does not count): which run, its commit, that commit's verdict and
+main's head verdict as read, and what was done. It is reported under this code
+only, not also as stale. Its `cancel-held` job then cancels the run itself, and
+only when everything holds when checked again just before the cancel: the run
+still waits on `publish`, it is a sign.yml run whose `publish` job has waited
+more than 20 minutes, its
+commit's verdict is `root_acknowledged: false`, and main's head is another
+commit whose verdict is `root_acknowledged: true`. That is safe because the
+held run can never receive the key, and the next Signer run, at main, will be
+approved. If no other Signer run is on its way after the cancel, the job
+dispatches sign.yml on main itself. When a read fails or any condition is false, it only alarms, and the
+summary says why it did not cancel. Then the owner either acknowledges the
+held commit's root on the site, which lets the gate approve the run, or ends
+it with `gh run cancel <id>`, so the next Signer run takes main.
+
 ### 7.14 The owner's quiet chat
 
 The alarm group carries everything (160 to 206 messages a day in the week to
@@ -1038,7 +1112,7 @@ the `owner_codes` of their check's row in `bot/lib/alert-checks.mjs`:
 
 | check | codes | the owner's act |
 |---|---|---|
-| `run-watchdog` | `A_RUN_STALE`, `A_WORKFLOW_SILENT` | a run GitHub will not end; a bot workflow that stopped succeeding |
+| `run-watchdog` | `A_RUN_STALE`, `A_WORKFLOW_SILENT`, `A_SIGNER_GATE_HELD` | a run GitHub will not end; a bot workflow that stopped succeeding; a Signer the TRUST-31 gate will not release (acknowledge the root, or cancel the run) |
 | `served-set` | `ROLL_45_TRUST_EXPIRES_SOON`, `ROLL_45_INDEX_KEY_EXPIRES_SOON` | the root ceremony |
 | `poll-and-sweep` | `BOT_92_SHADOW_RUNS` | acknowledge the tree on the site: the service answered `claim` in shadow 3 ingest runs in a row |
 
