@@ -1007,9 +1007,16 @@ been `queued` for 30 minutes with no runner and no step (a job `waiting` is on a
 protection rule, which the held path owns), the run itself has not been updated
 for 30 minutes, no job of the run is in progress, and no deployment waits for an
 answer, its `cancel-held` job cancels the run (after reading all of it again),
-and a Signer is dispatched on main when none is on its way. It says "CANCELLED"
-only when the run reads `completed` five seconds after the cancel; otherwise it
-force-cancels once. The summary marks the run `LOST` and says what
+and a Signer is dispatched on main when none is on its way. Before it cancels
+it waits until two minutes after the watchdog job read the jobs, and the same
+jobs must still be `queued` with no runner and no step (a job a `queue: max`
+group has just released gets its runner within about a minute). It says
+"CANCELLED" only when the run reads `completed` five seconds after the cancel.
+A cancel is not a kill: the run's `always()` jobs (a heartbeat, a page, a state
+save) still run after it. While any job is in progress, or one began after the
+cancel, nothing is force-cancelled and the summary says "cleanup jobs running";
+a later pass looks again. A cancel GitHub refuses, or one that leaves the run
+standing with nothing running, gets one force-cancel. The summary marks the run `LOST` and says what
 was done; the alarm is the ordinary `A_RUN_STALE` with the run's id. Nothing for
 a person to do unless the cancel is refused: the job then tries one
 force-cancel, and if that is refused too the summary names `gh run cancel <id>`,

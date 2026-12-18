@@ -19,7 +19,7 @@ import test from "node:test";
 import { alertDecision } from "../alert.mjs";
 import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
-  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, CANCEL_SETTLE_MS, LOST_JOB_MINUTES, lostDecision, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
+  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, cancelAndConfirm, CANCEL_SETTLE_MS, ISO_UTC_RE, LOST_JOB_MINUTES, LOST_RELEASE_GRACE_MS, lostDecision, parseLostCandidates, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
   render, runAgeMinutes, silent, UNFINISHED, ghostIdSets,
 } from "../../tools/run-watchdog.mjs";
 
@@ -121,10 +121,10 @@ test("main, against a fake gh: a stale run is red and says so in the summary and
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "wd-"));
   const summary = path.join(dir, "summary.md"), output = path.join(dir, "out.txt");
   let printed = "";
-  const code = await main([], { GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec, now: NOW, write: (s) => { printed += s; } });
+  const code = await main([], { GITHUB_STEP_SUMMARY: summary, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec, now: NOW, clock: () => NOW, write: (s) => { printed += s; } });
   assert.equal(code, 1);
   assert.match(fs.readFileSync(summary, "utf8"), /1 STALE run\(s\)/);
-  assert.equal(fs.readFileSync(output, "utf8"), "status=red\ncodes=A_RUN_STALE\nids=42\nheld=\nlost=\n");
+  assert.equal(fs.readFileSync(output, "utf8"), `status=red\ncodes=A_RUN_STALE\nids=42\nheld=\nlost=\nread_at=${NOW.toISOString()}\n`);
   assert.equal(printed, fs.readFileSync(summary, "utf8"));
   assert.equal(calls.filter((u) => u.includes("/actions/runs?status=")).length, UNFINISHED.length);
   assert.ok(calls.every((u) => u.startsWith("repos/o/r/")), "asks the repository it runs in");
@@ -280,6 +280,8 @@ function world(over = {}) {
     afterFails: false, // once a cancel or force-cancel was accepted, reading the run fails
     jobs: undefined, // the run's jobs as the API lists them; two jobs, `publish` waiting, when unset
     jobsTotal: undefined, // total_count of that list
+    jobsAfter: undefined, // the jobs once a cancel was accepted (cleanup jobs appear), when set
+    afterJobsFail: false, // once a cancel was accepted, reading the jobs fails
     jobCreated: undefined, // the `publish` job's created_at; the run's created_at when unset
     jobsFail: false,
     signerRuns: [], // other sign.yml runs, as {id, status}
@@ -311,7 +313,8 @@ function world(over = {}) {
       return JSON.stringify(w.environments.map((name) => ({ environment: { name }, wait_timer: 0, reviewers: [] })));
     }
     if (/\/actions\/runs\/[0-9]+\/jobs\?per_page=100$/.test(url)) {
-      if (w.jobsFail) throw new Error("HTTP 502");
+      if (w.jobsFail || (posted && w.afterJobsFail)) throw new Error("HTTP 502");
+      if (posted && w.jobsAfter) return JSON.stringify({ total_count: w.jobsAfter.length, jobs: w.jobsAfter });
       if (w.jobs) return JSON.stringify({ total_count: w.jobsTotal ?? w.jobs.length, jobs: w.jobs });
       return JSON.stringify({ total_count: 2, jobs: [{ name: "alert-state", created_at: w.run.created_at }, { name: "publish", status: "waiting", created_at: w.jobCreated ?? w.run.created_at }] });
     }
@@ -356,7 +359,7 @@ async function watch(w, data) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "wd-held-"));
   const output = path.join(dir, "out.txt");
   let printed = "";
-  const code = await main([], { GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; }, data });
+  const code = await main([], { GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; }, data, clock: () => NOW });
   const out = Object.fromEntries(fs.readFileSync(output, "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
   return { code, out, text: printed };
 }
@@ -650,10 +653,12 @@ const updatedAfter = (min) => new Date(Date.parse(ago(min)) + 2000).toISOString(
 const LOST_SHA = "d1c34d905a7d4040330bb7aa0c0aa607deeff8bb";
 
 /** The jobs of 50102488474 as the API listed them: two finished, `publish` queued for good. */
+const PUBLISH_JOB = 154477498559;
+const LOST_PAIR = `${LOST_ID}:${PUBLISH_JOB}`; // what the watchdog hands cancel-held
 const lostJobs = (minutes = 18 * 60, over = {}) => [
-  { name: "export-alert-state", status: "completed", conclusion: "success", runner_id: 1000865604, runner_name: "GitHub Actions 1000865604", steps: Array(7).fill({}), created_at: ago(minutes) },
-  { name: "alert-state", status: "completed", conclusion: "success", runner_id: 1000865605, runner_name: "GitHub Actions 1000865605", steps: Array(7).fill({}), created_at: ago(minutes) },
-  { name: "publish", status: "queued", conclusion: null, runner_id: null, runner_name: null, steps: [], created_at: ago(minutes), started_at: ago(minutes), ...over },
+  { id: 154477497854, name: "export-alert-state", status: "completed", conclusion: "success", runner_id: 1000865604, runner_name: "GitHub Actions 1000865604", steps: Array(7).fill({}), created_at: ago(minutes) },
+  { id: 154477498133, name: "alert-state", status: "completed", conclusion: "success", runner_id: 1000865605, runner_name: "GitHub Actions 1000865605", steps: Array(7).fill({}), created_at: ago(minutes) },
+  { id: PUBLISH_JOB, name: "publish", status: "queued", conclusion: null, runner_id: null, runner_name: null, steps: [], created_at: ago(minutes), started_at: ago(minutes), ...over },
 ];
 
 /** Signer run 50102488474: queued, approved by the gate (nothing pending), 18 hours with no runner. */
@@ -667,9 +672,10 @@ function lostWorld(over = {}) {
   });
 }
 
-async function cancelLost(w, ids = String(LOST_ID), env = {}, data) {
+/** `readAt`: when the watchdog job read the jobs; three minutes ago unless said, so no grace wait; null: no `--read-at` at all. */
+async function cancelLost(w, ids = LOST_PAIR, env = {}, data, readAt = ago(3)) {
   let printed = "";
-  const code = await main(["--cancel-lost", ids], { GITHUB_REPOSITORY: "o/r", ...env }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; }, data, sleep: w.sleep });
+  const code = await main(["--cancel-lost", ids, ...(readAt === null ? [] : ["--read-at", readAt])], { GITHUB_REPOSITORY: "o/r", ...env }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; }, data, sleep: w.sleep, clock: () => NOW });
   return { code, text: printed };
 }
 
@@ -683,7 +689,7 @@ test("lost: 50102488474's shape (approved, queued, no runner, no step, 18 h) is 
   assert.equal(out.codes, "A_RUN_STALE", "the existing code, so the alarm stays as it was");
   assert.equal(out.ids, String(LOST_ID), "with its id, so a new lost run pages at once");
   assert.equal(out.held, "");
-  assert.equal(out.lost, String(LOST_ID));
+  assert.equal(out.lost, LOST_PAIR);
   assert.match(text, /1 STALE run\(s\)/);
   assert.ok(text.includes(`Signer #${LOST_ID} (workflow_run): queued for 18 h`));
   assert.match(text, /LOST: job `publish` queued for 18 h with no runner and no step; no job is in progress and no deployment waits for an answer/);
@@ -717,7 +723,7 @@ test("lost: a Signer already on its way is left alone, and a run of another work
 test("lost: the rule is for every workflow the watchdog watches, not only Signer", async () => {
   const w = lostWorld({ run: { ...lostWorld().run, path: ".github/workflows/moderation-coverage.yml", name: "Moderation coverage", status: "in_progress" } });
   const { out, text } = await watch(w);
-  assert.equal(out.lost, String(LOST_ID), "`check` succeeded, `alert` never got a runner: the 2026-11-05 shape");
+  assert.equal(out.lost, LOST_PAIR, "`check` succeeded, `alert` never got a runner: the 2026-11-05 shape");
   assert.match(text, /LOST: job `publish`/);
 });
 
@@ -742,8 +748,8 @@ test("lost: a job that has waited 29 minutes is not lost, 30 is", async () => {
   const c = await cancelLost(young);
   assert.deepEqual(young.posts, []);
   assert.match(c.text, /not cancelled: no job has waited 30 min or more with no runner and no step/);
-  assert.equal((await watch(lostWorld({ run, jobs: lostJobs(30) }))).out.lost, String(LOST_ID));
-  assert.equal((await watch(lostWorld({ run, jobs: lostJobs(31) }))).out.lost, String(LOST_ID));
+  assert.equal((await watch(lostWorld({ run, jobs: lostJobs(30) }))).out.lost, LOST_PAIR);
+  assert.equal((await watch(lostWorld({ run, jobs: lostJobs(31) }))).out.lost, LOST_PAIR);
 });
 
 test("lost: a job with a runner, a step, or fields that are not as GitHub states them is not lost", () => {
@@ -817,14 +823,14 @@ test("lost: a cancel GitHub refuses is followed by one force-cancel, and both ou
 
 test("lost: this watchdog run and a known ghost are never cancelled", async () => {
   const self = lostWorld();
-  const s = await cancelLost(self, String(LOST_ID), { GITHUB_RUN_ID: String(LOST_ID) });
+  const s = await cancelLost(self, LOST_PAIR, { GITHUB_RUN_ID: String(LOST_ID) });
   assert.deepEqual(self.posts, []);
   assert.match(s.text, /not cancelled: it is this watchdog run/);
   const watching = await main([], { GITHUB_RUN_ID: String(LOST_ID), GITHUB_REPOSITORY: "o/r" }, { exec: lostWorld().exec, fetch: lostWorld().fetch, now: NOW, write: () => {} });
   assert.equal(watching, 0, "not even judged by the verdict");
   const ghostId = data.ghosts[0].id;
   const ghost = lostWorld({ run: { ...lostWorld().run, id: ghostId } });
-  const g = await cancelLost(ghost, String(ghostId));
+  const g = await cancelLost(ghost, `${ghostId}:${PUBLISH_JOB}`);
   assert.deepEqual(ghost.posts, []);
   assert.match(g.text, /not cancelled: it is a known ghost/);
   const v = await watch(ghost);
@@ -846,14 +852,24 @@ test("lost: a run that changed since the watchdog looked is not cancelled", asyn
   }
 });
 
-test("lost: candidates that are not 1 to 10 run ids are not looked at", async () => {
-  for (const ids of ["", "1;2", "1,,2", "x", Array.from({ length: MAX_CANCEL_CANDIDATES + 1 }, (_, i) => i + 1).join(",")]) {
+test("lost: candidates that are not 1 to 10 run:job pairs, or a bad read time, are not looked at", async () => {
+  const eleven = Array.from({ length: MAX_CANCEL_CANDIDATES + 1 }, (_, i) => `${i + 1}:${i + 100}`).join(",");
+  for (const ids of ["", "1;2", "1,,2", "x", "1", "1:", "1:2:3", "1:2+", "1:2+3+4+5+6+7", `${LOST_ID}`, "1:2,1:3", eleven]) {
     const w = lostWorld();
     const { text } = await cancelLost(w, ids);
     assert.deepEqual(w.posts, []);
     assert.deepEqual(w.calls, [], `nothing read for ${JSON.stringify(ids)}`);
     assert.match(text, /Nothing looked at/);
   }
+  for (const readAt of [null, "", "2026-11-10", "2026-11-10T12:00:00+00:00", "2026-11-10 12:00:00Z", `${ago(3)}; x`, ago(-10)]) {
+    const w = lostWorld();
+    const { text } = await cancelLost(w, LOST_PAIR, {}, undefined, readAt);
+    assert.deepEqual(w.posts, [], String(readAt));
+    assert.deepEqual(w.calls, [], `nothing read for the read time ${String(readAt)}`);
+    assert.match(text, /Nothing looked at/);
+  }
+  assert.deepEqual([...parseLostCandidates("1:2+3,4:5")], [["1", [2, 3]], ["4", [5]]]);
+  assert.equal(ISO_UTC_RE.test(NOW.toISOString()), true);
 });
 
 test("lostDecision is the only judge, and says the first condition that fails", () => {
@@ -898,14 +914,21 @@ test("lost: the cancel-held job has a second step for it, with the same limits",
   const src = workflowFile("run-watchdog.yml");
   const job = /\n  cancel-held:\n([\s\S]*)$/.exec(src)[1];
   assert.match(job, /if: always\(\) && !cancelled\(\) && \(needs\.watchdog\.outputs\.held != '' \|\| needs\.watchdog\.outputs\.lost != ''\)/);
-  assert.match(job, /node tools\/run-watchdog\.mjs --cancel-lost "\$LOST"/);
+  assert.match(job, /node tools\/run-watchdog\.mjs --cancel-lost "\$LOST" --read-at "\$READ_AT"/);
   assert.match(job, /LOST: \$\{\{ needs\.watchdog\.outputs\.lost \}\}/);
+  assert.match(job, /READ_AT: \$\{\{ needs\.watchdog\.outputs\.read_at \}\}/);
+  assert.match(job, /pair='\[0-9\]\{1,20\}:\[0-9\]\{1,20\}\(\\\+\[0-9\]\{1,20\}\)\{0,4\}'/, "run:job+job pairs, digits only, up to five jobs");
+  assert.match(job, /\^\$pair\(,\$pair\)\{0,9\}\$/, "up to ten pairs");
+  assert.match(job, /\^\[0-9\]\{4\}-\[0-9\]\{2\}-\[0-9\]\{2\}T\[0-9\]\{2\}:\[0-9\]\{2\}:\[0-9\]\{2\}\(\\\.\[0-9\]\{1,3\}\)\?Z\$/, "the read time is an ISO UTC time, nothing else");
+  assert.match(job, /timeout-minutes: 10/, "the two-minute grace and up to ten runs fit");
   assert.match(job, /if: needs\.watchdog\.outputs\.held != ''/, "the held step runs only for a held candidate");
   assert.match(job, /if: \$\{\{ !cancelled\(\) && needs\.watchdog\.outputs\.lost != '' \}\}/, "the lost step runs even when the held step failed");
-  assert.equal([...job.matchAll(/\^\[0-9\]\{1,20\}\(,\[0-9\]\{1,20\}\)\{0,9\}\$/g)].length, 2, "both ids lists are checked as digits, up to ten");
+  assert.equal([...job.matchAll(/\^\[0-9\]\{1,20\}\(,\[0-9\]\{1,20\}\)\{0,9\}\$/g)].length, 1, "the held ids are checked as digits, up to ten");
   assert.doesNotMatch(job, /environment:|secrets\./);
   assert.equal(src.match(/actions: write/g).length, 1, "still one job, and only it, writes to actions");
-  assert.match(/\n  watchdog:\n([\s\S]*?)\n  alert-state:/.exec(src)[1], /lost: \$\{\{ steps\.verdict\.outputs\.lost \}\}/);
+  const verdict = /\n  watchdog:\n([\s\S]*?)\n  alert-state:/.exec(src)[1];
+  assert.match(verdict, /lost: \$\{\{ steps\.verdict\.outputs\.lost \}\}/);
+  assert.match(verdict, /read_at: \$\{\{ steps\.verdict\.outputs\.read_at \}\}/);
 });
 
 // ── a ghost row nobody has asked GitHub to cancel is cancelled when it is lost ──
@@ -928,11 +951,11 @@ test("untried ghost: a lost one is no new page, is handed to cancel-held, and is
   assert.equal(v.code, 0, "a ghost is never stale: nothing new to page");
   assert.equal(v.out.codes, "");
   assert.equal(v.out.ids, "");
-  assert.equal(v.out.lost, String(LOST_ID));
+  assert.equal(v.out.lost, LOST_PAIR);
   assert.match(v.text, new RegExp(`Stuck and never cancelled, LOST \\(no job has a runner\\): Signer #${LOST_ID}\\. This run's \`cancel-held\` job cancels them`));
   assert.match(v.text, /a person sets the row's `cancel_tried` to `true`/);
   assert.doesNotMatch(v.text, /Known ghosts/);
-  const c = await cancelLost(w, String(LOST_ID), {}, data);
+  const c = await cancelLost(w, LOST_PAIR, {}, data);
   assert.equal(c.code, 0);
   assert.deepEqual(w.posts, [CANCEL(LOST_ID), DISPATCH]);
   assert.match(c.text, /CANCELLED/);
@@ -941,11 +964,11 @@ test("untried ghost: a lost one is no new page, is handed to cancel-held, and is
 test("untried ghost: a refused cancel is force-cancelled once, and when both are refused the summary says to flip the row", async () => {
   const data = withGhosts([ROW({ cancel_tried: false })]);
   const w = lostWorld({ postFails: true, forceFails: true });
-  const c = await cancelLost(w, String(LOST_ID), {}, data);
+  const c = await cancelLost(w, LOST_PAIR, {}, data);
   assert.deepEqual(w.posts, [CANCEL(LOST_ID), FORCE(LOST_ID)]);
   assert.equal(c.code, 1, "red until a person flips the row");
   assert.match(c.text, /the force-cancel was refused too .*a person sets this ghost row's `cancel_tried` to `true` in tools\/run-watchdog-data\.mjs/);
-  const plain = await cancelLost(lostWorld({ postFails: true, forceFails: true }), String(LOST_ID), {}, withGhosts([]));
+  const plain = await cancelLost(lostWorld({ postFails: true, forceFails: true }), LOST_PAIR, {}, withGhosts([]));
   assert.doesNotMatch(plain.text, /ghost row's/, "a run that is no ghost row is told as before");
   assert.match(plain.text, /adds its id to `ghosts`/);
 });
@@ -959,7 +982,7 @@ test("tried ghost: a row GitHub refused (cancel_tried true, or no field) is neve
     assert.equal(v.code, 0);
     assert.match(v.text, new RegExp(`Known ghosts \\(GitHub will neither cancel nor delete them, nothing to do\\): Signer #${LOST_ID}`));
     assert.ok(!w.calls.some((u) => u.includes("/jobs?")), "its jobs are not even read");
-    const c = await cancelLost(w, String(LOST_ID), {}, data);
+    const c = await cancelLost(w, LOST_PAIR, {}, data);
     assert.deepEqual(w.posts, []);
     assert.match(c.text, /not cancelled: it is a known ghost/);
   }
@@ -971,7 +994,7 @@ test("untried ghost: one that is not lost (a job in progress) keeps the old word
   const v = await watch(w, data);
   assert.equal(v.out.lost, "");
   assert.match(v.text, /Stuck and not cancelled yet \(nobody has asked GitHub, and the watchdog cancels only a run with a job that never got a runner, so a run with no jobs is the owner's: `gh run cancel <id>`/);
-  const c = await cancelLost(w, String(LOST_ID), {}, data);
+  const c = await cancelLost(w, LOST_PAIR, {}, data);
   assert.deepEqual(w.posts, []);
   assert.match(c.text, /is in progress/);
 });
@@ -993,7 +1016,7 @@ test("untried ghost: after the stale lost runs, so a ghost never takes a real ru
   const out = Object.fromEntries(fs.readFileSync(output, "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
   assert.equal(code, 1, "the two stale runs are red");
   assert.equal(out.ids, "61000000001,61000000002", "the ghost is not alarmed");
-  assert.equal(out.lost, `61000000001,61000000002,${LOST_ID}`, "stale first, then the untried ghost");
+  assert.equal(out.lost, `61000000001:${PUBLISH_JOB},61000000002:${PUBLISH_JOB},${LOST_PAIR}`, "stale first, then the untried ghost");
 });
 
 // ── review of 837b87c8: F1 updated_at, F2 waiting jobs, F3 confirm the end, F5 no jobs ──
@@ -1001,7 +1024,7 @@ test("untried ghost: after the stale lost runs, so a ghost never takes a real ru
 test("F1: a run updated less than 30 minutes ago is not lost, even when its job is old; 50102488474's own two-second update is", async () => {
   const w = lostWorld();
   assert.equal(Date.parse(w.run.updated_at) - Date.parse(w.run.created_at), 2000, "the fixture is the real run's shape");
-  assert.equal((await watch(w)).out.lost, String(LOST_ID));
+  assert.equal((await watch(w)).out.lost, LOST_PAIR);
   for (const [name, updated_at, why] of [
     ["updated 10 minutes ago (a `queue: max` group advanced)", ago(10), /it was updated less than 30 min ago/],
     ["updated 29 minutes ago", ago(29), /it was updated less than 30 min ago/],
@@ -1050,7 +1073,7 @@ test("F3: an accepted cancel that leaves the run standing is force-cancelled onc
   const c = await cancelLost(w);
   assert.deepEqual(w.posts, [CANCEL(LOST_ID), FORCE(LOST_ID), DISPATCH]);
   assert.deepEqual(w.slept, [5000, 5000]);
-  assert.match(c.text, /the cancel was accepted, but the run still reads queued after 5 s; the force-cancel was accepted and the run reads completed: CANCELLED\./);
+  assert.match(c.text, /the cancel was accepted, but the run still reads queued after 5 s with nothing running; the force-cancel was accepted and the run reads completed: CANCELLED\./);
   assert.equal(c.code, 0);
 });
 
@@ -1081,10 +1104,126 @@ test("F5: an untried ghost row with no jobs at all is never lost and keeps the `
   assert.equal(v.code, 0);
   assert.match(v.text, /Stuck and not cancelled yet \(nobody has asked GitHub, and the watchdog cancels only a run with a job that never got a runner, so a run with no jobs is the owner's: `gh run cancel <id>` for each, then drops its row\): Signer #50102488474\./);
   assert.doesNotMatch(v.text, /LOST/);
-  const c = await cancelLost(w, String(LOST_ID), {}, data);
+  const c = await cancelLost(w, LOST_PAIR, {}, data);
   assert.deepEqual(w.posts, []);
   assert.match(c.text, /no job has waited 30 min or more/);
   const src = fs.readFileSync(path.join(ROOT, "tools", "run-watchdog-data.mjs"), "utf8");
   assert.match(src, /These five have NO jobs at all/);
   assert.match(fs.readFileSync(path.join(ROOT, "docs", "RUNBOOK.md"), "utf8"), /The five 2026-12-07 incident rows have no jobs at all, so they never qualify/);
+});
+
+// ── review of ee8358a3: S2 never force-cancel cleanup jobs; F1 wait, then the same job ──
+
+const afterCancel = (name, over = {}) => ({ id: 900000000001, name, status: "queued", conclusion: null, runner_id: null, runner_name: null, steps: [], created_at: new Date(NOW.getTime() + 3000).toISOString(), ...over });
+
+test("S2: an always() cleanup job that appears after the cancel means no force-cancel, and it is not red", async () => {
+  // plugins-moderation's `settled`, an `*-alert-save`: they run after a cancel, and the run stays standing meanwhile.
+  const w = lostWorld({ endsOn: "never", jobsAfter: [...lostJobs(), afterCancel("settled")] });
+  const c = await cancelLost(w);
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID)], "no force-cancel, no dispatch");
+  assert.equal(c.code, 0);
+  assert.match(c.text, /the cancel was accepted; cleanup jobs running \(`settled`\), so no force-cancel; a later pass looks again\./);
+  assert.doesNotMatch(c.text, /CANCELLED/);
+  // A job created in the very second of the cancel is "at or after" it: created_at has no fraction of a second.
+  const sameSecond = lostWorld({ endsOn: "never", jobsAfter: [...lostJobs(), afterCancel("alert-save", { created_at: NOW.toISOString(), status: "completed" })] });
+  await cancelLost(sameSecond);
+  assert.deepEqual(sameSecond.posts, [CANCEL(LOST_ID)], "even a job already completed that began with the cancel");
+});
+
+test("S2: a job created in the second of the cancel is after it, though created_at has no fraction", async () => {
+  // The cancel at 12:00:00.600; GitHub writes the cleanup job's created_at as 12:00:00Z.
+  const w = lostWorld({ endsOn: "never", jobsAfter: [...lostJobs(), afterCancel("settled", { created_at: NOW.toISOString().replace(".000", "") })] });
+  const out = await cancelAndConfirm("o/r", LOST_ID, { exec: w.exec, sleep: w.sleep, clock: () => new Date(NOW.getTime() + 600) });
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID)]);
+  assert.match(out.line, /cleanup jobs running \(`settled`\)/);
+  assert.equal(out.ended, undefined);
+  assert.equal(out.failed, undefined);
+});
+
+test("S2: a job in progress means no force-cancel", async () => {
+  const w = lostWorld({ endsOn: "never", jobsAfter: [...lostJobs(), afterCancel("alert-save", { status: "in_progress", runner_name: "GitHub Actions 5", runner_id: 5, steps: [{}], created_at: ago(2) })] });
+  const c = await cancelLost(w);
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID)]);
+  assert.equal(c.code, 0);
+  assert.match(c.text, /cleanup jobs running \(`alert-save`\)/);
+  // The next pass: a job in progress is not lost, only alarmed.
+  const next = await watch(lostWorld({ jobs: [...lostJobs(), afterCancel("alert-save", { status: "in_progress", created_at: ago(2) })] }));
+  assert.equal(next.out.lost, "");
+  assert.equal(next.out.codes, "A_RUN_STALE");
+});
+
+test("S2: nothing running, nothing new, and the run still standing is force-cancelled, once", async () => {
+  const w = lostWorld({ endsOn: "force", jobsAfter: lostJobs(), signerRuns: [{ id: LOST_ID, status: "queued" }] });
+  const c = await cancelLost(w);
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID), FORCE(LOST_ID), DISPATCH]);
+  assert.match(c.text, /the cancel was accepted, but the run still reads queued after 5 s with nothing running; the force-cancel was accepted and the run reads completed: CANCELLED\./);
+  const stuck = lostWorld({ endsOn: "never", jobsAfter: lostJobs() });
+  const s = await cancelLost(stuck);
+  assert.deepEqual(stuck.posts, [CANCEL(LOST_ID), FORCE(LOST_ID)]);
+  assert.equal(s.code, 1);
+});
+
+test("S2: a refused cancel is force-cancelled at once; jobs that cannot be read mean no force-cancel", async () => {
+  const refused = lostWorld({ postFails: true, endsOn: "force" });
+  await cancelLost(refused);
+  assert.deepEqual(refused.posts.slice(0, 2), [CANCEL(LOST_ID), FORCE(LOST_ID)]);
+  const blind = lostWorld({ endsOn: "never", afterJobsFail: true });
+  const c = await cancelLost(blind);
+  assert.deepEqual(blind.posts, [CANCEL(LOST_ID)]);
+  assert.equal(c.code, 0);
+  assert.match(c.text, /its jobs could not be read; nothing is force-cancelled on a guess/);
+});
+
+test("F1: cancel-held waits until two minutes after the watchdog read, once, and not at all when they have passed", async () => {
+  assert.equal(LOST_RELEASE_GRACE_MS, 120_000);
+  const w = lostWorld();
+  const c = await cancelLost(w, LOST_PAIR, {}, undefined, ago(0.5)); // read 30 s ago
+  assert.deepEqual(w.slept, [90_000, 5000], "the grace first, then the settle after the cancel");
+  assert.match(c.text, /Waited 90 s so that two minutes passed since the watchdog read these jobs/);
+  assert.deepEqual(w.posts[0], CANCEL(LOST_ID));
+  const fresh = lostWorld();
+  await cancelLost(fresh, LOST_PAIR, {}, undefined, new Date(NOW.getTime() - 1000).toISOString());
+  assert.equal(fresh.slept[0], 119_000);
+  const old = lostWorld();
+  await cancelLost(old, LOST_PAIR, {}, undefined, ago(2));
+  assert.deepEqual(old.slept, [5000], "exactly two minutes: nothing to wait for");
+  const grace = lostWorld();
+  await cancelLost(grace, LOST_PAIR, {}, undefined, ago(60));
+  assert.deepEqual(grace.slept, [5000]);
+});
+
+test("F1: the job the watchdog saw is picked up in between: nothing is cancelled", async () => {
+  // A `queue: max` group released it, and a runner took it within the minute.
+  const picked = lostWorld({ jobs: lostJobs(18 * 60, { status: "in_progress", runner_name: "GitHub Actions 5", runner_id: 5, steps: [{ name: "Set up job" }], started_at: ago(0.5) }) });
+  const a = await cancelLost(picked);
+  assert.deepEqual(picked.posts, []);
+  assert.match(a.text, /not cancelled: job `publish` is in progress/);
+  // Its runner is assigned but it still reads queued: no longer "no runner".
+  const assigned = lostWorld({ jobs: lostJobs(18 * 60, { runner_id: 5, runner_name: "GitHub Actions 5" }) });
+  await cancelLost(assigned);
+  assert.deepEqual(assigned.posts, []);
+  // The job the watchdog named is gone, and another one waits in its place: not the same job.
+  const replaced = lostWorld({ jobs: lostJobs(18 * 60, { id: PUBLISH_JOB + 1 }) });
+  const b = await cancelLost(replaced);
+  assert.deepEqual(replaced.posts, []);
+  assert.match(b.text, new RegExp(`not cancelled: job ${PUBLISH_JOB} was queued with no runner and no step when the watchdog read it, and is not now`));
+  // The same job, still queued: cancelled.
+  const same = lostWorld();
+  await cancelLost(same);
+  assert.deepEqual(same.posts.slice(0, 1), [CANCEL(LOST_ID)]);
+});
+
+test("F1: the watchdog hands over the lost job ids and when it read them", async () => {
+  const { out } = await watch(lostWorld());
+  assert.equal(out.lost, `${LOST_ID}:${PUBLISH_JOB}`);
+  assert.equal(out.read_at, NOW.toISOString());
+  assert.match(out.read_at, ISO_UTC_RE);
+  const two = await watch(lostWorld({ jobs: [...lostJobs(), { ...lostJobs()[2], id: PUBLISH_JOB + 1, name: "pages" }] }));
+  assert.equal(two.out.lost, `${LOST_ID}:${PUBLISH_JOB}+${PUBLISH_JOB + 1}`, "every lost job of the run, up to five");
+  const cancelled = lostWorld({ jobs: [...lostJobs(), { ...lostJobs()[2], id: PUBLISH_JOB + 1, name: "pages" }], signerRuns: [{ id: LOST_ID, status: "queued" }] });
+  await cancelLost(cancelled, `${LOST_ID}:${PUBLISH_JOB}+${PUBLISH_JOB + 1}`);
+  assert.deepEqual(cancelled.posts[0], CANCEL(LOST_ID), "both still queued: cancelled");
+  const oneMoved = lostWorld({ jobs: [...lostJobs(), { ...lostJobs()[2], id: PUBLISH_JOB + 1, name: "pages", status: "in_progress" }] });
+  await cancelLost(oneMoved, `${LOST_ID}:${PUBLISH_JOB}+${PUBLISH_JOB + 1}`);
+  assert.deepEqual(oneMoved.posts, [], "one of them started: nothing");
 });
