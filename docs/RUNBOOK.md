@@ -1011,11 +1011,13 @@ and a Signer is dispatched on main when none is on its way. Before it cancels
 it waits until two minutes after the watchdog job read the jobs, and the same
 jobs must still be `queued` with no runner and no step (a job a `queue: max`
 group has just released gets its runner within about a minute). It says
-"CANCELLED" only when the run reads `completed` five seconds after the cancel.
+"CANCELLED" only when the run reads `completed`, five seconds after the cancel
+or twenty seconds after that (a slow cancel is not an ignored one).
 A cancel is not a kill: the run's `always()` jobs (a heartbeat, a page, a state
-save) still run after it. It force-cancels only when GitHub ignored the cancel:
-the jobs it was handed still read `queued` with no conclusion, no job is in
-progress, and no job has an id that was not in the list read before the cancel.
+save) still run after it. It force-cancels only when GitHub ignored the cancel,
+at both of those looks: the jobs it was handed still read `queued` with no
+conclusion, no job is in progress, and no job has an id that was not in the
+list read before the cancel.
 Otherwise nothing is force-cancelled and the summary says "cleanup jobs running"
 or "the lost job no longer reads queued"; a later pass looks again. A cancel
 GitHub refuses gets one force-cancel at once.

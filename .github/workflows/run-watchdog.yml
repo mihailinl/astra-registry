@@ -115,8 +115,14 @@ jobs:
       held: ${{ steps.verdict.outputs.held }}
       lost: ${{ steps.verdict.outputs.lost }}
       read_at: ${{ steps.verdict.outputs.read_at }}
+    # Every step has a timeout below the job's. A job that runs out its own
+    # `timeout-minutes` reads `cancelled`, and `alert` does not report a job that
+    # reads `cancelled` (a newer run replaced it); a step that hangs past its own
+    # fails the step, and the job ends `failure`, which `alert` reports as
+    # A_WATCHDOG_BLIND.
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -125,12 +131,14 @@ jobs:
             tools/run-watchdog-data.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        timeout-minutes: 1
         with:
           node-version: '22'
       # The tool's exit code IS the job's: 1 when anything is stale or silent,
       # 2 when it could not ask. Both are red here, and both go to the alarm.
       - name: The verdict
         id: verdict
+        timeout-minutes: 4
         env:
           GH_TOKEN: ${{ github.token }}
         run: node tools/run-watchdog.mjs
@@ -146,8 +154,11 @@ jobs:
       id-token: none
     outputs:
       state: ${{ steps.state.outputs.state }}
+    # Step timeouts below the job's, for the reason given at `watchdog`: a hang
+    # must read `failure`, never `cancelled`.
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -159,10 +170,12 @@ jobs:
             tools/lib/ids.mjs
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        timeout-minutes: 1
         with:
           node-version: '22'
       - uses: ./.github/actions/alert-state
         id: state
+        timeout-minutes: 4
         with:
           mode: restore
           key: run-watchdog-alert
@@ -350,7 +363,8 @@ jobs:
     if: always() && !cancelled() && (needs.watchdog.outputs.held != '' || needs.watchdog.outputs.lost != '')
     runs-on: ubuntu-24.04
     # The lost step waits until two minutes after the watchdog read the jobs
-    # (at most 150 s), then up to ten runs of 5 to 10 s each: well inside ten.
+    # (at most 150 s), then up to ten runs of at most 30 s each (5 s, 20 s more,
+    # a force-cancel's 5 s): 7.5 minutes at the very worst, inside ten.
     timeout-minutes: 10
     # One at a time, never killed mid-act by a newer run (that was the workflow
     # group's doing); a newer run's job waits, and a still newer one replaces it.

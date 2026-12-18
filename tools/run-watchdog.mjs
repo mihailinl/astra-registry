@@ -607,18 +607,22 @@ function post(exec, path) {
   } catch (e) { return String(e?.message ?? e).split("\n")[0].slice(0, 120); }
 }
 
-/** How long a cancel is given before the run is read again (`cancelAndConfirm`). */
+/** How long a cancel is given before the run is read again, and then how much longer (`cancelAndConfirm`). */
 export const CANCEL_SETTLE_MS = 5000;
+export const CANCEL_SETTLE_LONG_MS = 20_000;
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const defaultClock = () => new Date();
 
 /**
  * Cancel a run, and say it ended only when it did: POST the cancel, wait
- * `CANCEL_SETTLE_MS`, read the run once. A cancel is not a kill: jobs with
+ * `CANCEL_SETTLE_MS`, read the run, and when it still stands wait
+ * `CANCEL_SETTLE_LONG_MS` more and read it again (a cancel that takes twenty
+ * seconds is slow, not ignored). A cancel is not a kill: jobs with
  * `always()` (a heartbeat, a page, an alert-state save) still run after it, and
  * the run stays `in_progress` for as long as they do. So a run that is not
- * `completed` is force-cancelled only when GitHub ignored the cancel: its jobs
- * are read again and every job the watchdog saw lost (`wanted`) still reads
+ * `completed` is force-cancelled only when GitHub ignored the cancel: after
+ * each wait its jobs are read again, and only if after BOTH waits every job the
+ * watchdog saw lost (`wanted`) still reads
  * `queued` with no conclusion, no job is `in_progress`, and no job has an id
  * that was not in the list read before the cancel (`before`, a set of ids, no
  * clock). Otherwise "cleanup jobs running" or "the lost job ended", not red,
@@ -631,8 +635,8 @@ const defaultClock = () => new Date();
  */
 export async function cancelAndConfirm(repo, id, { exec, sleep = defaultSleep, before = new Set(), wanted = [] }) {
   const base = `repos/${repo}/actions/runs/${id}`;
-  const settle = async () => {
-    await sleep(CANCEL_SETTLE_MS);
+  const settle = async (ms) => {
+    await sleep(ms);
     try {
       const after = ghJson([base], { exec });
       return String(after.id) !== String(id) ? "another run" : after.status === "completed" ? "completed" : String(after.status ?? "unknown");
@@ -640,23 +644,27 @@ export async function cancelAndConfirm(repo, id, { exec, sleep = defaultSleep, b
   };
   const refused = post(exec, `${base}/cancel`);
   let first;
+  let waited = 0;
   if (refused === null) {
-    first = await settle();
-    if (first === "completed") return { ended: true, line: "CANCELLED (the run reads completed)." };
-    if (first === null) return { line: "the cancel was accepted, but the run could not be read again; the next pass says whether it ended." };
-    const jobs = readJobs(repo, id, { exec });
-    if (jobs === null) return { line: `the cancel was accepted and the run still reads ${first}, and its jobs could not be read; nothing is force-cancelled on a guess, the next pass says.` };
-    const names = (list) => list.map((j) => `\`${j?.name ?? "?"}\``).join(", ");
-    const busy = jobs.filter((j) => j?.status === "in_progress" || !before.has(j?.id));
-    if (busy.length > 0) return { line: `the cancel was accepted; cleanup jobs running (${names(busy)}), so no force-cancel; a later pass looks again.` };
-    // GitHub ignored the cancel only if the jobs it was asked about still read queued, with no conclusion.
-    const ended = wanted.filter((jid) => { const j = jobs.find((x) => x?.id === jid); return !j || j.status !== "queued" || Boolean(j.conclusion); });
-    if (wanted.length === 0 || ended.length > 0) return { line: `the cancel was accepted and the lost job no longer reads queued (${wanted.length === 0 ? "none named" : `job ${ended.join(", ")}`}), so the run is ending and nothing is force-cancelled; a later pass looks again.` };
+    for (const ms of [CANCEL_SETTLE_MS, CANCEL_SETTLE_LONG_MS]) {
+      first = await settle(ms);
+      waited += ms;
+      if (first === "completed") return { ended: true, line: "CANCELLED (the run reads completed)." };
+      if (first === null) return { line: "the cancel was accepted, but the run could not be read again; the next pass says whether it ended." };
+      const jobs = readJobs(repo, id, { exec });
+      if (jobs === null) return { line: `the cancel was accepted and the run still reads ${first}, and its jobs could not be read; nothing is force-cancelled on a guess, the next pass says.` };
+      const names = (list) => list.map((j) => `\`${j?.name ?? "?"}\``).join(", ");
+      const busy = jobs.filter((j) => j?.status === "in_progress" || !before.has(j?.id));
+      if (busy.length > 0) return { line: `the cancel was accepted; cleanup jobs running (${names(busy)}), so no force-cancel; a later pass looks again.` };
+      // GitHub ignored the cancel only if the jobs it was asked about still read queued, with no conclusion.
+      const ended = wanted.filter((jid) => { const j = jobs.find((x) => x?.id === jid); return !j || j.status !== "queued" || Boolean(j.conclusion); });
+      if (wanted.length === 0 || ended.length > 0) return { line: `the cancel was accepted and the lost job no longer reads queued (${wanted.length === 0 ? "none named" : `job ${ended.join(", ")}`}), so the run is ending and nothing is force-cancelled; a later pass looks again.` };
+    }
   }
-  const said = refused === null ? `the cancel was accepted, but the run still reads ${first} after ${CANCEL_SETTLE_MS / 1000} s with nothing running` : `the cancel was refused (${refused})`;
+  const said = refused === null ? `the cancel was accepted, but the run still reads ${first} after ${waited / 1000} s with nothing running` : `the cancel was refused (${refused})`;
   const forceRefused = post(exec, `${base}/force-cancel`);
   if (forceRefused !== null) return { failed: true, line: `${said}; the force-cancel was refused too (${forceRefused}).` };
-  const second = await settle();
+  const second = await settle(CANCEL_SETTLE_MS);
   if (second === "completed") return { ended: true, line: `${said}; the force-cancel was accepted and the run reads completed: CANCELLED.` };
   if (second === null) return { line: `${said}; the force-cancel was accepted, but the run could not be read again; the next pass says whether it ended.` };
   return { failed: true, line: `${said}; the force-cancel was accepted, but the run still reads ${second} after ${CANCEL_SETTLE_MS / 1000} s.` };

@@ -19,7 +19,7 @@ import test from "node:test";
 import { alertDecision } from "../alert.mjs";
 import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
-  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, cancelAndConfirm, CANCEL_SETTLE_MS, ISO_UTC_RE, LOST_JOB_MINUTES, LOST_RELEASE_GRACE_MS, lostDecision, parseLostCandidates, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
+  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, cancelAndConfirm, CANCEL_SETTLE_LONG_MS, CANCEL_SETTLE_MS, ISO_UTC_RE, LOST_JOB_MINUTES, LOST_RELEASE_GRACE_MS, lostDecision, parseLostCandidates, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
   render, runAgeMinutes, silent, UNFINISHED, ghostIdSets,
 } from "../../tools/run-watchdog.mjs";
 
@@ -282,6 +282,8 @@ function world(over = {}) {
     jobsTotal: undefined, // total_count of that list
     jobsAfter: undefined, // the jobs once a cancel was accepted (cleanup jobs appear), when set
     afterJobsFail: false, // once a cancel was accepted, reading the jobs fails
+    jobsAfterSecond: undefined, // the jobs from the second read after an accepted cancel on, when set
+    completesOnRead: undefined, // the run reads completed from this many reads after an accepted cancel (a slow cancel), when set
     jobCreated: undefined, // the `publish` job's created_at; the run's created_at when unset
     jobsFail: false,
     signerRuns: [], // other sign.yml runs, as {id, status}
@@ -295,6 +297,8 @@ function world(over = {}) {
   w.sleep = async (ms) => { w.slept.push(ms); };
   let runReads = 0;
   let posted = false; // a cancel or force-cancel was accepted
+  let runReadsAfter = 0;
+  let jobReadsAfter = 0;
   let ended = false; // and the run now reads completed
   w.exec = (_gh, args) => {
     if (args[1] === "-X") {
@@ -314,6 +318,8 @@ function world(over = {}) {
     }
     if (/\/actions\/runs\/[0-9]+\/jobs\?per_page=100$/.test(url)) {
       if (w.jobsFail || (posted && w.afterJobsFail)) throw new Error("HTTP 502");
+      if (posted) jobReadsAfter += 1;
+      if (posted && jobReadsAfter >= 2 && w.jobsAfterSecond) return JSON.stringify({ total_count: w.jobsAfterSecond.length, jobs: w.jobsAfterSecond });
       if (posted && w.jobsAfter) return JSON.stringify({ total_count: w.jobsAfter.length, jobs: w.jobsAfter });
       if (w.jobs) return JSON.stringify({ total_count: w.jobsTotal ?? w.jobs.length, jobs: w.jobs });
       return JSON.stringify({ total_count: 2, jobs: [{ name: "alert-state", created_at: w.run.created_at }, { name: "publish", status: "waiting", created_at: w.jobCreated ?? w.run.created_at }] });
@@ -329,6 +335,8 @@ function world(over = {}) {
     }
     if (/\/actions\/runs\/[0-9]+$/.test(url)) {
       if (posted && w.afterFails) throw new Error("HTTP 502");
+      if (posted) runReadsAfter += 1;
+      if (posted && w.completesOnRead && runReadsAfter >= w.completesOnRead) return JSON.stringify({ ...w.run, status: "completed", conclusion: "cancelled" });
       if (ended) return JSON.stringify({ ...w.run, status: "completed", conclusion: "cancelled" });
       runReads += 1;
       return JSON.stringify(runReads > 1 && w.reread ? w.reread : w.run);
@@ -1072,8 +1080,8 @@ test("F3: an accepted cancel that leaves the run standing is force-cancelled onc
   const w = lostWorld({ endsOn: "force", signerRuns: [{ id: LOST_ID, status: "queued" }] });
   const c = await cancelLost(w);
   assert.deepEqual(w.posts, [CANCEL(LOST_ID), FORCE(LOST_ID), DISPATCH]);
-  assert.deepEqual(w.slept, [5000, 5000]);
-  assert.match(c.text, /the cancel was accepted, but the run still reads queued after 5 s with nothing running; the force-cancel was accepted and the run reads completed: CANCELLED\./);
+  assert.deepEqual(w.slept, [5000, 20_000, 5000], "5 s, then 20 s more, then the force-cancel's 5 s");
+  assert.match(c.text, /the cancel was accepted, but the run still reads queued after 25 s with nothing running; the force-cancel was accepted and the run reads completed: CANCELLED\./);
   assert.equal(c.code, 0);
 });
 
@@ -1166,7 +1174,7 @@ test("S2: nothing running, nothing new, and the run still standing is force-canc
   const w = lostWorld({ endsOn: "force", jobsAfter: lostJobs(), signerRuns: [{ id: LOST_ID, status: "queued" }] });
   const c = await cancelLost(w);
   assert.deepEqual(w.posts, [CANCEL(LOST_ID), FORCE(LOST_ID), DISPATCH]);
-  assert.match(c.text, /the cancel was accepted, but the run still reads queued after 5 s with nothing running; the force-cancel was accepted and the run reads completed: CANCELLED\./);
+  assert.match(c.text, /the cancel was accepted, but the run still reads queued after 25 s with nothing running; the force-cancel was accepted and the run reads completed: CANCELLED\./);
   const stuck = lostWorld({ endsOn: "never", jobsAfter: lostJobs() });
   const s = await cancelLost(stuck);
   assert.deepEqual(stuck.posts, [CANCEL(LOST_ID), FORCE(LOST_ID)]);
@@ -1294,4 +1302,67 @@ test("concurrency is per job: watchdog and the alerts cancel in progress, alert-
   assert.match(alert, /environment: alerts/);
   assert.match(alert, /if: always\(\) && !cancelled\(\) && needs\.watchdog\.result != 'cancelled' && needs\.alert-state\.result != 'cancelled'/, "no alarm on the outputs of a job a newer run cancelled");
   assert.match(jobBlock(src, "alert-save"), /needs: alert\n/);
+});
+
+// ── review of 8f453b02: a hang is `failure`, not `cancelled`; two waits before "ignored" ──
+
+test("every step of the verdict and alert-state jobs has a timeout below the job's, so a hang reads failure and `alert` reports it", () => {
+  const src = workflowFile("run-watchdog.yml");
+  for (const [job, mustHave] of [["watchdog", { "The verdict": 4 }], ["alert-state", { "./.github/actions/alert-state": 4 }]]) {
+    const body = jobBlock(src, job);
+    const jobTimeout = Number(/\n    timeout-minutes: (\d+)\n/.exec(body)[1]);
+    assert.equal(jobTimeout, 5);
+    const steps = body.split(/\n      - /).slice(1);
+    assert.ok(steps.length >= 3, `${job} has its steps`);
+    for (const step of steps) {
+      const m = /\n        timeout-minutes: (\d+)\n/.exec(`\n${step}`);
+      const label = step.split("\n")[0];
+      assert.ok(m, `${job}: the step \`${label}\` has no step timeout, so a hang in it would end the job as cancelled`);
+      assert.ok(Number(m[1]) < jobTimeout, `${job}: \`${label}\` times out in ${m[1]} min, not below the job's ${jobTimeout}`);
+    }
+    for (const [needle, minutes] of Object.entries(mustHave)) {
+      const step = steps.find((x) => x.includes(needle));
+      assert.ok(step, `${job} has no step ${needle}`);
+      assert.match(`\n${step}`, new RegExp(`\\n        timeout-minutes: ${minutes}\\n`), `${job}: ${needle} has ${minutes} min`);
+    }
+  }
+  // The guard those timeouts make safe.
+  assert.match(jobBlock(src, "alert"), /needs\.watchdog\.result != 'cancelled' && needs\.alert-state\.result != 'cancelled'/);
+});
+
+test("S3: a cancel is given 5 s and then 20 s more; a run that completes in the second wait is CANCELLED, not forced", async () => {
+  assert.equal(CANCEL_SETTLE_LONG_MS, 20_000);
+  const w = lostWorld({ endsOn: "never", jobsAfter: lostJobs(), completesOnRead: 2, signerRuns: [{ id: LOST_ID, status: "queued" }] });
+  const c = await cancelLost(w);
+  assert.deepEqual(w.slept, [5000, 20_000], "both waits, on the injected sleep");
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID), DISPATCH], "no force-cancel for a slow cancel");
+  assert.match(c.text, /CANCELLED \(the run reads completed\)/);
+  assert.equal(c.code, 0);
+});
+
+test("S3: what appears or ends during the second wait stops the force-cancel too", async () => {
+  const appeared = lostWorld({ endsOn: "never", jobsAfter: lostJobs(), jobsAfterSecond: [...lostJobs(), afterCancel("settled")] });
+  const a = await cancelLost(appeared);
+  assert.deepEqual(appeared.slept, [5000, 20_000]);
+  assert.deepEqual(appeared.posts, [CANCEL(LOST_ID)]);
+  assert.match(a.text, /cleanup jobs running \(`settled`\)/);
+  const ended = lostWorld({ endsOn: "never", jobsAfter: lostJobs(), jobsAfterSecond: lostJobs(18 * 60, { status: "completed", conclusion: "cancelled" }) });
+  const b = await cancelLost(ended);
+  assert.deepEqual(ended.slept, [5000, 20_000]);
+  assert.deepEqual(ended.posts, [CANCEL(LOST_ID)]);
+  assert.match(b.text, /the lost job no longer reads queued/);
+  assert.equal(b.code, 0);
+});
+
+test("S3: the same state after both waits is ignored, and only then is the run force-cancelled; busy at the first look needs no second wait", async () => {
+  const ignored = lostWorld({ endsOn: "force", jobsAfter: lostJobs() });
+  await cancelLost(ignored);
+  assert.deepEqual(ignored.slept, [5000, 20_000, 5000]);
+  assert.deepEqual(ignored.posts.slice(0, 2), [CANCEL(LOST_ID), FORCE(LOST_ID)]);
+  const busy = lostWorld({ endsOn: "never", jobsAfter: [...lostJobs(), afterCancel("settled")] });
+  await cancelLost(busy);
+  assert.deepEqual(busy.slept, [5000], "no force either way, so nothing more to wait for");
+  const refused = lostWorld({ postFails: true, endsOn: "force" });
+  await cancelLost(refused);
+  assert.deepEqual(refused.slept, [5000], "a refused cancel is forced at once and waited on once");
 });
