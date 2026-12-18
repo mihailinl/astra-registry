@@ -43,7 +43,12 @@
 //     cannot interrupt a step or leave a key anywhere; `--cancel-lost` (the
 //     `cancel-held` job again) does it, and for a Signer dispatches the next.
 // The known ghosts in the data file are runs GitHub will neither cancel nor
-// delete; they are said once and are never stale.
+// delete; they are said once and are never stale. A ghost row with
+// `cancel_tried: false` is one nobody has asked GitHub to cancel yet: it is
+// still never stale (no new page), but when it is LOST (all of the above) the
+// `cancel-held` job cancels it like any lost run, force-cancel included. When
+// GitHub refuses both, a person sets the row's `cancel_tried` to `true`, and it
+// is left alone from then on.
 //
 // Pure functions first, then a thin `gh api` layer. Outside TRUST-31's set.
 
@@ -56,6 +61,18 @@ export const UNFINISHED = ["queued", "in_progress", "pending", "waiting", "reque
 const MS_MINUTE = 60_000;
 
 export const loadData = () => DATA;
+
+/**
+ * The ghost rows by what is known of them: `all`; `untried`, the rows with
+ * `cancel_tried: false` (nobody has asked GitHub to cancel them); `refused`,
+ * every other row (GitHub neither cancels, force-cancels nor deletes it), which
+ * nothing here ever touches again.
+ */
+export function ghostIdSets(ghosts) {
+  const all = new Set(ghosts.map((g) => g.id));
+  const untried = new Set(ghosts.filter((g) => g.cancel_tried === false).map((g) => g.id));
+  return { all, untried, refused: new Set([...all].filter((id) => !untried.has(id))) };
+}
 
 /** Minutes since this run (its latest attempt, once started) began waiting or working. */
 export function runAgeMinutes(run, now) {
@@ -330,7 +347,12 @@ export function render({ stale, ghosts, silentWorkflows, young, staleMinutes, no
   const refused = ghosts.filter((g) => !g.untried);
   const untried = ghosts.filter((g) => g.untried);
   if (refused.length > 0) lines.push(`Known ghosts (GitHub will neither cancel nor delete them, nothing to do): ${refused.map((g) => `${g.name} #${g.id}`).join(", ")}.`);
-  if (untried.length > 0) lines.push(`Stuck and not cancelled yet (nobody has asked GitHub; the owner runs \`gh run cancel <id>\` for each, then drops its row): ${untried.map((g) => `${g.name} #${g.id}`).join(", ")}.`);
+  const handled = untried.filter((g) => g.lost);
+  const waiting = untried.filter((g) => !g.lost);
+  if (handled.length > 0) {
+    lines.push(`Stuck and never cancelled, LOST (no job has a runner): ${handled.map((g) => `${g.name} #${g.id}${g.lost.candidate ? "" : " (next pass)"}`).join(", ")}. This run's \`cancel-held\` job cancels them like any lost run, with one force-cancel if GitHub refuses. If it refuses both, a person sets the row's \`cancel_tried\` to \`true\` in tools/run-watchdog-data.mjs, and the run is a known ghost from then on.`);
+  }
+  if (waiting.length > 0) lines.push(`Stuck and not cancelled yet (nobody has asked GitHub; the owner runs \`gh run cancel <id>\` for each, then drops its row): ${waiting.map((g) => `${g.name} #${g.id}`).join(", ")}.`);
   if (young.length > 0) lines.push(`${young.length} run(s) in progress or queued and younger than ${staleMinutes} min: fine.`);
   return lines.join("\n") + "\n";
 }
@@ -466,15 +488,17 @@ async function readMain(repo, { exec, fetch }) {
 }
 
 /**
- * Which of these stale runs are LOST (`lostDecision`)? A Map of run id ->
- * `{jobs, candidate}`; `candidate` is true for the first `MAX_CANCEL_CANDIDATES`,
- * the ones the `cancel-held` job is handed. Reads the jobs of at most
- * `MAX_LOST_READS` runs (`cut`: how many were left unread); a read that fails
- * leaves its run under the stale rule, alarmed and never cancelled.
+ * Which of these runs are LOST (`lostDecision`)? The stale runs, then the ghost
+ * rows nobody has asked GitHub to cancel (`ghostIds` is only the refused ones).
+ * A Map of run id -> `{jobs, candidate}`; `candidate` is true for the first
+ * `MAX_CANCEL_CANDIDATES`, the ones the `cancel-held` job is handed. Reads the
+ * jobs of at most `MAX_LOST_READS` runs (`cut`: how many were left unread); a
+ * read that fails leaves its run under the stale rule, alarmed and never
+ * cancelled.
  */
-export function findLost(repo, staleRuns, { exec, now, ghostIds, selfRunId }) {
+export function findLost(repo, runs, { exec, now, ghostIds, selfRunId }) {
   const lost = new Map();
-  const askable = staleRuns.filter((r) => LOST_RUN_STATUSES.includes(r.status));
+  const askable = runs.filter((r) => LOST_RUN_STATUSES.includes(r.status));
   const reads = askable.slice(0, MAX_LOST_READS);
   for (const run of reads) {
     const facts = readLostFacts(repo, run.id, { exec, now });
@@ -559,7 +583,7 @@ function post(exec, path) {
  * watchdog's alarm stands, and the owner's `gh run cancel` is named). Afterwards,
  * for a Signer run, the same "dispatch one on main when none is on its way".
  */
-export async function cancelLost(repo, idsText, { exec, now, ghostIds = new Set(), selfRunId }) {
+export async function cancelLost(repo, idsText, { exec, now, ghostIds = new Set(), untriedIds = new Set(), selfRunId }) {
   const text = String(idsText ?? "");
   const ids = text.split(",");
   const lines = ["## Run watchdog: lost runs", ""];
@@ -603,7 +627,10 @@ export async function cancelLost(repo, idsText, { exec, now, ghostIds = new Set(
       lines.push(`- ${what}: the cancel was refused (${refused}); the force-cancel was accepted: CANCELLED.`);
     } else {
       failed = true;
-      lines.push(`- ${what}: the cancel was refused (${refused}) and so was the force-cancel (${forceRefused}); the owner runs \`gh run cancel ${id}\`, and if GitHub keeps it, adds its id to \`ghosts\` in tools/run-watchdog-data.mjs.`);
+      const row = untriedIds.has(Number(id))
+        ? `a person sets this ghost row's \`cancel_tried\` to \`true\` in tools/run-watchdog-data.mjs, after \`gh run cancel ${id}\`, so it is left alone from then on`
+        : `the owner runs \`gh run cancel ${id}\`, and if GitHub keeps it, adds its id to \`ghosts\` in tools/run-watchdog-data.mjs`;
+      lines.push(`- ${what}: the cancel was refused (${refused}) and so was the force-cancel (${forceRefused}); ${row}.`);
     }
   }
   let dispatched = false;
@@ -646,10 +673,9 @@ export function signerAfterCancel(repo, cancelledIds, { exec }) {
   }
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env, { exec = execFileSync, fetch = globalThis.fetch, now = new Date(), write = (s) => process.stdout.write(s) } = {}) {
+export async function main(argv = process.argv.slice(2), env = process.env, { exec = execFileSync, fetch = globalThis.fetch, now = new Date(), write = (s) => process.stdout.write(s), data = loadData() } = {}) {
   const repo = env.GITHUB_REPOSITORY ?? "mihailinl/astra-registry";
-  const data = loadData();
-  const ghostIds = new Set(data.ghosts.map((g) => g.id));
+  const { all: ghostIds, untried: untriedIds, refused: refusedIds } = ghostIdSets(data.ghosts);
   const selfRunId = env.GITHUB_RUN_ID ? Number(env.GITHUB_RUN_ID) : undefined;
   const flagValue = (name) => argv[argv.indexOf(name) + 1];
   const answer = (out) => {
@@ -658,7 +684,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, { ex
     return out.code;
   };
   if (argv.includes("--cancel-held")) return answer(await cancelHeld(repo, flagValue("--cancel-held"), { exec, fetch, now, gateHeldMinutes: data.gate_held_minutes }));
-  if (argv.includes("--cancel-lost")) return answer(await cancelLost(repo, flagValue("--cancel-lost"), { exec, now, ghostIds, selfRunId }));
+  if (argv.includes("--cancel-lost")) return answer(await cancelLost(repo, flagValue("--cancel-lost"), { exec, now, ghostIds: refusedIds, untriedIds, selfRunId }));
   const asOf = argv.includes("--now") ? new Date(flagValue("--now")) : now;
   const past = argv.includes("--now") ? asOf : undefined;
   const fetched = fetchUnfinished(repo, exec);
@@ -670,23 +696,26 @@ export async function main(argv = process.argv.slice(2), env = process.env, { ex
   // A Signer that has waited on `publish` less than the bound is young, however long it queued before.
   const gateIds = new Set([...held.map((h) => h.id), ...waiting]);
   const classified = classify(runs.filter((r) => !gateIds.has(r.id)), {
-    ghostIds, untriedIds: new Set(data.ghosts.filter((g) => g.cancel_tried === false).map((g) => g.id)), staleMinutes: data.stale_minutes, now: asOf, selfRunId,
+    ghostIds, untriedIds, staleMinutes: data.stale_minutes, now: asOf, selfRunId,
   });
   // A stale run may be LOST: a job GitHub never gave a runner. It stays stale (same code, same id) and is marked.
+  // So may a ghost row nobody has asked GitHub to cancel: it is not stale and pages nothing, but it is cancelled too.
   const staleIds = new Set(classified.stale.map((r) => r.id));
-  const { lost, cut } = past ? { lost: new Map(), cut: 0 } : findLost(repo, runs.filter((r) => staleIds.has(r.id)), { exec, now: asOf, ghostIds, selfRunId });
-  if (cut > 0) notes.push(`${classified.stale.length} stale runs, the jobs of the first ${MAX_LOST_READS} were read for the lost-job rule`);
+  const lookAt = runs.filter((r) => staleIds.has(r.id)).concat(runs.filter((r) => untriedIds.has(r.id) && r.id !== selfRunId));
+  const { lost, cut } = past ? { lost: new Map(), cut: 0 } : findLost(repo, lookAt, { exec, now: asOf, ghostIds: refusedIds, selfRunId });
+  if (cut > 0) notes.push(`${lookAt.length} stale or untried runs, the jobs of the first ${MAX_LOST_READS} were read for the lost-job rule`);
   const stale = classified.stale.map((r) => (lost.has(r.id) ? { ...r, lost: lost.get(r.id) } : r));
+  const ghosts = classified.ghosts.map((g) => (lost.has(g.id) ? { ...g, lost: lost.get(g.id) } : g));
   const young = [...classified.young, ...runs.filter((r) => waiting.includes(r.id)).map((r) => ({ id: r.id, name: r.name, status: r.status }))];
   const silentWorkflows = silent(data.silence, fetchLastSuccess(repo, data.silence, exec, past), asOf);
-  const result = { stale, ghosts: classified.ghosts, young, silentWorkflows, held, staleMinutes: data.stale_minutes, gateHeldMinutes: data.gate_held_minutes, now: asOf };
+  const result = { stale, ghosts, young, silentWorkflows, held, staleMinutes: data.stale_minutes, gateHeldMinutes: data.gate_held_minutes, now: asOf };
   let text = render(result);
   if (notes.length > 0) text += `\nNot every run was read: ${notes.join("; ")}.\n`;
   write(text);
   if (env.GITHUB_STEP_SUMMARY) fs.appendFileSync(env.GITHUB_STEP_SUMMARY, text);
   // `held` and `lost`: the candidates for the `cancel-held` job, which decides again by itself.
   const candidates = held.filter((h) => h.decision.cancel).map((h) => String(h.id)).slice(0, MAX_CANCEL_CANDIDATES);
-  const lostCandidates = stale.filter((r) => r.lost?.candidate).map((r) => String(r.id));
+  const lostCandidates = [...lost].filter(([, l]) => l.candidate).map(([id]) => String(id));
   if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `status=${exitCode(result) ? "red" : "green"}\ncodes=${alarmCodes(result).join(",")}\nids=${alarmIds(result).join(",")}\nheld=${candidates.join(",")}\nlost=${lostCandidates.join(",")}\n`);
   return exitCode(result);
 }

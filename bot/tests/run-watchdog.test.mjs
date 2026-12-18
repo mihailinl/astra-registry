@@ -20,7 +20,7 @@ import { alertDecision } from "../alert.mjs";
 import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
   alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, LOST_JOB_MINUTES, lostDecision, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
-  render, runAgeMinutes, silent, UNFINISHED,
+  render, runAgeMinutes, silent, UNFINISHED, ghostIdSets,
 } from "../../tools/run-watchdog.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
@@ -342,11 +342,11 @@ function flipping() {
 
 const answer = (status, body) => async () => ({ status, text: async () => (typeof body === "string" ? body : JSON.stringify(body)) });
 
-async function watch(w) {
+async function watch(w, data) {
   const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "wd-held-"));
   const output = path.join(dir, "out.txt");
   let printed = "";
-  const code = await main([], { GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; } });
+  const code = await main([], { GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; }, data });
   const out = Object.fromEntries(fs.readFileSync(output, "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
   return { code, out, text: printed };
 }
@@ -655,9 +655,9 @@ function lostWorld(over = {}) {
   });
 }
 
-async function cancelLost(w, ids = String(LOST_ID), env = {}) {
+async function cancelLost(w, ids = String(LOST_ID), env = {}, data) {
   let printed = "";
-  const code = await main(["--cancel-lost", ids], { GITHUB_REPOSITORY: "o/r", ...env }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; } });
+  const code = await main(["--cancel-lost", ids], { GITHUB_REPOSITORY: "o/r", ...env }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; }, data });
   return { code, text: printed };
 }
 
@@ -879,7 +879,7 @@ test("lost: at most ten are handed to cancel-held, and at most twenty runs have 
   assert.equal(out.lost.split(",").length, 10);
   assert.equal(out.ids.split(",").length, 25, "all twenty-five are still alarmed, each with its id");
   assert.match(printed, /not cancelled in this pass: more than 10 lost runs/);
-  assert.match(printed, /25 stale runs, the jobs of the first 20 were read/);
+  assert.match(printed, /25 stale or untried runs, the jobs of the first 20 were read/);
 });
 
 test("lost: the cancel-held job has a second step for it, with the same limits", () => {
@@ -894,4 +894,92 @@ test("lost: the cancel-held job has a second step for it, with the same limits",
   assert.doesNotMatch(job, /environment:|secrets\./);
   assert.equal(src.match(/actions: write/g).length, 1, "still one job, and only it, writes to actions");
   assert.match(/\n  watchdog:\n([\s\S]*?)\n  alert-state:/.exec(src)[1], /lost: \$\{\{ steps\.verdict\.outputs\.lost \}\}/);
+});
+
+// ── a ghost row nobody has asked GitHub to cancel is cancelled when it is lost ──
+
+/** The data file with these ghost rows only (the rest as it is), so no test depends on which real row is untried today. */
+const withGhosts = (ghosts) => ({ ...loadData(), ghosts });
+const ROW = (over = {}) => ({ id: LOST_ID, workflow: "Signer", created_at: ago(18 * 60), ...over });
+
+test("ghost rows: untried is `cancel_tried: false`; every other row is a refusal", () => {
+  const s = ghostIdSets([ROW({ id: 1 }), ROW({ id: 2, cancel_tried: false }), ROW({ id: 3, cancel_tried: true })]);
+  assert.deepEqual([...s.all], [1, 2, 3]);
+  assert.deepEqual([...s.untried], [2]);
+  assert.deepEqual([...s.refused], [1, 3], "a row with no cancel_tried is one GitHub refused, as the first six always were");
+});
+
+test("untried ghost: a lost one is no new page, is handed to cancel-held, and is cancelled with the Signer dispatch", async () => {
+  const data = withGhosts([ROW({ cancel_tried: false })]);
+  const w = lostWorld({ signerRuns: [{ id: LOST_ID, status: "queued" }] });
+  const v = await watch(w, data);
+  assert.equal(v.code, 0, "a ghost is never stale: nothing new to page");
+  assert.equal(v.out.codes, "");
+  assert.equal(v.out.ids, "");
+  assert.equal(v.out.lost, String(LOST_ID));
+  assert.match(v.text, new RegExp(`Stuck and never cancelled, LOST \\(no job has a runner\\): Signer #${LOST_ID}\\. This run's \`cancel-held\` job cancels them`));
+  assert.match(v.text, /a person sets the row's `cancel_tried` to `true`/);
+  assert.doesNotMatch(v.text, /Known ghosts/);
+  const c = await cancelLost(w, String(LOST_ID), {}, data);
+  assert.equal(c.code, 0);
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID), DISPATCH]);
+  assert.match(c.text, /CANCELLED/);
+});
+
+test("untried ghost: a refused cancel is force-cancelled once, and when both are refused the summary says to flip the row", async () => {
+  const data = withGhosts([ROW({ cancel_tried: false })]);
+  const w = lostWorld({ postFails: true, forceFails: true });
+  const c = await cancelLost(w, String(LOST_ID), {}, data);
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID), FORCE(LOST_ID)]);
+  assert.equal(c.code, 1, "red until a person flips the row");
+  assert.match(c.text, /so was the force-cancel .*a person sets this ghost row's `cancel_tried` to `true` in tools\/run-watchdog-data\.mjs/);
+  const plain = await cancelLost(lostWorld({ postFails: true, forceFails: true }), String(LOST_ID), {}, withGhosts([]));
+  assert.doesNotMatch(plain.text, /ghost row's/, "a run that is no ghost row is told as before");
+  assert.match(plain.text, /adds its id to `ghosts`/);
+});
+
+test("tried ghost: a row GitHub refused (cancel_tried true, or no field) is never looked at, cancelled or listed as lost", async () => {
+  for (const row of [ROW({ cancel_tried: true }), ROW()]) {
+    const data = withGhosts([row]);
+    const w = lostWorld();
+    const v = await watch(w, data);
+    assert.equal(v.out.lost, "", JSON.stringify(row));
+    assert.equal(v.code, 0);
+    assert.match(v.text, new RegExp(`Known ghosts \\(GitHub will neither cancel nor delete them, nothing to do\\): Signer #${LOST_ID}`));
+    assert.ok(!w.calls.some((u) => u.includes("/jobs?")), "its jobs are not even read");
+    const c = await cancelLost(w, String(LOST_ID), {}, data);
+    assert.deepEqual(w.posts, []);
+    assert.match(c.text, /not cancelled: it is a known ghost/);
+  }
+});
+
+test("untried ghost: one that is not lost (a job in progress) keeps the old words, and nothing is cancelled", async () => {
+  const data = withGhosts([ROW({ cancel_tried: false })]);
+  const w = lostWorld({ jobs: [...lostJobs(), { name: "pages", status: "in_progress", runner_name: "GitHub Actions 7", runner_id: 7, steps: [{}], created_at: ago(3) }] });
+  const v = await watch(w, data);
+  assert.equal(v.out.lost, "");
+  assert.match(v.text, /Stuck and not cancelled yet \(nobody has asked GitHub; the owner runs `gh run cancel <id>`/);
+  const c = await cancelLost(w, String(LOST_ID), {}, data);
+  assert.deepEqual(w.posts, []);
+  assert.match(c.text, /is in progress/);
+});
+
+test("untried ghost: after the stale lost runs, so a ghost never takes a real run's place among the ten", async () => {
+  const stale = (id) => ({ id, name: "Plugins ingest", path: ".github/workflows/plugins-ingest.yml", status: "queued", event: "schedule", head_sha: LOST_SHA, created_at: ago(120), run_started_at: ago(120), run_attempt: 1, html_url: "u" });
+  const runs = [stale(61000000001), stale(LOST_ID), stale(61000000002)];
+  const exec = (_gh, args) => {
+    const url = args[1];
+    if (/\/actions\/runs\/[0-9]+\/jobs\?/.test(url)) return JSON.stringify({ total_count: 1, jobs: [lostJobs(120)[2]] });
+    if (url.endsWith("/pending_deployments")) return "[]";
+    if (url.includes("/actions/workflows/")) return JSON.stringify({ total_count: 1, workflow_runs: [{ updated_at: ago(5) }] });
+    if (url.includes("status=queued")) return JSON.stringify({ total_count: 3, workflow_runs: runs });
+    return JSON.stringify({ total_count: 0, workflow_runs: [] });
+  };
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "wd-ghost-"));
+  const output = path.join(dir, "out.txt");
+  const code = await main([], { GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec, now: NOW, write: () => {}, data: withGhosts([ROW({ cancel_tried: false })]) });
+  const out = Object.fromEntries(fs.readFileSync(output, "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
+  assert.equal(code, 1, "the two stale runs are red");
+  assert.equal(out.ids, "61000000001,61000000002", "the ghost is not alarmed");
+  assert.equal(out.lost, `61000000001,61000000002,${LOST_ID}`, "stale first, then the untried ghost");
 });
