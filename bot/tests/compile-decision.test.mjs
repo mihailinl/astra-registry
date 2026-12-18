@@ -1205,6 +1205,35 @@ test("M_REVIEW that can move nothing is `target_changed`, and composes nothing (
   }
 });
 
+// ── M_REVIEW and a re-cut (review of registry #554, S2) ─────────────────────
+//
+// Since 2026-12-17 a version no signed catalogue has listed may be re-cut, and
+// the re-cut replaces its record on main. A review decided on cut A must not
+// mark re-cut B reviewed: Astra would run B's Low tools unasked.
+
+test("M_REVIEW decided before a re-cut replaced the version's bytes is `target_changed`", () => {
+  const root = reviewEstate();
+  const digest = (c) => ({ noarch: { url: "https://example.invalid/w.astraplugin", filename: "w.astraplugin", sha256: c.repeat(64), size: 1 } });
+  writeAll(root, { "plugins/widgets/versions/1.1.0.json": marked("widgets", "1.1.0", "unreviewed", { artifacts: digest("b") }) });
+  sh(["commit", "-qam", "1.1.0 re-cut with other bytes"], root);
+  // decided_at (2026-09-20) is before that commit: the moderator read the other bytes.
+  const r = compileDecision(review({ versions: ["1.1.0"] }), { root });
+  assert.equal(r.outcome, "refused", JSON.stringify(r.edits ?? r));
+  assert.equal(r.refusal, "target_changed");
+  assert.match(r.why, /re-cut in [0-9a-f]{12}, after this review was decided/);
+  // A review decided after the re-cut read the bytes that are there, and moves them.
+  const later = compileDecision(review({ versions: ["1.1.0"], decided_at: "2099-01-01T00:00:00Z" }), { root });
+  assert.equal(later.outcome, "compiled", JSON.stringify(later.why ?? later));
+});
+
+test("M_REVIEW after an edit that leaves the bytes alone still moves the version", () => {
+  const root = reviewEstate();
+  writeAll(root, { "plugins/widgets/versions/1.1.0.json": { ...marked("widgets", "1.1.0", "unreviewed"), published_at: "2026-02-02T00:00:00Z" } });
+  sh(["commit", "-qam", "an edit that is not a re-cut"], root);
+  const r = compileDecision(review({ versions: ["1.1.0"] }), { root });
+  assert.equal(r.outcome, "compiled", JSON.stringify(r.why ?? r));
+});
+
 // ── M_REVIEW and the tools a release declares Low (Astra #377) ───────────────
 //
 // Astra runs a `reviewed` release's `[tools.danger]` Low tools without asking,

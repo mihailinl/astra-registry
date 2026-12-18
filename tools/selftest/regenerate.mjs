@@ -758,4 +758,67 @@ export async function run() {
     const wrongKeep = compare(omitCommit, kept);
     assertEqual(wrongKeep.status, 1, `a wrong keep was not a disagreement:\n${wrongKeep.stderr}`);
   });
+
+  // TRUST-4 since 6.52.0 (TRUST-51): the regeneration applies the restore the
+  // signer applies, through the same function (tools/lib/served-restore.mjs),
+  // against the `signed` head the catalogue follows. Without it a catalogue the
+  // signer was right to publish regenerates differently and is refused.
+  await test("TRUST-51: a catalogue the signer restored regenerates byte for byte, and a mismatch it did not restore still disagrees", async () => {
+    const { dir, git, head } = fixtureClone("restored");
+    const c1 = head();
+    const at = path.join(tmp, "restored-out");
+    fs.mkdirSync(at, { recursive: true });
+    const signedAt1 = parsed(regen(["--generator", c1, "--source", c1, "--repo", dir, "--no-signed-head", "--quiet"]));
+    // `signed`: one commit generated from c1, carrying fixture-beta 1.4.2 with its bytes.
+    git("checkout", "-q", "--orphan", "signed");
+    git("rm", "-q", "-rf", ".");
+    const signedCommit = (doc, source) => {
+      fs.mkdirSync(path.join(dir, "registry", "v1"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "registry", "v1", "index.json"), stableStringify({ signed: doc }));
+      git("add", "-A");
+      git("commit", "-qm", `signed\n\nSource-Commit: ${source}\nIndex-Source-Commit: ${source}`);
+    };
+    signedCommit(signedAt1, c1);
+    git("checkout", "-q", "main");
+
+    // The race: a publish re-cut fixture-beta 1.4.2 with other bytes on main.
+    const versionFile = path.join(dir, "plugins", "fixture-beta", "versions", "1.4.2.json");
+    const version = JSON.parse(fs.readFileSync(versionFile, "utf8"));
+    for (const a of Object.values(version.artifacts)) a.sha256 = "e".repeat(64);
+    fs.writeFileSync(versionFile, `${JSON.stringify(version, null, 2)}\n`);
+    git("add", "-A");
+    git("commit", "-qm", "fixture-beta 1.4.2 re-cut");
+    const c2 = head();
+    const assets = path.join(at, "assets");
+    const unrestored = parsed(regen(["--generator", c2, "--source", c2, "--repo", dir, "--no-signed-head", "--out-assets", assets, "--quiet"]));
+
+    // What the signer publishes from c2, through its own gate's function.
+    const { servedBytesProblems } = await import("../signer/plan.mjs");
+    const served = servedBytesProblems({
+      root: dir, candidate: { signed: unrestored },
+      head: { present: true, ref: "refs/heads/signed", documents: { index: { signed: signedAt1 } } },
+    });
+    assertEqual(served.failures.length, 0, JSON.stringify(served.failures));
+    assert(served.alerts.some((a) => a.startsWith("RESTORED fixture-beta 1.4.2")), JSON.stringify(served.alerts));
+    git("checkout", "-q", "signed");
+    signedCommit(served.candidate.signed, c2);
+    git("checkout", "-q", "main");
+
+    const restoredFile = path.join(at, "restored.json");
+    fs.writeFileSync(restoredFile, stableStringify({ signed: { ...served.candidate.signed, issued_at: "2026-12-17T00:00:00Z" } }));
+    const ok = regen(["--generator", c2, "--source", c2, "--repo", dir, "--candidate", restoredFile, "--candidate-assets", assets]);
+    assertEqual(ok.status, 0, `the restored catalogue was refused:\n${ok.stderr}`);
+    assertEqual(ok.stdout, stableStringify(indexContent({ signed: served.candidate.signed })),
+      "the regeneration is not byte-identical with what the signer restored");
+
+    // The bytes main lists, which the head signed otherwise: still a disagreement.
+    const raced = path.join(at, "raced.json");
+    fs.writeFileSync(raced, stableStringify({ signed: unrestored }));
+    const no = regen(["--generator", c2, "--source", c2, "--repo", dir, "--candidate", raced, "--candidate-assets", assets, "--quiet"]);
+    assertEqual(no.status, 1, `a catalogue serving the raced bytes agreed:\n${no.stderr}`);
+    // And the restore is what makes the difference.
+    const none = regen(["--generator", c2, "--source", c2, "--repo", dir, "--no-signed-head", "--candidate", restoredFile,
+      "--candidate-assets", assets, "--quiet"]);
+    assertEqual(none.status, 1, "with no restore the restored catalogue still agreed, so this test checks nothing");
+  });
 }

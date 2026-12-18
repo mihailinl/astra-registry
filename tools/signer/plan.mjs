@@ -96,6 +96,9 @@ import { runValidation } from "../validate.mjs";
 import {
   indexSizeVerdict, maxIndexBytes, planSigning, pluginsWithoutPublisher, serialsAt,
 } from "./signed.mjs";
+import { blobRawAt } from "./git.mjs";
+import { readSignedHistory } from "../lib/signed-versions.mjs";
+import { restoreServedBytes, restoredAssets } from "../lib/served-restore.mjs";
 
 // The decisions root code makes (the signed head, the serials, the list's
 // gate, each document's decision, the byte copies and the signing plan) moved
@@ -269,6 +272,8 @@ export function gateVerdict(report) {
 export async function catalogueGate({ root, serial, head, limit }) {
   const failures = [];
   const notes = [];
+  // Pages that are not carries: the run publishes, and somebody has to look.
+  const alerts = [];
 
   const { report } = await validateForSigning({ root });
   const verdict = gateVerdict(report);
@@ -295,7 +300,26 @@ export async function catalogueGate({ root, serial, head, limit }) {
     }
   } catch (e) {
     failures.push(`the catalogue does not generate: ${e.message}`);
-    return { ok: false, failures, notes, candidate: null, bytes: null, assets: new Map(), serial };
+    return { ok: false, failures, notes, alerts, candidate: null, bytes: null, assets: new Map(), serial };
+  }
+
+  // A version `signed` ever listed keeps its bytes (`servedBytesProblems`):
+  // restored from the head where the head lists it, a failure only where it
+  // does not. Before every comparison with the head below, so TRUST-28's
+  // equal-serial check sees the catalogue that would be signed.
+  const served = servedBytesProblems({ root, candidate, head });
+  failures.push(...served.failures);
+  notes.push(...served.notes);
+  alerts.push(...served.alerts);
+  if (served.candidate !== candidate) {
+    candidate = served.candidate;
+    bytes = catalogueStringify(candidate);
+    // Exactly the files the restored candidate names (BOT-109).
+    const restored = restoredAssets({
+      candidate, known: assets, fromHead: (rel) => (head.sha ? blobRawAt({ root, ref: head.sha, path: rel }) : null),
+    });
+    assets = restored.assets;
+    failures.push(...restored.problems);
   }
 
   // The generator's output, before signing. A necessary condition only:
@@ -349,7 +373,24 @@ export async function catalogueGate({ root, serial, head, limit }) {
     }
   }
 
-  return { ok: failures.length === 0, failures, notes, candidate, bytes, assets, serial };
+  return { ok: failures.length === 0, failures, notes, alerts, candidate, bytes, assets, serial };
+}
+
+/**
+ * A version `signed` ever listed keeps its bytes for ever (owner, 2026-12-17;
+ * TRUST-51): `restoreServedBytes` (tools/lib/served-restore.mjs), the one
+ * function TRUST-4's regeneration applies too, against the head's catalogue and
+ * the whole signed history read from the head's own ref
+ * (`refs/astra-signer/signed`, which `fetchSignedHead` fetches whole). Where the
+ * head lists a raced version its signed release record is put back and the run
+ * pages `RESTORED`; where only an older catalogue did, the catalogue carries.
+ *
+ * @returns {{failures: string[], notes: string[], alerts: string[], candidate: object}}
+ */
+export function servedBytesProblems({ root, candidate, head, readHistory = readSignedHistory }) {
+  if (!head?.present || !candidate) return { failures: [], notes: [], alerts: [], candidate };
+  const history = head.ref ? readHistory(root, { refs: [head.ref] }) : { ok: false, why: "the head names no ref to read history from" };
+  return restoreServedBytes({ candidate, headDoc: head.documents?.index ?? null, history });
 }
 
 /**

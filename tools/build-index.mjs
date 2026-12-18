@@ -243,7 +243,7 @@ function releaseRecord(doc) {
  * fields has no way to verify what it downloads, so the only safe thing to hand
  * it is nothing at all.
  */
-function flatDownloads(latest) {
+export function flatDownloads(latest) {
   const installable =
     latest.staging !== true &&
     Object.values(latest.artifacts).every((a) => typeof a.sha256 === "string" && typeof a.size === "number");
