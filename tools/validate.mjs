@@ -38,6 +38,7 @@ import {
   unsafeDisplayText,
   unsafePathComponent,
 } from "./lib/ids.mjs";
+import { readWithheld, withheldPath, withheldTreeProblems } from "./lib/withheld.mjs";
 import { FIRST_PARTY_FILE, firstPartyClaimProblems, isFirstPartyRecord, loadFirstParty, versionStandsUnderSource } from "./lib/first-party.mjs";
 import {
   ALERTS_DIR,
@@ -742,6 +743,24 @@ function checkPluginVersions(plugin, ctx) {
       report.error(v.file, `version ${key} is listed twice`);
     }
     seen.add(key);
+  }
+}
+
+/**
+ * `plugins/<id>/withheld.json` (`tools/lib/withheld.mjs`): well formed, and
+ * naming only versions whose records pin exactly the digests it names. The
+ * moderation run writes it; this holds a hand edit, and the run itself, to the
+ * same shape the catalogue generator reads.
+ */
+export function checkWithheldRecords(plugins, ctx) {
+  for (const plugin of plugins) {
+    const held = readWithheld(ctx.root, plugin.dir);
+    if (held.error) {
+      ctx.report.error(withheldPath(plugin.dir), held.error);
+      continue;
+    }
+    if (!held.doc) continue;
+    for (const p of withheldTreeProblems(held.doc, plugin)) ctx.report.error(withheldPath(plugin.dir), p);
   }
 }
 
@@ -3518,6 +3537,7 @@ export async function runValidation(opts) {
     }
   }
   checkReviewedLowTools(usable, ctx);
+  checkWithheldRecords(usable, ctx);
   checkSquatting(usable, ctx);
   checkListingLanguage(usable, ctx);
   checkBaselineMarker(usable, ctx);

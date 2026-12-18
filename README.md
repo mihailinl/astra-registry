@@ -5,8 +5,12 @@ The catalogue Astra's plugin store reads.
 **The author's GitHub Release is the origin of the bytes. This repository pins
 *which* bytes, by digest.** Nothing is hosted here — no binaries, no archives,
 no mirrors. A listing is a small JSON file saying: this plugin, this version,
-this repository's release, this exact SHA-256. Astra downloads from the author's
-release and refuses anything whose digest is not the one listed here.
+this repository's release, this exact SHA-256. Astra downloads the archive from
+the catalogue host's mirror (`registry/v1/archives/<sha256>`, which the plugins
+service fills from the author's release; contract 6.44.0) or from the release
+itself, and refuses anything whose digest is not the one listed here. A listed
+release that is gone from both is withheld from the catalogue until it is back
+(`plugins/<id>/withheld.json`, docs/RUNBOOK.md §7.15).
 
 That split is the whole design. Hosting the bytes would make this repository a
 target worth attacking; pinning them makes it a target that is not worth much,
