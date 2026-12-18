@@ -31,8 +31,9 @@
 //     `cancel-held` job, the only one with `actions: write`) cancels it when it
 //     can never be approved and the run at main will be (`cancelDecision`).
 //   * LOST (a kind of stale, same code A_RUN_STALE, same ids): a run one of whose
-//     jobs GitHub never gave a runner. The job is `queued` or `waiting` with no
-//     runner and not one step for `LOST_JOB_MINUTES` (30), no job of the run is
+//     jobs GitHub never gave a runner. The job is `queued` with no runner and
+//     not one step for `LOST_JOB_MINUTES` (30), the run itself has not been
+//     updated for as long, no job of the run is
 //     `in_progress`, and no deployment protection rule still waits for an
 //     answer (that is the held case above). Signer run 50102488474 was that
 //     from 2026-12-17 16:33Z: the gate had approved its `publish` job
@@ -48,7 +49,8 @@
 // still never stale (no new page), but when it is LOST (all of the above) the
 // `cancel-held` job cancels it like any lost run, force-cancel included. When
 // GitHub refuses both, a person sets the row's `cancel_tried` to `true`, and it
-// is left alone from then on.
+// is left alone from then on. (The five 2026-12-07 rows have no jobs at all, so
+// they never qualify: the owner's `gh run cancel <id>`.)
 //
 // Pure functions first, then a thin `gh api` layer. Outside TRUST-31's set.
 
@@ -246,11 +248,13 @@ export const LOST_JOB_MINUTES = 30;
 export const LOST_RUN_STATUSES = ["queued", "in_progress", "waiting"];
 /** The most stale runs whose jobs one pass reads (one or two `gh api` calls each). */
 export const MAX_LOST_READS = 20;
-const NO_RUNNER_STATUSES = ["queued", "waiting"];
+/** Only `queued`: a job `waiting` is on a protection rule (an environment), which the held path owns. */
+const NO_RUNNER_STATUSES = ["queued"];
 
 /**
- * Minutes this job has waited for a runner that never came: status queued or
- * waiting, no runner, not one step. null for a job that is anything else, or
+ * Minutes this job has waited for a runner that never came: status queued, no
+ * runner, not one step. null for a job that is anything else (a `waiting` job
+ * waits on an environment's protection rule, which is not a lost runner), or
  * whose fields are not as GitHub states them (a missing `steps` is unknown, not
  * empty; a job that might have started is never lost).
  */
@@ -284,6 +288,11 @@ export function lostDecision({ run, jobs, pendingEnvironments, now, lostJobMinut
   if (selfRunId !== undefined && run.id === selfRunId) return no("it is this watchdog run");
   if (ghostIds.has(run.id)) return no("it is a known ghost");
   if (!(runAgeMinutes(run, now) >= lostJobMinutes)) return no(`it is younger than ${lostJobMinutes} min`);
+  // A job's `created_at` can start its clock while it waits in a `queue: max` concurrency group; the run's own
+  // `updated_at` moves when that queue does. (Run 50102488474: updated two seconds after it was created, 18 h ago.)
+  const updated = Date.parse(run.updated_at ?? "");
+  if (!Number.isFinite(updated)) return no("when it was last updated could not be read");
+  if (!((now.getTime() - updated) / MS_MINUTE >= lostJobMinutes)) return no(`it was updated less than ${lostJobMinutes} min ago`);
   if (!Array.isArray(jobs)) return no("its jobs could not be read in full");
   const running = jobs.find((j) => j?.status === "in_progress");
   if (running) return no(`job \`${running.name ?? "?"}\` is in progress, so a step may be running`);
@@ -352,7 +361,8 @@ export function render({ stale, ghosts, silentWorkflows, young, staleMinutes, no
   if (handled.length > 0) {
     lines.push(`Stuck and never cancelled, LOST (no job has a runner): ${handled.map((g) => `${g.name} #${g.id}${g.lost.candidate ? "" : " (next pass)"}`).join(", ")}. This run's \`cancel-held\` job cancels them like any lost run, with one force-cancel if GitHub refuses. If it refuses both, a person sets the row's \`cancel_tried\` to \`true\` in tools/run-watchdog-data.mjs, and the run is a known ghost from then on.`);
   }
-  if (waiting.length > 0) lines.push(`Stuck and not cancelled yet (nobody has asked GitHub; the owner runs \`gh run cancel <id>\` for each, then drops its row): ${waiting.map((g) => `${g.name} #${g.id}`).join(", ")}.`);
+  // The watchdog cancels only a run with a job that never got a runner; a ghost with no jobs at all (the 2026-12-07 rows) is the owner's.
+  if (waiting.length > 0) lines.push(`Stuck and not cancelled yet (nobody has asked GitHub, and the watchdog cancels only a run with a job that never got a runner, so a run with no jobs is the owner's: \`gh run cancel <id>\` for each, then drops its row): ${waiting.map((g) => `${g.name} #${g.id}`).join(", ")}.`);
   if (young.length > 0) lines.push(`${young.length} run(s) in progress or queued and younger than ${staleMinutes} min: fine.`);
   return lines.join("\n") + "\n";
 }
@@ -573,17 +583,56 @@ function post(exec, path) {
   } catch (e) { return String(e?.message ?? e).split("\n")[0].slice(0, 120); }
 }
 
+/** How long a cancel is given before the run is read again (`cancelAndConfirm`). */
+export const CANCEL_SETTLE_MS = 5000;
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Cancel a run, and say it ended only when it did: POST the cancel, wait
+ * `CANCEL_SETTLE_MS`, read the run once; when it is not `completed` (or the
+ * cancel was refused), force-cancel once and read again after the same wait.
+ * `{ended}`: the last read showed `completed`; `{failed}`: the run is not
+ * ended and GitHub refused or ignored both calls; neither: an accepted call
+ * whose run could not be read afterwards (the next pass says).
+ */
+export async function cancelAndConfirm(repo, id, { exec, sleep = defaultSleep }) {
+  const base = `repos/${repo}/actions/runs/${id}`;
+  const settle = async () => {
+    await sleep(CANCEL_SETTLE_MS);
+    try {
+      const after = ghJson([base], { exec });
+      return String(after.id) !== String(id) ? "another run" : after.status === "completed" ? "completed" : String(after.status ?? "unknown");
+    } catch { return null; }
+  };
+  const refused = post(exec, `${base}/cancel`);
+  let first;
+  if (refused === null) {
+    first = await settle();
+    if (first === "completed") return { ended: true, line: "CANCELLED (the run reads completed)." };
+    if (first === null) return { line: "the cancel was accepted, but the run could not be read again; the next pass says whether it ended." };
+  }
+  const said = refused === null ? `the cancel was accepted, but the run still reads ${first} after ${CANCEL_SETTLE_MS / 1000} s` : `the cancel was refused (${refused})`;
+  const forceRefused = post(exec, `${base}/force-cancel`);
+  if (forceRefused !== null) return { failed: true, line: `${said}; the force-cancel was refused too (${forceRefused}).` };
+  const second = await settle();
+  if (second === "completed") return { ended: true, line: `${said}; the force-cancel was accepted and the run reads completed: CANCELLED.` };
+  if (second === null) return { line: `${said}; the force-cancel was accepted, but the run could not be read again; the next pass says whether it ended.` };
+  return { failed: true, line: `${said}; the force-cancel was accepted, but the run still reads ${second} after ${CANCEL_SETTLE_MS / 1000} s.` };
+}
+
 /**
  * `--cancel-lost <ids>`: the `cancel-held` job's second step. Trusts nothing
  * the watchdog job decided: each id's jobs and pending deployments are read
  * again, and the run itself immediately before the POST, and `lostDecision`
- * judges what it reads. A cancel GitHub refuses is followed by one force-cancel;
- * both answers are in the summary. Exit 0 whether or not anything was
- * cancelled; 1 when a run that is lost could not be cancelled either way (the
- * watchdog's alarm stands, and the owner's `gh run cancel` is named). Afterwards,
- * for a Signer run, the same "dispatch one on main when none is on its way".
+ * judges what it reads. `cancelAndConfirm` says "CANCELLED" only when the run
+ * reads completed afterwards; a cancel GitHub refuses or ignores is followed by
+ * one force-cancel, and every answer is in the summary. Exit 0 whether or not
+ * anything was cancelled; 1 when a lost run is still standing after both calls
+ * (the watchdog's alarm stands, and the owner's `gh run cancel` is named).
+ * Afterwards, for a Signer run that ended, the same "dispatch one on main when
+ * none is on its way".
  */
-export async function cancelLost(repo, idsText, { exec, now, ghostIds = new Set(), untriedIds = new Set(), selfRunId }) {
+export async function cancelLost(repo, idsText, { exec, now, ghostIds = new Set(), untriedIds = new Set(), selfRunId, sleep }) {
   const text = String(idsText ?? "");
   const ids = text.split(",");
   const lines = ["## Run watchdog: lost runs", ""];
@@ -613,25 +662,20 @@ export async function cancelLost(repo, idsText, { exec, now, ghostIds = new Set(
       continue;
     }
     const what = `${run.name ?? "run"} #${id}: ${decision.jobs.map((j) => `job \`${j.name}\` never got a runner (${hours(Math.round(j.minutes))})`).join(", ")}`;
-    const refused = post(exec, `repos/${repo}/actions/runs/${id}/cancel`);
-    if (refused === null) {
+    const result = await cancelAndConfirm(repo, id, { exec, sleep });
+    if (result.ended) {
       cancelled.push(id);
       if (run.path === SIGNER_PATH) cancelledSigners.push(id);
-      lines.push(`- ${what}: CANCELLED.`);
+    }
+    if (!result.failed) {
+      lines.push(`- ${what}: ${result.line}`);
       continue;
     }
-    const forceRefused = post(exec, `repos/${repo}/actions/runs/${id}/force-cancel`);
-    if (forceRefused === null) {
-      cancelled.push(id);
-      if (run.path === SIGNER_PATH) cancelledSigners.push(id);
-      lines.push(`- ${what}: the cancel was refused (${refused}); the force-cancel was accepted: CANCELLED.`);
-    } else {
-      failed = true;
-      const row = untriedIds.has(Number(id))
-        ? `a person sets this ghost row's \`cancel_tried\` to \`true\` in tools/run-watchdog-data.mjs, after \`gh run cancel ${id}\`, so it is left alone from then on`
-        : `the owner runs \`gh run cancel ${id}\`, and if GitHub keeps it, adds its id to \`ghosts\` in tools/run-watchdog-data.mjs`;
-      lines.push(`- ${what}: the cancel was refused (${refused}) and so was the force-cancel (${forceRefused}); ${row}.`);
-    }
+    failed = true;
+    const row = untriedIds.has(Number(id))
+      ? `a person sets this ghost row's \`cancel_tried\` to \`true\` in tools/run-watchdog-data.mjs, after \`gh run cancel ${id}\`, so it is left alone from then on`
+      : `the owner runs \`gh run cancel ${id}\`, and if GitHub keeps it, adds its id to \`ghosts\` in tools/run-watchdog-data.mjs`;
+    lines.push(`- ${what}: ${result.line.replace(/\.$/, "")}; ${row}.`);
   }
   let dispatched = false;
   if (cancelledSigners.length > 0) {
@@ -673,7 +717,7 @@ export function signerAfterCancel(repo, cancelledIds, { exec }) {
   }
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env, { exec = execFileSync, fetch = globalThis.fetch, now = new Date(), write = (s) => process.stdout.write(s), data = loadData() } = {}) {
+export async function main(argv = process.argv.slice(2), env = process.env, { exec = execFileSync, fetch = globalThis.fetch, now = new Date(), write = (s) => process.stdout.write(s), data = loadData(), sleep } = {}) {
   const repo = env.GITHUB_REPOSITORY ?? "mihailinl/astra-registry";
   const { all: ghostIds, untried: untriedIds, refused: refusedIds } = ghostIdSets(data.ghosts);
   const selfRunId = env.GITHUB_RUN_ID ? Number(env.GITHUB_RUN_ID) : undefined;
@@ -684,7 +728,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, { ex
     return out.code;
   };
   if (argv.includes("--cancel-held")) return answer(await cancelHeld(repo, flagValue("--cancel-held"), { exec, fetch, now, gateHeldMinutes: data.gate_held_minutes }));
-  if (argv.includes("--cancel-lost")) return answer(await cancelLost(repo, flagValue("--cancel-lost"), { exec, now, ghostIds: refusedIds, untriedIds, selfRunId }));
+  if (argv.includes("--cancel-lost")) return answer(await cancelLost(repo, flagValue("--cancel-lost"), { exec, now, ghostIds: refusedIds, untriedIds, selfRunId, sleep }));
   const asOf = argv.includes("--now") ? new Date(flagValue("--now")) : now;
   const past = argv.includes("--now") ? asOf : undefined;
   const fetched = fetchUnfinished(repo, exec);

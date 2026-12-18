@@ -19,7 +19,7 @@ import test from "node:test";
 import { alertDecision } from "../alert.mjs";
 import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
-  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, LOST_JOB_MINUTES, lostDecision, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
+  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, CANCEL_SETTLE_MS, LOST_JOB_MINUTES, lostDecision, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
   render, runAgeMinutes, silent, UNFINISHED, ghostIdSets,
 } from "../../tools/run-watchdog.mjs";
 
@@ -276,6 +276,8 @@ function world(over = {}) {
     verdicts: { [HELD_SHA]: false, [MAIN_SHA]: true }, // sha -> root_acknowledged, or a function (sha) -> {status, text} / throws
     postFails: false,
     forceFails: false, // the force-cancel POST is refused
+    endsOn: "cancel", // what ends the run: an accepted "cancel" (the default), only an accepted "force"-cancel, or "never"
+    afterFails: false, // once a cancel or force-cancel was accepted, reading the run fails
     jobs: undefined, // the run's jobs as the API lists them; two jobs, `publish` waiting, when unset
     jobsTotal: undefined, // total_count of that list
     jobCreated: undefined, // the `publish` job's created_at; the run's created_at when unset
@@ -287,13 +289,19 @@ function world(over = {}) {
   };
   w.calls = [];
   w.posts = [];
+  w.slept = [];
+  w.sleep = async (ms) => { w.slept.push(ms); };
   let runReads = 0;
+  let posted = false; // a cancel or force-cancel was accepted
+  let ended = false; // and the run now reads completed
   w.exec = (_gh, args) => {
     if (args[1] === "-X") {
       w.posts.push(args.slice(1));
       if (args[3].endsWith("/dispatches") && w.dispatchFails) throw new Error("HTTP 422");
       if (args[3].endsWith("/cancel") && w.postFails) throw new Error("HTTP 409: Cannot cancel");
       if (args[3].endsWith("/force-cancel") && w.forceFails) throw new Error("HTTP 409: Cannot force-cancel");
+      if (args[3].endsWith("/cancel")) { posted = true; ended = w.endsOn === "cancel"; }
+      if (args[3].endsWith("/force-cancel")) { posted = true; ended = w.endsOn === "cancel" || w.endsOn === "force"; }
       return "";
     }
     const url = args[1];
@@ -317,6 +325,8 @@ function world(over = {}) {
       return JSON.stringify({ sha: w.mainSha });
     }
     if (/\/actions\/runs\/[0-9]+$/.test(url)) {
+      if (posted && w.afterFails) throw new Error("HTTP 502");
+      if (ended) return JSON.stringify({ ...w.run, status: "completed", conclusion: "cancelled" });
       runReads += 1;
       return JSON.stringify(runReads > 1 && w.reread ? w.reread : w.run);
     }
@@ -635,6 +645,8 @@ test("sign.yml has a job named publish in environment publish: GATE_JOB and SIGN
 // ── a run whose job GitHub never gave a runner (Signer 50102488474, 2026-12-17) ──
 
 const LOST_ID = 50102488474;
+/** An `updated_at` two seconds after the run began `min` minutes ago, as 50102488474's was. */
+const updatedAfter = (min) => new Date(Date.parse(ago(min)) + 2000).toISOString();
 const LOST_SHA = "d1c34d905a7d4040330bb7aa0c0aa607deeff8bb";
 
 /** The jobs of 50102488474 as the API listed them: two finished, `publish` queued for good. */
@@ -647,7 +659,7 @@ const lostJobs = (minutes = 18 * 60, over = {}) => [
 /** Signer run 50102488474: queued, approved by the gate (nothing pending), 18 hours with no runner. */
 function lostWorld(over = {}) {
   return world({
-    run: { id: LOST_ID, name: "Signer", path: SIGNER_PATH, status: "queued", event: "workflow_run", head_sha: LOST_SHA, created_at: ago(18 * 60), run_started_at: ago(18 * 60), run_attempt: 1, html_url: `https://github.com/o/r/actions/runs/${LOST_ID}` },
+    run: { id: LOST_ID, name: "Signer", path: SIGNER_PATH, status: "queued", event: "workflow_run", head_sha: LOST_SHA, created_at: ago(18 * 60), updated_at: updatedAfter(18 * 60), run_started_at: ago(18 * 60), run_attempt: 1, html_url: `https://github.com/o/r/actions/runs/${LOST_ID}` },
     environments: [],
     jobs: lostJobs(),
     verdicts: { [LOST_SHA]: true, [MAIN_SHA]: true }, // acknowledged: cancelDecision would refuse it, and is never asked
@@ -657,7 +669,7 @@ function lostWorld(over = {}) {
 
 async function cancelLost(w, ids = String(LOST_ID), env = {}, data) {
   let printed = "";
-  const code = await main(["--cancel-lost", ids], { GITHUB_REPOSITORY: "o/r", ...env }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; }, data });
+  const code = await main(["--cancel-lost", ids], { GITHUB_REPOSITORY: "o/r", ...env }, { exec: w.exec, fetch: w.fetch, now: NOW, write: (t) => { printed += t; }, data, sleep: w.sleep });
   return { code, text: printed };
 }
 
@@ -686,7 +698,7 @@ test("lost: cancel-lost cancels it, then dispatches sign.yml on main when no Sig
   const { code, text } = await cancelLost(w);
   assert.equal(code, 0);
   assert.deepEqual(w.posts, [CANCEL(LOST_ID), DISPATCH], "the cancel, then the dispatch, and no force-cancel");
-  assert.match(text, new RegExp(`Signer #${LOST_ID}: job \`publish\` never got a runner \\(18 h\\): CANCELLED\\.`));
+  assert.match(text, new RegExp(`Signer #${LOST_ID}: job \`publish\` never got a runner \\(18 h\\): CANCELLED \\(the run reads completed\\)\\.`));
   assert.match(text, /sign\.yml dispatched on main/);
 });
 
@@ -737,7 +749,7 @@ test("lost: a job that has waited 29 minutes is not lost, 30 is", async () => {
 test("lost: a job with a runner, a step, or fields that are not as GitHub states them is not lost", () => {
   const job = lostJobs()[2];
   assert.equal(Math.round(noRunnerMinutes(job, NOW)), 18 * 60);
-  assert.equal(Math.round(noRunnerMinutes({ ...job, status: "waiting" }, NOW)), 18 * 60, "a job waiting counts as queued");
+  assert.equal(noRunnerMinutes({ ...job, status: "waiting" }, NOW), null, "a job waiting is on a protection rule: the held path owns it");
   for (const [name, over] of Object.entries({
     "in progress": { status: "in_progress" }, "completed": { status: "completed" }, "pending": { status: "pending" },
     "a runner name": { runner_name: "GitHub Actions 9" }, "a runner id": { runner_id: 9 },
@@ -792,13 +804,13 @@ test("lost: a cancel GitHub refuses is followed by one force-cancel, and both ou
   const accepted = lostWorld({ postFails: true, signerRuns: [{ id: LOST_ID, status: "queued" }] });
   const a = await cancelLost(accepted);
   assert.deepEqual(accepted.posts, [CANCEL(LOST_ID), FORCE(LOST_ID), DISPATCH], "cancel refused, force-cancel once, then the dispatch");
-  assert.match(a.text, /the cancel was refused \(HTTP 409: Cannot cancel\); the force-cancel was accepted: CANCELLED/);
+  assert.match(a.text, /the cancel was refused \(HTTP 409: Cannot cancel\); the force-cancel was accepted and the run reads completed: CANCELLED/);
   assert.equal(a.code, 0);
   const refused = lostWorld({ postFails: true, forceFails: true, signerRuns: [{ id: LOST_ID, status: "queued" }] });
   const r = await cancelLost(refused);
   assert.deepEqual(refused.posts, [CANCEL(LOST_ID), FORCE(LOST_ID)], "one force-cancel, never a second, and no dispatch for a run still standing");
   assert.equal(r.code, 1, "a refusal stays red");
-  assert.match(r.text, /the cancel was refused \(HTTP 409: Cannot cancel\) and so was the force-cancel \(HTTP 409: Cannot force-cancel\)/);
+  assert.match(r.text, /the cancel was refused \(HTTP 409: Cannot cancel\); the force-cancel was refused too \(HTTP 409: Cannot force-cancel\)/);
   assert.ok(r.text.includes(`gh run cancel ${LOST_ID}`));
   assert.match(r.text, /ghosts/);
 });
@@ -859,7 +871,7 @@ test("lostDecision is the only judge, and says the first condition that fails", 
 });
 
 test("lost: at most ten are handed to cancel-held, and at most twenty runs have their jobs read", async () => {
-  const many = Array.from({ length: 25 }, (_, i) => ({ id: 60000000000 + i, name: "Plugins ingest", path: ".github/workflows/plugins-ingest.yml", status: "queued", event: "schedule", head_sha: LOST_SHA, created_at: ago(120), run_started_at: ago(120), run_attempt: 1, html_url: `https://github.com/o/r/actions/runs/${60000000000 + i}` }));
+  const many = Array.from({ length: 25 }, (_, i) => ({ id: 60000000000 + i, name: "Plugins ingest", path: ".github/workflows/plugins-ingest.yml", status: "queued", event: "schedule", head_sha: LOST_SHA, created_at: ago(120), updated_at: ago(119), run_started_at: ago(120), run_attempt: 1, html_url: `https://github.com/o/r/actions/runs/${60000000000 + i}` }));
   const reads = [];
   const exec = (_gh, args) => {
     const url = args[1];
@@ -932,7 +944,7 @@ test("untried ghost: a refused cancel is force-cancelled once, and when both are
   const c = await cancelLost(w, String(LOST_ID), {}, data);
   assert.deepEqual(w.posts, [CANCEL(LOST_ID), FORCE(LOST_ID)]);
   assert.equal(c.code, 1, "red until a person flips the row");
-  assert.match(c.text, /so was the force-cancel .*a person sets this ghost row's `cancel_tried` to `true` in tools\/run-watchdog-data\.mjs/);
+  assert.match(c.text, /the force-cancel was refused too .*a person sets this ghost row's `cancel_tried` to `true` in tools\/run-watchdog-data\.mjs/);
   const plain = await cancelLost(lostWorld({ postFails: true, forceFails: true }), String(LOST_ID), {}, withGhosts([]));
   assert.doesNotMatch(plain.text, /ghost row's/, "a run that is no ghost row is told as before");
   assert.match(plain.text, /adds its id to `ghosts`/);
@@ -958,14 +970,14 @@ test("untried ghost: one that is not lost (a job in progress) keeps the old word
   const w = lostWorld({ jobs: [...lostJobs(), { name: "pages", status: "in_progress", runner_name: "GitHub Actions 7", runner_id: 7, steps: [{}], created_at: ago(3) }] });
   const v = await watch(w, data);
   assert.equal(v.out.lost, "");
-  assert.match(v.text, /Stuck and not cancelled yet \(nobody has asked GitHub; the owner runs `gh run cancel <id>`/);
+  assert.match(v.text, /Stuck and not cancelled yet \(nobody has asked GitHub, and the watchdog cancels only a run with a job that never got a runner, so a run with no jobs is the owner's: `gh run cancel <id>`/);
   const c = await cancelLost(w, String(LOST_ID), {}, data);
   assert.deepEqual(w.posts, []);
   assert.match(c.text, /is in progress/);
 });
 
 test("untried ghost: after the stale lost runs, so a ghost never takes a real run's place among the ten", async () => {
-  const stale = (id) => ({ id, name: "Plugins ingest", path: ".github/workflows/plugins-ingest.yml", status: "queued", event: "schedule", head_sha: LOST_SHA, created_at: ago(120), run_started_at: ago(120), run_attempt: 1, html_url: "u" });
+  const stale = (id) => ({ id, name: "Plugins ingest", path: ".github/workflows/plugins-ingest.yml", status: "queued", event: "schedule", head_sha: LOST_SHA, created_at: ago(120), updated_at: ago(119), run_started_at: ago(120), run_attempt: 1, html_url: "u" });
   const runs = [stale(61000000001), stale(LOST_ID), stale(61000000002)];
   const exec = (_gh, args) => {
     const url = args[1];
@@ -982,4 +994,97 @@ test("untried ghost: after the stale lost runs, so a ghost never takes a real ru
   assert.equal(code, 1, "the two stale runs are red");
   assert.equal(out.ids, "61000000001,61000000002", "the ghost is not alarmed");
   assert.equal(out.lost, `61000000001,61000000002,${LOST_ID}`, "stale first, then the untried ghost");
+});
+
+// ── review of 837b87c8: F1 updated_at, F2 waiting jobs, F3 confirm the end, F5 no jobs ──
+
+test("F1: a run updated less than 30 minutes ago is not lost, even when its job is old; 50102488474's own two-second update is", async () => {
+  const w = lostWorld();
+  assert.equal(Date.parse(w.run.updated_at) - Date.parse(w.run.created_at), 2000, "the fixture is the real run's shape");
+  assert.equal((await watch(w)).out.lost, String(LOST_ID));
+  for (const [name, updated_at, why] of [
+    ["updated 10 minutes ago (a `queue: max` group advanced)", ago(10), /it was updated less than 30 min ago/],
+    ["updated 29 minutes ago", ago(29), /it was updated less than 30 min ago/],
+    ["no updated_at", undefined, /when it was last updated could not be read/],
+    ["an updated_at that is not a date", "soon", /when it was last updated could not be read/],
+  ]) {
+    const x = lostWorld({ run: { ...w.run, updated_at } });
+    assert.equal((await watch(x)).out.lost, "", name);
+    const c = await cancelLost(x);
+    assert.deepEqual(x.posts, [], name);
+    assert.match(c.text, why, name);
+  }
+  assert.equal(lostDecision({ run: { ...w.run, updated_at: ago(30) }, jobs: lostJobs(), pendingEnvironments: [], now: NOW }).lost, true, "exactly 30 minutes counts");
+});
+
+test("F2: a job `waiting` is on a protection rule and is never a lost runner", async () => {
+  const w = lostWorld({ jobs: lostJobs(18 * 60, { status: "waiting" }) });
+  const { out } = await watch(w);
+  assert.equal(out.codes, "A_RUN_STALE");
+  assert.equal(out.lost, "");
+  const c = await cancelLost(w);
+  assert.deepEqual(w.posts, []);
+  assert.match(c.text, /no job has waited 30 min or more with no runner and no step/);
+});
+
+test("F3: CANCELLED only when the run reads completed after the wait; the wait is five seconds, once", async () => {
+  assert.equal(CANCEL_SETTLE_MS, 5000);
+  const w = lostWorld({ signerRuns: [{ id: LOST_ID, status: "queued" }] });
+  const c = await cancelLost(w);
+  assert.deepEqual(w.slept, [5000]);
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID), DISPATCH]);
+  assert.match(c.text, /CANCELLED \(the run reads completed\)/);
+  // The read after the POST is after the wait: sleep is asked before the run is read again.
+  const order = [];
+  const x = lostWorld();
+  const exec = x.exec;
+  x.exec = (gh, args) => { order.push(args[1] === "-X" ? `POST ${args[3].split("/").pop()}` : "GET"); return exec(gh, args); };
+  x.sleep = async () => { order.push("sleep"); };
+  await cancelLost(x);
+  const at = order.indexOf("POST cancel");
+  assert.deepEqual(order.slice(at, at + 3), ["POST cancel", "sleep", "GET"], "the cancel, the wait, then the run is read");
+});
+
+test("F3: an accepted cancel that leaves the run standing is force-cancelled once, and CANCELLED waits for the second read", async () => {
+  const w = lostWorld({ endsOn: "force", signerRuns: [{ id: LOST_ID, status: "queued" }] });
+  const c = await cancelLost(w);
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID), FORCE(LOST_ID), DISPATCH]);
+  assert.deepEqual(w.slept, [5000, 5000]);
+  assert.match(c.text, /the cancel was accepted, but the run still reads queued after 5 s; the force-cancel was accepted and the run reads completed: CANCELLED\./);
+  assert.equal(c.code, 0);
+});
+
+test("F3: a run that survives both calls is red, is not reported cancelled, and a Signer is not dispatched for it", async () => {
+  const w = lostWorld({ endsOn: "never", signerRuns: [] });
+  const c = await cancelLost(w);
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID), FORCE(LOST_ID)], "one force-cancel, never a second");
+  assert.equal(c.code, 1);
+  assert.doesNotMatch(c.text, /CANCELLED/);
+  assert.match(c.text, /the force-cancel was accepted, but the run still reads queued after 5 s; the owner runs `gh run cancel 50102488474`/);
+  assert.equal(c.text.includes("sign.yml dispatched"), false);
+});
+
+test("F3: an accepted cancel whose run cannot be read again is neither CANCELLED nor force-cancelled nor red", async () => {
+  const w = lostWorld({ afterFails: true });
+  const c = await cancelLost(w);
+  assert.deepEqual(w.posts, [CANCEL(LOST_ID)], "no force-cancel on a guess, no dispatch");
+  assert.equal(c.code, 0);
+  assert.doesNotMatch(c.text, /CANCELLED/);
+  assert.match(c.text, /the cancel was accepted, but the run could not be read again; the next pass says whether it ended/);
+});
+
+test("F5: an untried ghost row with no jobs at all is never lost and keeps the `gh run cancel` advice", async () => {
+  const data = withGhosts([ROW({ cancel_tried: false })]);
+  const w = lostWorld({ jobs: [] }); // total_count 0, as the five 2026-12-07 runs read
+  const v = await watch(w, data);
+  assert.equal(v.out.lost, "");
+  assert.equal(v.code, 0);
+  assert.match(v.text, /Stuck and not cancelled yet \(nobody has asked GitHub, and the watchdog cancels only a run with a job that never got a runner, so a run with no jobs is the owner's: `gh run cancel <id>` for each, then drops its row\): Signer #50102488474\./);
+  assert.doesNotMatch(v.text, /LOST/);
+  const c = await cancelLost(w, String(LOST_ID), {}, data);
+  assert.deepEqual(w.posts, []);
+  assert.match(c.text, /no job has waited 30 min or more/);
+  const src = fs.readFileSync(path.join(ROOT, "tools", "run-watchdog-data.mjs"), "utf8");
+  assert.match(src, /These five have NO jobs at all/);
+  assert.match(fs.readFileSync(path.join(ROOT, "docs", "RUNBOOK.md"), "utf8"), /The five 2026-12-07 incident rows have no jobs at all, so they never qualify/);
 });

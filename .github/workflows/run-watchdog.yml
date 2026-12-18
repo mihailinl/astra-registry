@@ -296,11 +296,13 @@ jobs:
   # hours; 15 later Signer runs cancelled behind it. The held rule cannot take
   # it (its root IS acknowledged), so the second step cancels it, in every
   # workflow, when `lostDecision` still says so here: the run is queued,
-  # in progress or waiting; a job `queued` or `waiting` has had no runner and no
-  # step for 30 minutes; no job of the run is in progress; no deployment waits
-  # for an answer. Nothing was ever on a runner, so no step is interrupted and
-  # no key was handed out. A cancel GitHub refuses is followed by one
-  # force-cancel; for a Signer the same dispatch as above.
+  # in progress or waiting, and neither it nor a job has changed for 30
+  # minutes; a job `queued` has had no runner and no step; no job of the run is
+  # in progress; no deployment waits for an answer. Nothing was ever on a
+  # runner, so no step is interrupted and no key was handed out. It says the
+  # run is cancelled only when it reads completed afterwards; a cancel GitHub
+  # refuses or ignores is followed by one force-cancel; for a Signer the same
+  # dispatch as above.
   #
   # The job takes from the watchdog job no more than candidate ids (digits,
   # checked here) and reads everything else again itself.

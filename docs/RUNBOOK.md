@@ -1003,20 +1003,25 @@ support to purge it. For the six known ghosts (37655506182, 39698520903,
 started it (queued, no runner, no step, 18 hours), and 15 later Signer runs were
 cancelled behind it. The held rule could not take it (its root IS acknowledged).
 The watchdog now cancels such a run itself, in every workflow: when a job has
-been `queued` or `waiting` for 30 minutes with no runner and no step, no job of
-the run is in progress, and no deployment waits for an answer, its `cancel-held`
-job cancels the run (after reading all of it again), and a Signer is dispatched
-on main when none is on its way. The summary marks the run `LOST` and says what
+been `queued` for 30 minutes with no runner and no step (a job `waiting` is on a
+protection rule, which the held path owns), the run itself has not been updated
+for 30 minutes, no job of the run is in progress, and no deployment waits for an
+answer, its `cancel-held` job cancels the run (after reading all of it again),
+and a Signer is dispatched on main when none is on its way. It says "CANCELLED"
+only when the run reads `completed` five seconds after the cancel; otherwise it
+force-cancels once. The summary marks the run `LOST` and says what
 was done; the alarm is the ordinary `A_RUN_STALE` with the run's id. Nothing for
 a person to do unless the cancel is refused: the job then tries one
 force-cancel, and if that is refused too the summary names `gh run cancel <id>`,
 and the ghost rule above applies. The same goes for a ghost row with
 `cancel_tried: false` in `tools/run-watchdog-data.mjs` (nobody has asked GitHub
-yet, e.g. the five 2026-12-07 incident runs): when it is lost it is cancelled
-the same way, and pages nothing, since a ghost is never stale. If GitHub
-refuses the cancel and the force-cancel, the `cancel-held` job is red and a
-person sets that row's `cancel_tried` to `true`; from then on it is a known
-ghost and is left alone.
+yet) that has a job with no runner: it is cancelled the same way, and pages
+nothing, since a ghost is never stale. If GitHub refuses the cancel and the
+force-cancel, the `cancel-held` job is red and a person sets that row's
+`cancel_tried` to `true`; from then on it is a known ghost and is left alone.
+The five 2026-12-07 incident rows have no jobs at all, so they never qualify:
+for them the summary keeps the old advice, `gh run cancel <id>` for each, then
+drop the row.
 
 **Ingest and moderation hold no workflow-level group (since fix No. 2).** In
 `Plugins ingest` and `Plugins moderation` only the job that pushes to `main`
