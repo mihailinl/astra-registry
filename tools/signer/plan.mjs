@@ -6,14 +6,6 @@
 // what is signed. Not a trust-root file: this is the code that left the job
 // holding the key. `planRun` is both halves in one process, for the suites.
 //
-// The catalogue build's half of a signer run: `sign.yml`'s `prepare` job,
-// which holds no key (contract 6.48.0; the narrowing plan's step 3). It
-// validates the sources and builds the catalogue (`catalogueGate`), and
-// tools/signer/prepare.mjs uploads the result unsigned for the `publish` job,
-// whose root code (tools/signer/signed.mjs) reads it as data and decides
-// what is signed. Not a trust-root file: this is the code that left the job
-// holding the key. `planRun` is both halves in one process, for the suites.
-//
 // What the signer is going to do this run, decided before anything is signed.
 //
 // One run, two documents, and D4's rule that **each document stands alone**:
