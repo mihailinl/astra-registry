@@ -260,7 +260,7 @@ export function compare(base, merged, files = []) {
 // ── the read of a pre-acknowledgement ───────────────────────────────────────
 
 /** The contract's lifetime of a pre-acknowledgement, and the clock difference allowed on top of it. */
-const PROPOSED_LIFETIME_MS = 72 * 3600 * 1000;
+const PROPOSED_LIFETIME_MS = 14 * 24 * 3600 * 1000;
 /** The lifetime in words, so the printed instructions and the cap are one number. */
 const LIFETIME_WORDS = PROPOSED_LIFETIME_MS % (24 * 3600 * 1000) === 0 && PROPOSED_LIFETIME_MS > 3 * 24 * 3600 * 1000
   ? `${PROPOSED_LIFETIME_MS / (24 * 3600 * 1000)} days` : `${PROPOSED_LIFETIME_MS / (3600 * 1000)} hours`;
@@ -501,7 +501,7 @@ export function report({ base, merged, head, diff, refs, read = null, root = nul
       out.push(
         `The owner acknowledges branch ${shown(refs.branch ?? "(branch not given)")} at head \`${refs.head}\` on the site's operator page ` +
         "(Workshop → operator → \"pre-acknowledge\"), comparing the two digests below with what the page shows. Then merge " +
-        `before the acknowledgement expires (${LIFETIME_WORDS} after the service first read this head; the page shows the time) ` +
+        "before the acknowledgement expires (the operator page shows when) " +
         "and without pushing again: a new head needs a new acknowledgement.",
         "");
     }

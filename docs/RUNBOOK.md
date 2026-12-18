@@ -932,8 +932,8 @@ acknowledges `main` again. Instead:
 1. The owner acknowledges the branch on the site's operator page (Workshop →
    operator → "pre-acknowledge"), comparing the head and the two digests the
    summary prints with what the page shows.
-2. Merge before the acknowledgement expires (the operator page shows the time;
-   72 hours after the service first read the head), and **do not push to the
+2. Merge before the acknowledgement expires (the operator page shows the time),
+   and **do not push to the
    branch again**: a new head
    is a new tree, and needs a new acknowledgement.
 
