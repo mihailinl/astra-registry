@@ -72,11 +72,14 @@ import fs from "node:fs";
 
 import { cleanEnv } from "./lib/git-env.mjs";
 
-/** The registry's copy of TRUST-31's list. */
-export const SET_FILE = "bot/tests/code-paths.test.mjs";
-/** The contract's token file, and the member that carries the set's digest. */
-export const TOKEN_FILE = "schema/contract-tokens-v1.json";
+/** The registry's copy of TRUST-31's lists, and the contract's token file (tools/lib/trust31-set.mjs). */
+export { LEGACY_SET_FILE, SET_FILE, TOKEN_FILE } from "./lib/trust31-set.mjs";
+import { LEGACY_SET_FILE, SET_FILE, TOKEN_FILE } from "./lib/trust31-set.mjs";
+/** The member that carries the set's digest. */
 export const TOKEN_MEMBER = "trust31_tracked_set_sha256";
+/** Since contract 6.43.0: the trust root's list (`root` in SET_FILE, `ROOT` in LEGACY_SET_FILE), and its digest's member. */
+export const ROOT_LIST = "ROOT";
+export const ROOT_TOKEN_MEMBER = "trust31_root_set_sha256";
 /** This check and its workflow. A pull request that edits either is told so. */
 export const OWN_FILES = ["tools/trust31-pr-check.mjs", ".github/workflows/trust31-set.yml"];
 
@@ -88,6 +91,12 @@ export const CHANGED =
 export const PRE_ACKNOWLEDGED =
   "TRUST-31: this PR changes the bot's acknowledged tree, and the owner has acknowledged exactly this tree " +
   "before the merge.";
+export const ROOT_NEEDS_OWNER =
+  "TRUST-31: this PR changes the trust root, so it needs the owner's pre-ack. Merging it before he acknowledges " +
+  "its tree puts every bot call in shadow and holds the signer (no release publishes).";
+export const AUTO_ON_MERGE =
+  "TRUST-31: this PR changes the bot's acknowledged tree outside the trust root; the service acknowledges it on " +
+  "merge when checks pass.";
 export const CANNOT_SAY =
   "TRUST-31: this check cannot say what the service will compare.";
 export const NO_READ_YET =
@@ -98,112 +107,13 @@ const HEX40 = /^[0-9a-f]{40}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
-/** A refusal to answer: exit 2, and never a verdict. */
-export class CannotRead extends Error {}
-
-// ── the set ─────────────────────────────────────────────────────────────────
-
-/**
- * `ENTRIES` out of the text of `bot/tests/code-paths.test.mjs`, as data. The
- * text is never run: it is the pull request's.
- *
- * A list here is `const NAME = [` up to its `]`, holding quoted strings,
- * comments, commas and `...OTHER` where OTHER is such a list in the same
- * text. Anything else is refused, because a member this reader skipped would
- * be an entry the digest silently lacks.
- */
-export function parseEntries(source, name = "ENTRIES") {
-  const open = new Set();
-  const list = (id) => {
-    if (open.has(id)) throw new CannotRead(`${SET_FILE}: \`${id}\` spreads itself`);
-    const found = [...source.matchAll(new RegExp(`^(?:export )?const ${id.replace(/\$/g, "\\$")} = \\[`, "gm"))];
-    if (found.length !== 1) {
-      throw new CannotRead(`${SET_FILE}: ${found.length} declarations of \`const ${id} = [\` at the start of a line, and this reader needs exactly one`);
-    }
-    open.add(id);
-    const out = [];
-    let i = found[0].index + found[0][0].length;
-    const where = () => `line ${source.slice(0, i).split("\n").length}`;
-    for (;;) {
-      const c = source[i];
-      if (c === undefined) throw new CannotRead(`${SET_FILE}: \`${id}\` never closes`);
-      if (c === "]") break;
-      if (c === "," || /\s/.test(c)) { i += 1; continue; }
-      if (source.startsWith("//", i)) {
-        const end = source.indexOf("\n", i);
-        if (end < 0) throw new CannotRead(`${SET_FILE}: \`${id}\` never closes`);
-        i = end;
-        continue;
-      }
-      if (source.startsWith("/*", i)) {
-        const end = source.indexOf("*/", i + 2);
-        if (end < 0) throw new CannotRead(`${SET_FILE}: a comment in \`${id}\` never closes`);
-        i = end + 2;
-        continue;
-      }
-      if (c === '"' || c === "'") {
-        const end = source.indexOf(c, i + 1);
-        const value = end < 0 ? "\n" : source.slice(i + 1, end);
-        if (/[\\\n]/.test(value)) throw new CannotRead(`${SET_FILE}: a string in \`${id}\` at ${where()} is not a plain one`);
-        out.push(value);
-        i = end + 1;
-        continue;
-      }
-      if (source.startsWith("...", i)) {
-        const other = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(source.slice(i + 3));
-        if (!other) throw new CannotRead(`${SET_FILE}: \`${id}\` spreads something that is not a name, at ${where()}`);
-        out.push(...list(other[0]));
-        i += 3 + other[0].length;
-        continue;
-      }
-      throw new CannotRead(
-        `${SET_FILE}: \`${id}\` holds something at ${where()} that is neither a quoted path nor a spread of a list ` +
-        "in the same file, so the set cannot be read as data");
-    }
-    open.delete(id);
-    return out;
-  };
-  const entries = list(name);
-  const problems = entryProblems(entries);
-  if (problems.length) throw new CannotRead(`${SET_FILE}: ${problems.join("; ")}`);
-  return entries;
-}
-
-const SEGMENT = /^[A-Za-z0-9._-]+$/;
-
-/** The grammar `bot/tests/code-paths.test.mjs` states for an entry, and no entry twice. */
-export function entryProblems(entries) {
-  const problems = [];
-  if (!entries.length) problems.push("the set is empty");
-  const seen = new Set();
-  for (const e of entries) {
-    const segments = entryPath(e).split("/");
-    if (!segments.every((s) => SEGMENT.test(s) && s !== "." && s !== "..")) problems.push(`${JSON.stringify(e)} is not a literal path`);
-    if (seen.has(entryPath(e))) problems.push(`${JSON.stringify(e)} is in the set twice`);
-    seen.add(entryPath(e));
-  }
-  return problems;
-}
-
-/** The path git is asked for: the entry, less the `/` that marks a directory. */
-export const entryPath = (entry) => entry.replace(/\/$/, "");
-
-/** Sorted by BYTES. A locale's order puts `.github/` after `bot/` and moves the digest. */
-export const sortEntries = (entries) =>
-  [...entries].sort((a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8")));
-
-/** `tracked_set_sha256`: every entry followed by a newline, the last one too. */
-export const setDigest = (entries) => sha256(sortEntries(entries).map((e) => `${e}\n`).join(""));
-
-/**
- * Is this path at or beneath the entry? By path component, for both kinds of
- * entry: git resolves `bot/ingest.mjs` to that path and to nothing else, so
- * `bot/ingest.mjs.bak` is outside, and `bot/library/x` is outside `bot/lib/`.
- */
-export function covers(entry, p) {
-  const at = entryPath(entry);
-  return p === at || p.startsWith(`${at}/`);
-}
+// The set's reader, its grammar and its recipe live in tools/lib/trust31-set.mjs
+// since contract 6.43.0, because the bot's writers refuse a commit into the
+// set with the same reading (F1). Re-exported here, where they were.
+export {
+  CannotRead, covers, entryPath, entryProblems, legacyLists, listsAt, parseEntries, parseLists, setDigest, sortEntries,
+} from "./lib/trust31-set.mjs";
+import { CannotRead, covers, entryPath, legacyLists, listsAt, setDigest, sortEntries } from "./lib/trust31-set.mjs";
 
 // ── the tree ────────────────────────────────────────────────────────────────
 
@@ -230,24 +140,80 @@ export function treeLines(entries, rows) {
 export const lineText = (l) => `${l.entry} ${l.mode} ${l.oid}`;
 export const treeDigest = (lines) => sha256(lines.map((l) => `${lineText(l)}\n`).join(""));
 
-/** Everything this check knows about one tree: the set it carries, and the tree under that set. */
-export function stateOf({ source, tokenText = null, lsTree }) {
-  const entries = sortEntries(parseEntries(source));
-  let token = null;
-  if (tokenText !== null) {
-    try {
-      const value = JSON.parse(tokenText)?.[TOKEN_MEMBER];
-      if (typeof value === "string" && HEX64.test(value)) token = value;
-    } catch { /* an unreadable token file names no digest, which is said below */ }
-  }
+/** A token file's 64-hex member, or null. */
+function tokenMember(tokenText, member) {
+  if (tokenText === null) return null;
+  try {
+    const value = JSON.parse(tokenText)?.[member];
+    return typeof value === "string" && HEX64.test(value) ? value : null;
+  } catch { return null; } // an unreadable token file names no digest, which is said below
+}
+
+/** `lists` as given, or LEGACY_SET_FILE's text read as lists (a tree from before contract 6.48.0, and the tests' sources). */
+const listsOf = ({ source, lists }) => lists ?? legacyLists(source);
+
+/**
+ * The trust root as one tree carries it (contract 6.43.0): its list, its
+ * digest by the set's recipe, and the token file's `trust31_root_set_sha256`.
+ * `entries` is null where the tree declares no root. `source` is
+ * LEGACY_SET_FILE's text, or `lists` what `listsAt` read; root entries are
+ * files, which both readers hold.
+ */
+export function rootOf(source, tokenText = null, lists = null) {
+  const token = tokenMember(tokenText, ROOT_TOKEN_MEMBER);
+  const read = listsOf({ source, lists });
+  if (read.root === null) return { entries: null, set: null, token };
+  const dirs = read.root.filter((e) => e.endsWith("/"));
+  if (dirs.length) throw new CannotRead(`${read.file}: \`${ROOT_LIST}\` names directories (${dirs.join(", ")}); the trust root is files`);
+  return { entries: read.root, set: setDigest(read.root), token };
+}
+
+/** Everything this check knows about one tree: the set it carries, the tree under that set, and its root list. */
+export function stateOf({ source, lists = null, tokenText = null, lsTree }) {
+  const read = listsOf({ source, lists });
+  const entries = read.set;
+  const token = tokenMember(tokenText, TOKEN_MEMBER);
   const lines = treeLines(entries, typeof lsTree === "string" ? parseLsTree(lsTree) : lsTree);
   return {
     entries,
+    file: read.file,
     set: setDigest(entries),
     token,
     lines,
     tree: treeDigest(lines),
     unresolved: lines.filter((l) => l.mode === "-").map((l) => l.entry),
+    root: rootOf(source, tokenText, read),
+  };
+}
+
+/**
+ * Does the pull request change the trust root? Its list, or what one of its
+ * files holds, base against merge result, under the merge result's list (the
+ * base's when the merge result has none). `baseLines`/`mergedLines` are
+ * `treeLines` of that list at each side.
+ *
+ * `known: false` is a merge result with no ROOT: nothing here can say what is
+ * root, so the change is read as the owner's, as every change was before 6.43.0.
+ */
+export function compareRoot({ base, merged, baseLines = [], mergedLines = [] }) {
+  const b = base.root ?? { entries: null, set: null, token: null };
+  const m = merged.root ?? { entries: null, set: null, token: null };
+  if (m.entries === null) return { known: false, touched: true, setChanged: false, added: [], removed: [], changed: [] };
+  const setChanged = b.set !== m.set || (b.token !== null && m.token !== null && b.token !== m.token);
+  const before = new Map(baseLines.map((l) => [l.entry, l]));
+  const changed = mergedLines.filter((l) => {
+    const was = before.get(l.entry);
+    return !was || was.mode !== l.mode || was.oid !== l.oid;
+  }).map((l) => ({ entry: l.entry, base: before.get(l.entry) ?? null, merged: l }));
+  const was = new Set(b.entries ?? []);
+  const now = new Set(m.entries);
+  return {
+    known: true,
+    touched: setChanged || changed.length > 0,
+    setChanged,
+    added: m.entries.filter((e) => !was.has(e)),
+    removed: (b.entries ?? []).filter((e) => !now.has(e)),
+    changed,
   };
 }
 
@@ -437,22 +403,46 @@ const fileLine = (f) =>
   `${f.status} ${shown(f.path)}${f.status === "M" && f.modeBefore !== f.modeAfter ? ` (mode ${f.modeBefore} → ${f.modeAfter})` : ""}`;
 const side = (l) => (l ? `${l.mode} ${l.oid}` : "(not in the set)");
 
+/** Where the merge result's root list and the token file's root digest disagree, or null. */
+function rootTokenProblem(merged) {
+  const r = merged.root;
+  if (!r) return null;
+  if (r.entries === null) {
+    return r.token === null ? null
+      : `${TOKEN_FILE} names a trust root (\`${ROOT_TOKEN_MEMBER}\` ${r.token}) and ${merged.file ?? SET_FILE} declares no trust root`;
+  }
+  if (r.token === null) return `${TOKEN_FILE} names no \`${ROOT_TOKEN_MEMBER}\` at the merge result, and ${merged.file ?? SET_FILE} declares a trust root`;
+  if (r.token !== r.set) {
+    return `the registry's copy of the trust root (${r.entries.length} files in ${merged.file ?? SET_FILE}, digest ${r.set}) is not ` +
+      `the root the contract's token file names (${r.token})`;
+  }
+  return null;
+}
+
 /**
  * The verdict and the text of it. `read` is `proposedRead`'s answer, asked
  * only when the tree changes and an acknowledgement of this head could cover
- * the merge.
+ * the merge. `root` is `compareRoot`'s answer; without one nothing is known
+ * about the root, and a change is the owner's, as before 6.43.0.
  */
-export function report({ base, merged, head, diff, refs, read = null }) {
+export function report({ base, merged, head, diff, refs, read = null, root = null }) {
   const out = [];
   const fork = Boolean(refs.repo && refs.headRepo && refs.repo.toLowerCase() !== refs.headRepo.toLowerCase());
+  // The automatic acknowledgement needs a head in the registry's own repository, and that has to be said, not assumed.
+  const sameRepo = Boolean(refs.repo && refs.headRepo && !fork);
   const changed = diff.setChanged || diff.treeChanged;
+  const rootDiff = root ?? { known: false, touched: true, setChanged: false, added: [], removed: [], changed: [] };
   const tokenProblem = merged.token === null
     ? `${TOKEN_FILE} names no \`${TOKEN_MEMBER}\` at the merge result`
     : merged.token !== merged.set
-      ? `the registry's copy of the set (${merged.entries.length} entries in ${SET_FILE}, digest ${merged.set}) is not the set the ` +
+      ? `the registry's copy of the set (${merged.entries.length} entries in ${merged.file ?? SET_FILE}, digest ${merged.set}) is not the set the ` +
         `contract's token file names (${merged.token})`
-      : null;
+      : rootTokenProblem(merged);
   const headCovers = head.set === merged.set && head.tree === merged.tree;
+  // Contract 6.43.0: a change outside the trust root, from the registry's own
+  // repository, is acknowledged by the service on merge once `suites` and
+  // `registry-selftest` pass. The owner's word stays for the root.
+  const auto = changed && rootDiff.known && !rootDiff.touched && sameRepo;
 
   let verdict;
   let exit;
@@ -462,22 +452,39 @@ export function report({ base, merged, head, diff, refs, read = null }) {
   } else if (tokenProblem) {
     verdict = `${CANNOT_SAY} The service compiles the contract's set, and ${tokenProblem}. The digests below are not ones the site will show.`;
     exit = 1;
-  } else if (!changed) {
+  } else if (!changed && !(rootDiff.known && rootDiff.touched)) {
+    // A root list that moves with nothing in the set is still the owner's:
+    // the token file is outside the set.
     verdict = NOT_TOUCHED;
     exit = 0;
   } else if (!fork && headCovers && read?.ok) {
     verdict = `${PRE_ACKNOWLEDGED} Merge it without pushing again, before ${read.expiresAt}.`;
     exit = 0;
+  } else if (auto) {
+    // Green, as a notice (the narrowing plan's step 0): the service
+    // acknowledges such a merge itself once `suites` and `registry-selftest`
+    // pass, and the owner gets one notice with «Вернуть». Red here sent
+    // agents to ask him for a pre-acknowledgement he did not need to give.
+    verdict = AUTO_ON_MERGE;
+    exit = 0;
   } else {
-    verdict = CHANGED;
+    // A root change, or a change whose root cannot be said, stays red: it
+    // waits for the owner's pre-acknowledgement.
+    verdict = rootDiff.known && rootDiff.touched ? ROOT_NEEDS_OWNER : CHANGED;
     exit = 1;
   }
 
   out.push("## TRUST-31 set", "", `**${verdict}**`, "");
 
-  if (changed && exit === 1 && !tokenProblem) {
+  if (changed && (exit === 1 || auto) && !tokenProblem) {
     out.push("### What to do", "");
-    if (fork) {
+    if (auto) {
+      out.push(
+        "Nothing from the owner. When `suites` and `registry-selftest` pass on the head, the service acknowledges the merge " +
+        "commit itself and sends the owner one notice with «Вернуть», which puts it back in shadow if he presses it. " +
+        "A pre-acknowledgement of this branch is still possible and still keeps the bot from pausing at all.",
+        "");
+    } else if (fork) {
       out.push(
         `This pull request comes from a fork (${shown(refs.headRepo)}). **A fork's branch can never be pre-acknowledged**: the ` +
         `contract lets the owner name only a branch of the registry's own repository (${shown(refs.repo)}). A maintainer pushes ` +
@@ -521,6 +528,27 @@ export function report({ base, merged, head, diff, refs, read = null }) {
     else if (!read) out.push("Not asked.", "");
     else if (read.ok) out.push(`The service answers that this head is ${read.reason}, with the same two digests.`, "");
     else out.push(`${read.kind === "unset" ? "Not asked: " : "Red: "}${read.reason}.`, "");
+  }
+
+  if (changed || (rootDiff.known && rootDiff.touched)) {
+    out.push("### The trust root", "");
+    if (!rootDiff.known) {
+      out.push(`The merge result declares no trust root in ${merged.file ?? SET_FILE}, so what is root cannot be said, and the change is read as the owner's.`, "");
+    } else if (!rootDiff.touched) {
+      out.push("No root entry and no part of the root list changes.", "");
+    } else {
+      if (rootDiff.setChanged) {
+        out.push(`- the root list: **changed**` +
+          (rootDiff.added.length ? `; added ${rootDiff.added.map(shown).join(", ")}` : "") +
+          (rootDiff.removed.length ? `; removed ${rootDiff.removed.map(shown).join(", ")}` : "") +
+          (!rootDiff.added.length && !rootDiff.removed.length ? "; the token file's root digest moved and the list did not" : ""));
+      }
+      if (rootDiff.changed.length) {
+        out.push(`- root files whose line differs (${rootDiff.changed.length}): ${rootDiff.changed.slice(0, 100).map((c) => shown(c.entry)).join(", ")}` +
+          (rootDiff.changed.length > 100 ? `, … and ${rootDiff.changed.length - 100} more` : ""));
+      }
+      out.push("");
+    }
   }
 
   out.push("### What was read", "",
@@ -582,11 +610,10 @@ const commit = (dir, name) => {
 
 /** The state of one tree-ish, read out of git objects and never out of the working tree. */
 export function readState(dir, treeish) {
-  const source = git(dir, ["show", `${treeish}:${SET_FILE}`], { fail: false });
-  if (source === null) throw new CannotRead(`${SET_FILE} is not in ${treeish}, so the set cannot be read there`);
-  const entries = parseEntries(source);
-  const lsTree = git(dir, ["ls-tree", "--full-tree", treeish, "--", ...entries.map(entryPath)]);
-  return stateOf({ source, tokenText: git(dir, ["show", `${treeish}:${TOKEN_FILE}`], { fail: false }), lsTree });
+  const lists = listsAt((rel) => git(dir, ["show", `${treeish}:${rel}`], { fail: false }));
+  if (lists === null) throw new CannotRead(`neither ${SET_FILE} nor ${LEGACY_SET_FILE} is in ${treeish}, so the set cannot be read there`);
+  const lsTree = git(dir, ["ls-tree", "--full-tree", treeish, "--", ...lists.set.map(entryPath)]);
+  return stateOf({ lists, tokenText: git(dir, ["show", `${treeish}:${TOKEN_FILE}`], { fail: false }), lsTree });
 }
 
 /** Every path that differs between two trees, whether the set names it or not. */
@@ -642,6 +669,7 @@ export async function main(argv = process.argv.slice(2), { env = process.env, wr
         `job_workflow_sha    ${at}`,
         `tracked_set_sha256  ${state.set}   (${state.entries.length} entries${state.token === state.set ? ", the token file's digest" : ", NOT the token file's digest"})`,
         `tree_sha256         ${state.tree}   (${state.unresolved.length} resolving to nothing${state.unresolved.length ? `: ${state.unresolved.join(", ")}` : ""})`,
+        ...(state.root.entries ? [`root_set_sha256     ${state.root.set}   (${state.root.entries.length} files${state.root.token === state.root.set ? ", the token file's digest" : ", NOT the token file's digest"})`] : []),
         ...wrong.map((w) => `WRONG: ${w}`),
         "",
       ].join("\n"));
@@ -682,13 +710,18 @@ export async function main(argv = process.argv.slice(2), { env = process.env, wr
     const headState = readState(dir, head);
     const files = diffFiles(dir, base, mergedTree);
     const diff = compare(baseState, mergedState, files);
+    const rootList = mergedState.root.entries ?? baseState.root.entries;
+    const rootLinesAt = (treeish) => (rootList
+      ? treeLines(rootList, parseLsTree(git(dir, ["ls-tree", "--full-tree", treeish, "--", ...rootList])))
+      : []);
+    const root = compareRoot({ base: baseState, merged: mergedState, baseLines: rootLinesAt(base), mergedLines: rootLinesAt(mergedTree) });
     const fork = Boolean(args.repo && args["head-repo"] && args.repo.toLowerCase() !== args["head-repo"].toLowerCase());
     const headCovers = headState.set === mergedState.set && headState.tree === mergedState.tree;
     const read = (diff.setChanged || diff.treeChanged) && !fork && headCovers && mergedState.token === mergedState.set
       ? await proposedRead({ url: args["read-url"] ?? env.TRUST31_PROPOSED_READ_URL ?? "", head, set: headState.set, tree: headState.tree, fetch })
       : null;
     const result = report({
-      base: baseState, merged: mergedState, head: headState, diff, read,
+      base: baseState, merged: mergedState, head: headState, diff, read, root,
       refs: {
         base, baseNote, head, mergedNote,
         branch: args.branch || null, repo: args.repo || null, headRepo: args["head-repo"] || null,

@@ -216,21 +216,20 @@ import {
 } from "./lib/settled.mjs";
 import { POLICY_CODES } from "./lib/policy/constants.mjs";
 import { createClient, operatorActResult } from "./lib/service.mjs";
+// The verifier (a trust-root file since contract 6.48.0), and the tree it reads an act's facts from.
 import {
   ACT_CODES,
   ACTS_DIR,
   ASSERTION_MEMBERS,
-  actRecord,
   canonicalBody,
   keyByCredential,
   keyFingerprint,
   loadPin,
   pinRefusal,
-  readActRecords,
-  treeView,
   verifyAct,
   verifyBatch,
-} from "./lib/operator-act.mjs";
+} from "./lib/operator-act-verify.mjs";
+import { actRecord, readActRecords, treeView } from "./lib/operator-act.mjs";
 import { Refusal as ActRefusal, applyOperatorAct } from "./lib/operator-acts.mjs";
 import { reasonOf } from "./lib/service-decide.mjs";
 import { buildIndex } from "../tools/build-index.mjs";

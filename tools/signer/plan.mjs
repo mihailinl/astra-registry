@@ -1,3 +1,19 @@
+// The catalogue build's half of a signer run: `sign.yml`'s `prepare` job,
+// which holds no key (contract 6.48.0; the narrowing plan's step 3). It
+// validates the sources and builds the catalogue (`catalogueGate`), and
+// tools/signer/prepare.mjs uploads the result unsigned for the `publish` job,
+// whose root code (tools/signer/signed.mjs) reads it as data and decides
+// what is signed. Not a trust-root file: this is the code that left the job
+// holding the key. `planRun` is both halves in one process, for the suites.
+//
+// The catalogue build's half of a signer run: `sign.yml`'s `prepare` job,
+// which holds no key (contract 6.48.0; the narrowing plan's step 3). It
+// validates the sources and builds the catalogue (`catalogueGate`), and
+// tools/signer/prepare.mjs uploads the result unsigned for the `publish` job,
+// whose root code (tools/signer/signed.mjs) reads it as data and decides
+// what is signed. Not a trust-root file: this is the code that left the job
+// holding the key. `planRun` is both halves in one process, for the suites.
+//
 // What the signer is going to do this run, decided before anything is signed.
 //
 // One run, two documents, and D4's rule that **each document stands alone**:
@@ -74,128 +90,22 @@
 // exactly as `tools/selftest/rehearsal-r2.mjs`'s "D10's own inputs alone
 // commit nothing" records.
 
-import fs from "node:fs";
-import path from "node:path";
-
-import { CATALOGUE_PATHSPEC, buildCatalogue } from "../build-index.mjs";
-import { SERIAL_FLAGS, SERIAL_PATHSPEC, buildRevocations } from "../lib/revocations.mjs";
+import { buildCatalogue } from "../build-index.mjs";
 import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
-import { REPO_ROOT } from "../lib/sources.mjs";
 import { runValidation } from "../validate.mjs";
-import { blobAt, gitMaybe, revCount } from "./git.mjs";
+import {
+  indexSizeVerdict, maxIndexBytes, planSigning, pluginsWithoutPublisher, serialsAt,
+} from "./signed.mjs";
 
-export const SIGNED_BRANCH = "signed";
-
-/**
- * D2: each `signed` commit holds these four documents, and since contract
- * 6.28.0 beside them exactly the asset files the catalogue's `icon` and
- * `readme_file` members name, under `registry/v1/assets/` (BOT-109,
- * tools/lib/catalogue-assets.mjs; written in tools/signer/run.mjs).
- */
-export const SIGNED_FILES = {
-  index: "registry/v1/index.json",
-  revocations: "registry/v1/revocations.json",
-  trust: "registry/v1/trust.json",
-  root: "registry/v1/root.json",
-};
-
-/** D2's two byte copies: never generated or signed here, compared with `signed`'s head. */
-export const COPIED_DOCUMENTS = Object.freeze(["trust", "root"]);
-
-/** D4's cadence: an unchanged document is re-signed once the head's is this old. */
-export const RESIGN_AFTER_HOURS = 20;
-
-// ── who refreshes an unchanged document (2026-09-24) ────────────────────────
-//
-// ROLL-14 arms every shipped client only after THREE CONSECUTIVE UNATTENDED
-// re-signs, and SERVE-41's re-sign is "attempted, unattended and at least
-// hourly" — the schedule. The decision below used to be blind to what started
-// the run, so any `push` or `workflow_run` that landed after the 20-hour mark
-// re-signed first. Measured on `signed` on 2026-09-24: four of its five
-// re-signs were fired by a `push` (de0d294, f2afd04, 5966ccf, 430efba), each
-// a merge minutes past the mark, and one by the schedule (5b46b89). With
-// several lanes merging a day that resets the unattended count every time,
-// and the claim ROLL-14 exists to test — the documents stay fresh with nobody
-// watching — is never the one that gets tested.
-//
-// So an UNCHANGED document is refreshed at 20 h only by the schedule, or by a
-// hand dispatch (RUNBOOK §7, the recovery drill). A `push` or `workflow_run`
-// run still publishes every CHANGED document at once, exactly as before, and
-// refreshes an unchanged one only as a backstop, at 34 h.
-//
-// Why 34, and why this weakens no bound. The longest gap between two runs of
-// any hourly schedule in this repository is 13.34 h (build-index.yml, 472
-// scheduled runs from 2026-08-12, the gap ending 2026-08-28T18:47Z); sign.yml's
-// own, over its 21 scheduled runs from 2026-09-20T11:36Z to 09-23T23:47Z, is
-// 6.26 h, with a mean of 4.21 h. So the schedule's refresh lands by
-// 20 + 13.34 = 33.34 h after the last one, before the backstop can pre-empt it,
-// and the backstop is under Table 5-C's 36 h operator alarm on the served list,
-// its 72 h page, and CLIENT-81's 7-day staleness. The catalogue's 30 days are
-// further still. A quiet day with no pushes was already schedule-only.
-export const BACKSTOP_RESIGN_AFTER_HOURS = 34;
-
-/**
- * Every event `sign.yml` starts on, and the age at which that run re-signs an
- * unchanged document. `tools/selftest/signer.mjs` holds these keys equal to
- * the workflow's `on:` block, so a trigger added there must choose here.
- */
-export const RESIGN_HOURS_BY_EVENT = Object.freeze({
-  schedule: RESIGN_AFTER_HOURS,
-  workflow_dispatch: RESIGN_AFTER_HOURS,
-  push: BACKSTOP_RESIGN_AFTER_HOURS,
-  workflow_run: BACKSTOP_RESIGN_AFTER_HOURS,
-});
-
-/**
- * The re-sign age for the event that started this run (`GITHUB_EVENT_NAME`).
- * No event is a run from an operator's shell, which gets D4's 20 h. An event
- * `sign.yml` does not list is refused rather than guessed: either answer would
- * be a decision nobody took.
- */
-export function resignAfterHoursFor(event) {
-  if (event === undefined || event === null || event === "") return RESIGN_AFTER_HOURS;
-  if (!Object.hasOwn(RESIGN_HOURS_BY_EVENT, event)) {
-    throw new Error(
-      `the signer was started by \`${event}\`, and RESIGN_HOURS_BY_EVENT in tools/signer/plan.mjs names no ` +
-      `re-sign age for it (it names ${Object.keys(RESIGN_HOURS_BY_EVENT).join(", ")}). A trigger added to sign.yml ` +
-      "decides whether its runs may refresh an unchanged document, in the same commit",
-    );
-  }
-  return RESIGN_HOURS_BY_EVENT[event];
-}
-
-const HOUR_MS = 3600 * 1000;
-
-const hoursBetween = (from, to) => (Date.parse(to) - Date.parse(from)) / HOUR_MS;
-
-/**
- * The part of a document a fresh generation reproduces: `signed`, minus the two
- * members signing stamps.
- *
- * A DENYLIST and not an allowlist, and the difference decides what happens when
- * a member is added to either document. An allowlist — `{schema, serial,
- * revocations}` — silently stops comparing anything new, so a member added to
- * the generator would make every run report "unchanged" and the new member
- * would never reach `signed` at all, with nothing red. Naming the two members
- * that are NOT content fails the other way: a third publication-time member
- * added without a thought here shows up as a document that changes every run,
- * which is loud.
- *
- * `tools/build-index.mjs`'s `indexContent` is the same projection for the
- * catalogue and the suite asserts the two agree, so this is not a second
- * opinion about the catalogue — it is the same opinion, extended to the list.
- */
-export function contentOf(doc) {
-  const signed = doc?.signed ?? doc ?? {};
-  const { issued_at, expires_at, ...content } = signed;
-  return content;
-}
-
-/** TRUST-28's comparand: the listings, with the publisher block taken off each. */
-export function pluginsWithoutPublisher(doc) {
-  const signed = doc?.signed ?? doc ?? {};
-  return (signed.plugins ?? []).map(({ publisher, ...rest }) => rest);
-}
+// The decisions root code makes (the signed head, the serials, the list's
+// gate, each document's decision, the byte copies and the signing plan) moved
+// to tools/signer/signed.mjs with the split; re-exported here for the readers
+// that knew them in this file (tools/served-set/, the selftest).
+export {
+  BACKSTOP_RESIGN_AFTER_HOURS, CATALOGUE_PATHSPEC, COPIED_DOCUMENTS, RESIGN_AFTER_HOURS, RESIGN_HOURS_BY_EVENT,
+  SIGNED_BRANCH, SIGNED_FILES, carryAlert, contentOf, copiesAt, decideCopy, decideDocument, fetchSignedHead,
+  indexSizeVerdict, listGate, maxIndexBytes, planSigning, pluginsWithoutPublisher, resignAfterHoursFor, serialsAt,
+} from "./signed.mjs";
 
 /**
  * The listing members a commit outside plugins/ may teach the generator, and
@@ -298,116 +208,6 @@ export function readmeLossNote(held, serial) {
   const n = held.ids.length;
   return `${n} entr${n === 1 ? "y loses" : "ies lose"} the inline \`readme\` at serial ${serial} (contract 6.38.0); ` +
     `withheld until a commit under plugins/ raises the serial (TRUST-28): ${held.ids.join(", ")}`;
-}
-
-/**
- * SERVE-49's cap, from policy/limits.json. Never a literal in a gate.
- *
- * Read from THIS repository, not from the tree being signed, which is
- * `tools/validate.mjs`'s rule for the same reason it gives there: a tree
- * supplies the sources to be judged and does not get to supply the rules it is
- * judged by. A catalogue that could raise its own ceiling by editing a file
- * inside itself has no ceiling.
- */
-export function maxIndexBytes(root = REPO_ROOT) {
-  const limits = JSON.parse(fs.readFileSync(path.join(root, "policy", "limits.json"), "utf8"));
-  const n = limits.max_index_bytes;
-  if (!Number.isSafeInteger(n) || n <= 0) {
-    throw new Error(`policy/limits.json max_index_bytes is ${JSON.stringify(n)}, not a positive integer`);
-  }
-  return n;
-}
-
-/**
- * SERVE-49, as a decision over a number so it can be tested at the boundary.
- *
- * `what` says which bytes were measured: `generated`, the plan's early gate
- * over the generator's output, or `signed`, the run's gate over the bytes
- * `signed` will hold and a client receives (`tools/signer/run.mjs`; ops
- * couplings 155). Only the second is SERVE-49 on what clients refuse.
- */
-export function indexSizeVerdict(byteLength, limit, what = "generated") {
-  if (byteLength <= limit) return { ok: true, message: null };
-  const measured = what === "signed"
-    ? `the signed catalogue, with its \`issued_at\`, \`expires_at\` and signatures, is ${byteLength} bytes, ` +
-      `which the service (SERVE-50) and every client refuse, and policy/limits.json caps it at ${limit}`
-    : `the generated catalogue is ${byteLength} bytes and policy/limits.json caps it at ${limit}`;
-  return {
-    ok: false,
-    message:
-      `${measured} ` +
-      `(SERVE-49). The catalogue at \`signed\`'s head is carried; raising the cap is a written ` +
-      `decision in policy/limits.json, and the note there says what grew.`,
-  };
-}
-
-/**
- * `signed`'s head: the four documents, their exact bytes, and the commit.
- *
- * `{present: false}` before the first signer run has created the branch, which
- * is not an error — it is R1's opening state, and every carry below is
- * conditioned on it.
- *
- * The fetch lands in a ref of the signer's own — not `refs/remotes/<remote>/…`
- * — for two reasons: `remote` may be a URL or a path, which cannot be spliced
- * into a ref name at all, and a job that writes to the remote-tracking ref of
- * the branch it is about to push is a job whose next `git push` has an opinion
- * it did not form itself.
- *
- * @param {{root: string, remote?: string, branch?: string, fetch?: boolean, ref?: string}} opts
- */
-export function fetchSignedHead({
-  root,
-  remote = "origin",
-  branch = SIGNED_BRANCH,
-  fetch = true,
-  ref = `refs/astra-signer/${branch}`,
-}) {
-  if (fetch) {
-    const fetched = gitMaybe(
-      ["fetch", "--quiet", "--no-tags", remote, `+refs/heads/${branch}:${ref}`],
-      { root },
-    );
-    if (!fetched.ok) {
-      return { present: false, reason: `no ${remote}/${branch}: ${fetched.error}`, sha: null, bytes: {}, documents: {} };
-    }
-  }
-  const resolved = gitMaybe(["rev-parse", "--verify", `${ref}^{commit}`], { root });
-  if (!resolved.ok) {
-    return { present: false, reason: `no ${ref}: ${resolved.error}`, sha: null, bytes: {}, documents: {} };
-  }
-  const sha = resolved.out.trim();
-  const bytes = {};
-  const documents = {};
-  const parseErrors = [];
-  for (const [name, rel] of Object.entries(SIGNED_FILES)) {
-    const text = blobAt({ root, ref: sha, path: rel });
-    bytes[name] = text;
-    if (text === null) {
-      parseErrors.push(`${rel} is missing from ${branch}@${sha.slice(0, 12)}`);
-      documents[name] = null;
-      continue;
-    }
-    try {
-      documents[name] = JSON.parse(text);
-    } catch (e) {
-      documents[name] = null;
-      parseErrors.push(`${rel} at ${branch}@${sha.slice(0, 12)} is not readable JSON (${e.message})`);
-    }
-  }
-  return { present: true, reason: null, sha, ref, bytes, documents, parseErrors };
-}
-
-/**
- * D3's two formulas, at an explicit commit.
- *
- * @param {{root: string, sha: string}} opts
- */
-export function serialsAt({ root, sha }) {
-  return {
-    index: revCount({ root, sha, pathspec: CATALOGUE_PATHSPEC }),
-    revocations: revCount({ root, sha, pathspec: SERIAL_PATHSPEC, flags: SERIAL_FLAGS }) + 1,
-  };
 }
 
 /**
@@ -553,320 +353,15 @@ export async function catalogueGate({ root, serial, head, limit }) {
 }
 
 /**
- * The list's gates (D4).
+ * The whole run's plan in one process: the prepare job's catalogue gate and
+ * root's signing plan over it. What the selftest asks; a signer run splits it
+ * across two jobs (tools/signer/prepare.mjs, then tools/signer/run.mjs).
  *
- * Built from `tools/revocations/**` alone. Nothing here reads
- * `registry/v1/revocations.json` on `main`: that file is an unsigned
- * regeneration compared by content at its own serial (ROLL-12), and a stale one
- * — which is what it is between an advisory commit and the next `build-index`
- * run — must not be able to hold a withdrawal back.
- *
- * @param {{root: string, serial: number, head: object}} opts
+ * @param {object} opts  as `planSigning` (signed.mjs) takes them, less `catalogue`, plus
+ * @param {number} [opts.limit]  SERVE-49's cap for the early gate; defaults to policy/limits.json
  */
-export function listGate({ root, serial, head }) {
-  const failures = [];
-  const notes = [];
-
-  let candidate = null;
-  let bytes = null;
-  try {
-    // Advisory validation, ROLL-50's host refusal included, happens inside
-    // buildRevocations: it refuses to build from invalid sources.
-    candidate = buildRevocations({ root, serial });
-    bytes = stableStringify(candidate);
-    const again = stableStringify(buildRevocations({ root, serial }));
-    if (again !== bytes) {
-      failures.push("two generations of the withdrawal list at one serial produced different bytes");
-    }
-  } catch (e) {
-    failures.push(`the withdrawal list does not generate: ${e.message}`);
-    return { ok: false, failures, notes, candidate: null, bytes: null, serial };
-  }
-
-  const headDoc = head?.present ? head.documents.revocations : null;
-  const headSerial = headDoc?.signed?.serial;
-  if (Number.isSafeInteger(headSerial) && serial < headSerial) {
-    failures.push(
-      `the list's serial at the Source-Commit is ${serial} and \`signed\`'s head is ${headSerial} ` +
-      `(SERVE-36). The daemon replaces its set on a strictly greater serial and may only add on an ` +
-      `equal one, so a list that goes backwards is a list every armed client refuses.`,
-    );
-  }
-
-  return { ok: failures.length === 0, failures, notes, candidate, bytes, serial };
-}
-
-/**
- * One document's decision, given its gates and the head.
- *
- * `changed` and `resign` are signed this run at `now`; `unchanged` and `carry`
- * re-commit the head's exact bytes and differ only in whether that is news.
- * `blocked` is the one state the run cannot commit through: the gates failed
- * and there is nothing to carry — either because `signed` has no head yet, or
- * because D10 forbids carrying this one.
- *
- * @param {{name: string, file: string, gate: object, head: object, now: string,
- *          resignAfterHours?: number, carryAllowed?: boolean}} opts
- */
-export function decideDocument({
-  name,
-  file,
-  gate,
-  head,
-  now,
-  resignAfterHours = RESIGN_AFTER_HOURS,
-  carryAllowed = true,
-}) {
-  const headDoc = head?.present ? head.documents[name] : null;
-  const headBytes = head?.present ? head.bytes[name] : null;
-  const canCarry = carryAllowed && headDoc !== null && typeof headBytes === "string";
-
-  const carry = (reasons) => ({
-    document: name,
-    file,
-    decision: "carry",
-    reasons,
-    serial: headDoc?.signed?.serial ?? null,
-    bytes: headBytes,
-    issued_at: headDoc?.signed?.issued_at ?? null,
-    expires_at: headDoc?.signed?.expires_at ?? null,
-  });
-  const blocked = (reasons, why) => ({
-    document: name,
-    file,
-    decision: "blocked",
-    reasons,
-    blocked_because: why,
-    serial: gate.serial,
-    bytes: null,
-  });
-
-  if (!gate.ok) {
-    if (!canCarry) {
-      return blocked(
-        gate.failures,
-        carryAllowed
-          ? "`signed` has no usable copy of this document to carry forward"
-          : "D10's compromise mode forbids carrying a document signed by the dropped key",
-      );
-    }
-    return carry(gate.failures);
-  }
-
-  const candidateContent = stableStringify(contentOf(gate.candidate));
-  const headContent = headDoc ? stableStringify(contentOf(headDoc)) : null;
-
-  if (headContent !== candidateContent) {
-    // SERVE-89: a CHANGED document must carry an `issued_at` later than the
-    // one it replaces. Not a style rule — two documents at two serials with the
-    // same instant, or with time going backwards, is how a reader that orders
-    // by `issued_at` can be walked to the older one.
-    const headIssued = headDoc?.signed?.issued_at;
-    if (headIssued && !(Date.parse(now) > Date.parse(headIssued))) {
-      const reason =
-        `the catalogue changed but this run's clock (${now}) is not later than \`signed\`'s head ` +
-        `(${headIssued}) (SERVE-89)`;
-      return canCarry ? carry([reason]) : blocked([reason], "SERVE-89 and nothing to carry");
-    }
-    return {
-      document: name,
-      file,
-      decision: "changed",
-      reasons: [],
-      serial: gate.serial,
-      candidate: gate.candidate,
-      issued_at: now,
-    };
-  }
-
-  const age = hoursBetween(headDoc.signed.issued_at, now);
-  if (age >= resignAfterHours) {
-    return {
-      document: name,
-      file,
-      decision: "resign",
-      reasons: [`\`signed\`'s copy was issued ${headDoc.signed.issued_at}, ${age.toFixed(2)} h ago`],
-      serial: gate.serial,
-      candidate: gate.candidate,
-      issued_at: now,
-    };
-  }
-  return {
-    document: name,
-    file,
-    decision: "unchanged",
-    reasons: [`unchanged and issued ${age.toFixed(2)} h ago; re-signed at ${resignAfterHours} h`],
-    serial: headDoc.signed.serial,
-    bytes: headBytes,
-    issued_at: headDoc.signed.issued_at,
-    expires_at: headDoc.signed.expires_at,
-  };
-}
-
-/**
- * One of D2's byte copies, against `signed`'s head.
- *
- * trust.json and root.json are not generated, gated or signed by this job:
- * the root ceremony made them, and the signer copies them from the
- * Source-Commit's tree (TRUST-3) into every commit. So whether one changed is
- * a comparison of bytes and nothing else — not of parsed content, because the
- * client verifies the root signature over what it is served, and a copy that
- * differs only in whitespace is still a different file on `main`.
- *
- * `bytes` is the Source-Commit's file as `blobAt` reads it, and the head's is
- * `fetchSignedHead`'s `bytes[name]`, keyed by the `SIGNED_FILES` name (`trust`,
- * `root`) and decoded by the same reader, so equal files compare equal. A file
- * that is not UTF-8 decodes leniently on both sides; `signRun` refuses such a
- * file at the Source-Commit (§0.7) whatever this says.
- *
- * `changed` is a reason to commit on its own. `absent` is a Source-Commit
- * without the file, which D2 cannot commit; `signRun` makes that refusal, so
- * the plan only declines to count it as a reason.
- *
- * @param {{name: string, file: string, bytes: string|null, head: object}} opts
- */
-export function decideCopy({ name, file, bytes, head }) {
-  if (bytes === null) {
-    return { document: name, file, decision: "absent", reason: `${file} is not in the Source-Commit's tree` };
-  }
-  const headBytes = head?.present ? head.bytes?.[name] : null;
-  if (typeof headBytes !== "string") {
-    const why = head?.present ? `\`signed\`'s head has no ${file}` : "`signed` has no head yet";
-    return { document: name, file, decision: "changed", reason: `${file} is published for the first time: ${why}` };
-  }
-  if (headBytes !== bytes) {
-    return { document: name, file, decision: "changed", reason: `${file} changed at this Source-Commit` };
-  }
-  return { document: name, file, decision: "unchanged", reason: null };
-}
-
-/**
- * What `planRun` would decide for D2's byte copies at `sourceCommit`.
- *
- * Exported so that `tools/signer/run.mjs` names them in its summary line
- * with this function, over the same three inputs, rather than with a
- * comparison of its own that could come to another answer.
- *
- * @param {{root: string, sourceCommit: string, head: object}} opts
- */
-export function copiesAt({ root, sourceCommit, head }) {
-  return Object.fromEntries(COPIED_DOCUMENTS.map((name) => [
-    name,
-    decideCopy({ name, file: SIGNED_FILES[name], bytes: blobAt({ root, ref: sourceCommit, path: SIGNED_FILES[name] }), head }),
-  ]));
-}
-
-/** D4: every carry alerts, and the alert says what is being served meanwhile. */
-export function carryAlert(result) {
-  const served = result.issued_at
-    ? `\`signed\`'s copy, issued ${result.issued_at} and expiring ${result.expires_at}, stays served`
-    : "nothing is served for it";
-  const outage =
-    result.document === "revocations"
-      ? " A carried withdrawal list is an outage, not a delay. SERVE-85 reports it 30 minutes after the oldest " +
-        "main commit whose list serial passed the carried one; at the carried serial, only when the entries " +
-        "differ, 30 minutes after main's head; and at its next run when main's serial is below the carried one " +
-        "(SERVE_85_SERIAL_AHEAD). A carry at the carried serial with the carried entries is reported by this " +
-        "alert alone."
-      : "";
-  return `CARRY ${result.file}: ${result.reasons.join("; ")}. ${served}.${outage}`;
-}
-
-/**
- * The whole run's plan.
- *
- * Holds no key and signs nothing — `carryCatalogueAllowed` is how D10's
- * compromise mode reaches here, as a boolean from
- * `tools/signer/key-window.mjs`, so that this file never has to know what a
- * key is.
- *
- * `commit` is true when nothing is refused and `commit_reasons` names at least
- * one thing to publish: a changed or re-signed catalogue or list, or a changed
- * trust.json or root.json (`copies`). Each reason is a sentence an operator
- * reads in the run's summary line.
- *
- * @param {object} opts
- * @param {string} opts.root
- * @param {string} opts.sourceCommit  main's head at run start
- * @param {object} opts.head          from fetchSignedHead
- * @param {string} opts.now           RFC 3339
- * @param {number} [opts.limit]       SERVE-49's cap; defaults to policy/limits.json
- * @param {number} [opts.resignAfterHours]
- * @param {boolean} [opts.carryCatalogueAllowed]
- */
-export async function planRun({
-  root,
-  sourceCommit,
-  head,
-  now,
-  limit,
-  resignAfterHours = RESIGN_AFTER_HOURS,
-  carryCatalogueAllowed = true,
-}) {
+export async function planRun({ root, sourceCommit, head, limit, ...rest }) {
   const serials = serialsAt({ root, sha: sourceCommit });
-  const cap = limit ?? maxIndexBytes();
-
-  const gates = {
-    index: await catalogueGate({ root, serial: serials.index, head, limit: cap }),
-    revocations: listGate({ root, serial: serials.revocations, head }),
-  };
-
-  const documents = {
-    index: decideDocument({
-      name: "index",
-      file: SIGNED_FILES.index,
-      gate: gates.index,
-      head,
-      now,
-      resignAfterHours,
-      carryAllowed: carryCatalogueAllowed,
-    }),
-    revocations: decideDocument({
-      name: "revocations",
-      file: SIGNED_FILES.revocations,
-      gate: gates.revocations,
-      head,
-      now,
-      resignAfterHours,
-    }),
-  };
-
-  const alerts = [];
-  const refusals = [];
-  for (const result of Object.values(documents)) {
-    if (result.decision === "carry") alerts.push(carryAlert(result));
-    if (result.decision === "blocked") {
-      refusals.push(
-        `BLOCKED ${result.file}: ${result.reasons.join("; ")} — ${result.blocked_because}. ` +
-        "A `signed` commit holds all four documents (D2), so the run commits nothing.",
-      );
-    }
-  }
-
-  // D2's byte copies. A changed one commits on its own, beside the catalogue
-  // and the list exactly as decided above (see the header, 2026-10-12).
-  const copies = copiesAt({ root, sourceCommit, head });
-
-  const notes = [...gates.index.notes, ...gates.revocations.notes];
-  const commitReasons = [
-    ...Object.values(documents)
-      .filter((d) => d.decision === "changed" || d.decision === "resign")
-      .map((d) => `${d.file} ${d.decision === "changed" ? "changed" : "is due its re-sign"}`),
-    ...Object.values(copies).filter((c) => c.decision === "changed").map((c) => c.reason),
-  ];
-  const commit = refusals.length === 0 && commitReasons.length > 0;
-
-  return {
-    source_commit: sourceCommit,
-    head_sha: head?.sha ?? null,
-    serials,
-    gates,
-    documents,
-    copies,
-    alerts,
-    notes,
-    refusals,
-    commit_reasons: commitReasons,
-    commit,
-  };
+  const catalogue = await catalogueGate({ root, serial: serials.index, head, limit: limit ?? maxIndexBytes() });
+  return planSigning({ root, sourceCommit, head, catalogue, ...rest });
 }

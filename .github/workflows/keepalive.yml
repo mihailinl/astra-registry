@@ -264,6 +264,9 @@ jobs:
             # asked again after every rebase: a rebased commit carries whatever
             # main moved to, and this job runs no validator of its own.
             node tools/lib/tree-modes.mjs HEAD
+            # TRUST-31 (contract 6.43.0): a bot commit writes no path in the set;
+            # bot code changes only through a reviewed merge (tools/lib/trust31-refuse.mjs).
+            node tools/lib/trust31-refuse.mjs --refuse-commit HEAD
             if git push origin HEAD:main; then
               echo "ok    pushed on attempt $attempt"
               exit 0

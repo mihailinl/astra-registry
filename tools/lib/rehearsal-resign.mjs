@@ -20,7 +20,7 @@
 //
 // ── what it runs, and why nothing is hand-assembled ─────────────────────────
 //
-// The re-sign is `tools/signer/run.mjs --step sign` and `--step commit`, the
+// The re-sign is `tools/signer/prepare.mjs --step prepare`, then `tools/signer/run.mjs --step sign` and `--step commit`, the
 // program `sign.yml` runs, against a throwaway registry:
 //
 // - its `main` is the canary's own, whose history holds step 0's
@@ -259,8 +259,8 @@ function signerEnv(extra = {}) {
   return { ...env, ...extra };
 }
 
-function signer(args, env) {
-  const r = spawnSync(process.execPath, [path.join("tools", "signer", "run.mjs"), ...args], {
+function signer(args, env, script = path.join("tools", "signer", "run.mjs")) {
+  const r = spawnSync(process.execPath, [script, ...args], {
     cwd: REPO, encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"],
   });
   return { status: r.status, out: r.stdout ?? "", err: r.stderr ?? "" };
@@ -417,7 +417,12 @@ async function run(argv, { fetchImpl, gitConfig = [], log, clock = Date.now, sle
   const now = rfc3339(nowMs);
   const tree = path.join(tmp, "signed-tree");
   const record = path.join(tmp, "record.json");
-  const signArgs = ["--step", "sign", "--root", work, "--source-commit", step0.sourceCommit, "--now", now,
+  // The catalogue is built as `sign.yml`'s prepare job builds it, then signed (contract 6.48.0).
+  const prepared = path.join(tmp, "prepared");
+  const prep = signer(["--step", "prepare", "--root", work, "--source-commit", step0.sourceCommit, "--out", prepared],
+    signerEnv(), path.join("tools", "signer", "prepare.mjs"));
+  if (prep.status !== 0) throw new Refusal("SIGNER", `the prepare step exited ${prep.status}: ${prep.err.trim().slice(-600)}`);
+  const signArgs = ["--step", "sign", "--root", work, "--source-commit", step0.sourceCommit, "--prepared", prepared, "--now", now,
     ...OUTGOING_ONLY.flatMap((k) => ["--test-key", k]), "--out", tree, "--record", record,
     ...(a.event ? ["--event", a.event] : [])];
   const signed = signer(signArgs, signerEnv());

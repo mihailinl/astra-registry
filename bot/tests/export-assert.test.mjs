@@ -431,7 +431,10 @@ function job(name) {
 
 test("sign.yml: publish signs without waiting for export-assert, which runs after it at the same Source-Commit", () => {
   const publish = job("publish");
-  assert.doesNotMatch(publish, /needs:/, "publish waits for something; assert-only means it waits for nothing new");
+  // The one thing publish waits for is its own catalogue build (contract 6.48.0: the `prepare` job, which holds no
+  // key); never export-assert, which is assert-only and runs after it.
+  const needs = [...publish.matchAll(/^\s+needs:\s*(.+)$/gm)].map((m) => m[1].trim());
+  assert.deepEqual(needs, ["prepare"], "publish waits for something but its prepare job; assert-only means it waits for nothing new");
   assert.match(publish, /source_commit: \$\{\{ steps\.source\.outputs\.sha \}\}/);
   const assertJob = job("export-assert");
   assert.match(assertJob, /^\s+needs: publish$/m);

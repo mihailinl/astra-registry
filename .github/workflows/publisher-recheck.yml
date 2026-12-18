@@ -113,6 +113,9 @@ jobs:
           # couplings 216). This job runs no validator, and staging
           # `publishers/` takes a link standing there as readily as a record.
           node tools/lib/tree-modes.mjs HEAD
+          # TRUST-31 (contract 6.43.0): a bot commit writes no path in the set;
+          # bot code changes only through a reviewed merge (tools/lib/trust31-refuse.mjs).
+          node tools/lib/trust31-refuse.mjs --refuse-commit HEAD
           git push
 
       # A withdrawal is the one outcome a person has to hear about. It used to

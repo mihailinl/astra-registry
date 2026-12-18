@@ -21,12 +21,16 @@
 // composite action and spawned script a run can reach, and fails on a target
 // the set does not name.
 //
-// **The set's definition lives here, in `bot/tests/`, which is OUTSIDE the
-// set, and that is deliberate.** Editing the list must not itself be a hashed-
-// path commit: changing what TRUST-31 covers is a contract MINOR under
-// SCOPE-1, published before the tree moves, not a change the service discovers
-// as a shadow transition. A definition that lived in `bot/lib/` would put
-// every widening of the set into the thing being widened.
+// **The set's definition is not here.** Since contract 6.48.0 the registry's
+// copy of the contract's two fenced blocks is `tools/lib/trust31-lists.json`
+// (`set` and `root`), read below and by `tools/lib/trust31-set.mjs`. Until then
+// it was `ENTRIES` and `ROOT` in this file, outside the set on purpose; it
+// moved because root code reads it, and a test file that root code reads
+// would make every new test a root change. The JSON file is a set entry
+// (through `tools/lib/`) and a root file, and the authorities stay the
+// contract's blocks and the service's compiled copy: a change to the lists is
+// a contract version first ("Who changes the lists"), and the token file's two
+// digests hold this copy to it.
 //
 // The set hash this file prints is what a TRUST-42 acknowledgement names
 // beside the `job_workflow_sha` (registry plan: ROLL-64, step 2). It is a
@@ -36,6 +40,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cleanEnv, fixtureEnv } from "../../tools/lib/git-env.mjs";
 import { ROLLOUT_MARKER_RE } from "../../tools/priv-scan.mjs";
+import { importClosure as walkImports } from "../../tools/lib/import-closure.mjs";
+import { parseLists, sortEntries } from "../../tools/lib/trust31-set.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -46,12 +52,12 @@ const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..",
 const git = (...args) =>
   execFileSync("git", args, { cwd: REPO, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: cleanEnv() });
 
-// ── the set, exactly as contract 0.21.0's TRUST-31 publishes it ─────────────
+// ── the set, exactly as the contract's TRUST-31 publishes it ────────────────
 //
-// Order matters only for the one exception: `schema/contract-tokens-v1.json`
-// is generated FROM the contract, so a contract version would otherwise be a
-// shadow transition, and every party would re-acknowledge the registry for a
-// document it had just agreed to.
+// Why each entry is there is the contract's TRUST-31 list of groups; the one
+// exception to keep in mind here is `schema/contract-tokens-v1.json`, which is
+// generated FROM the contract and is outside, or every contract version would
+// be a shadow transition.
 
 const WORKFLOWS = [
   ".github/workflows/plugins-ingest.yml",
@@ -94,232 +100,158 @@ const WORKFLOWS = [
 // without an ordinal on purpose**: this comment used to say "a nineteenth … or a
 // twelfth", 0.23.0 published both, and the sentence went on naming the release
 // before last as the next one.
-export const ENTRIES = [
-  ...WORKFLOWS,
-  // Contract 6.43.0. The one workflow whose job holds the index signing key.
-  // It holds no bot token, which is why it sat outside the set for being one
-  // of the "non-bot workflows"; but it decides what is signed with that key,
-  // so an edit to it changed what every installation is served with no
-  // acknowledgement and no shadow at all. It is an entry and NOT one of
-  // WORKFLOWS: (b) and (c) walk the BOT workflows' reach. The key-holding
-  // job's scripts (`tools/signer/{git,key-window,pages,plan,run}.mjs`,
-  // `site/build.mjs`) ARE entries, below; it is the workflow's other jobs —
-  // export-assert, alert, export-alert — that run
-  // `tools/signer/{export-assert,verdict,export-memory}.mjs`, which hold
-  // neither the key nor a bot token and which the set leaves outside.
-  // (Measured: with it in WORKFLOWS, (b) fails on
-  // `tools/signer/export-assert.mjs` and (c) on the data files beside it.)
-  ".github/workflows/sign.yml",
-  ".github/actions/",
-  "bot/alert.mjs",
-  "bot/asset-check.mjs",
-  "bot/baseline.mjs",
-  "bot/check-roots.mjs",
-  "bot/decide.mjs",
-  "bot/detectors.mjs",
-  "bot/export-issues.mjs",
-  "bot/gen-checks-doc.mjs",
-  "bot/heartbeat.mjs",
-  "bot/ingest.mjs",
-  // Contract 0.23.0's, and the first entry to arrive through the cost the two
-  // tests below state rather than before it: `bot/moderation-run.mjs` is the
-  // nineteenth top-level entry point, and the moderation workflow's `list`,
-  // `alert`, `commit`, `report` and `settled` jobs all run it.
-  "bot/moderation-run.mjs",
-  "bot/moderation.mjs",
-  "bot/publish-apply.mjs",
-  "bot/read-submission.mjs",
-  "bot/recheck-publishers.mjs",
-  "bot/run-checks.mjs",
-  "bot/sign-index.mjs",
-  // `bot/triage.mjs` and `bot/watch.mjs` stood here until cutover commits D
-  // and E deleted them (registry plan B-T5.2). Contract 2.5.0 took both out of
-  // TRUST-31's published set before either file went, so that neither deletion
-  // is found as a shadow transition; the registry's copy lost each in the
-  // commit that deleted the file.
-  "bot/lib/",
-  "bot/policy/",
-  "bot/manifest-probe/",
-  "tools/lib/",
-  "tools/validate.mjs",
-  "tools/build-index.mjs",
-  "tools/build-revocations.mjs",
-  // `tools/selftest.mjs` and its cases. The plan's first draft of this set put
-  // them under "tests and fixtures", outside — and `bot/publish-apply.mjs:480`
-  // runs `execFileSync(process.execPath, ["tools/selftest.mjs"])` with
-  // `stdio: "inherit"` as the last of five registry checks a publication must
-  // pass. The cases are covered by the DIRECTORY and not through the import
-  // walk, because `tools/selftest.mjs:107` loads them with
-  // `import(\`./selftest/${name}\`)` — a dynamic specifier no static closure
-  // can follow.
-  "tools/selftest.mjs",
-  "tools/selftest/",
-  "policy/limits.json",
-  // Contract 0.21.0. The same finding as `tools/selftest.mjs`, one gate
-  // EARLIER: `tools/validate.mjs` — the first of the five checks
-  // `bot/publish-apply.mjs` runs before it commits — imports
-  // `bot/lib/decisions.mjs`, which takes `DOCUMENT_MEMBERS`, `roleAddresses`,
-  // `scanDocument` and `shapeFindings` from `tools/priv-scan.mjs`. PRIV-2's
-  // member table and shape rules, which decide what a decision record may
-  // contain, were outside the set while the bot wrote records by them.
-  // `tools/priv-scan.mjs` imports `tools/coverage/rules.mjs`, and
-  // `tools/coverage/git.mjs` comes with it.
-  //
-  // **That import is gone** (dev/couplings.md entry 104). The decision writer
-  // takes the rules from `tools/lib/priv-rules.mjs`, under the `tools/lib/`
-  // entry, because `tools/priv-scan.mjs` also held `roleAddresses`, which reads
-  // `bot/security-contact.json` — outside this set — and exempted whatever
-  // address that file held from the bot's own PRIV-2 refusal. So leg (b)'s
-  // closure no longer reaches `tools/priv-scan.mjs` or `tools/coverage/rules.mjs`
-  // (52 modules to 51).
-  //
-  // **Contract 0.34.0 takes `tools/priv-scan.mjs` out, and only that one.** It
-  // is reached by no bot run through the closure below AND by none through the
-  // selftest's cases, whose own static imports this walk cannot follow (the
-  // runner loads them by a dynamic `import()`). `tools/coverage/rules.mjs` IS
-  // reached that second way: `tools/selftest/couplings.mjs` imports
-  // `tools/coverage/docs-advisory-url.mjs`, which imports it, and the publish
-  // path runs the selftest as its fifth gate — so taking it out would be the
-  // direction that opens a hole, and it stayed until that path was decided (ops
-  // pending item 19). Contract 0.38.0 decided it by bringing
-  // `docs-advisory-url.mjs` in beside it, below. `tools/coverage/git.mjs` is reached through
-  // `bot/lib/compile-decision.mjs`, which `bot/moderation-run.mjs` and
-  // `tools/validate.mjs` import.
-  //
-  // `tools/coverage/` is ENUMERATED and not taken whole: `drain-age`,
-  // `examples-staging-id`, `keepalive-age` and `reserved-id-mirror` are rule
-  // reporters the moderation-coverage workflow runs, and
-  // `priv-scan-exempt.json` is read only by the canary's own history walk. A
-  // directory entry is right when everything beneath it belongs; here five of
-  // eight do not. (`docs-advisory-url` is the sixth reporter, and 0.38.0 put it
-  // in, below, because a selftest case imports it.) What makes enumerating safe
-  // is leg (b): a file under `tools/coverage/` that a bot run starts reaching
-  // fails there, by name, the day it does.
-  "tools/coverage/rules.mjs",
-  "tools/coverage/git.mjs",
-  // ── contract 0.38.0: what the fifth gate LOADS, not only what the bot imports ──
-  //
-  // Ops pending item 19 and couplings entry 116, decided (a) for the owner on
-  // 2026-09-23. `bot/publish-apply.mjs` runs `tools/selftest.mjs` as the last of
-  // its five checks and the moderation commit job runs it too, and the runner
-  // loads its cases by a dynamic `import()` that leg (b) cannot follow. The
-  // cases reach — by import, by a node child, by a temp copy run as a child —
-  // the 31 modules below, measured at runtime by `node tools/selftest.mjs
-  // --loads` (tools/selftest/loads.mjs), whose declared residual they were.
-  // An edit to any of them changes what a bot commit is held to, so it is a
-  // shadow transition and an acknowledgement from R3 (registry plan ROLL-64):
-  // about three a week more, measured on the week before the decision, and 11
-  // in the week to 2026-09-23 — 8 of them edits to `bot/tests/workflows.test.mjs`
-  // alone, which is here only because a case runs a copy of it (below).
-  //
-  // A directory entry where every file beneath it is code the gate reaches —
-  // `tools/served-set/` (all seven), `site/lib/` (one) and `site/templates/`
-  // (all three) — and every other path enumerated, because the directory also
-  // holds what the gate does not load: `tools/signer/verdict.mjs`; `site/`'s
-  // assets, redirects and its own selftest; `tools/testkeys/`' keys, README and
-  // fixtures; `tests/`' vectors; `bot/fixtures/`' catalogues; `bot/tests/`' other
-  // suites. Enumerating is safe for the reason leg (b) makes it safe for
-  // `tools/coverage/`: a new module the gate starts loading is red, by name, in
-  // `loads.mjs`'s check, whose residual is now empty.
-  //
-  // `bot/tests/workflows.test.mjs` is the one test file in the set: the case
-  // `tools/selftest/contract-tokens.mjs` copies it into a temp tree and runs
-  // the copy, so its assertions are part of what the fifth gate decides.
-  "bot/fixtures/index/regenerate.mjs",
-  "bot/tests/workflows.test.mjs",
-  "site/build.mjs",
-  "site/lib/",
-  "site/templates/",
-  "tests/shared-vectors.mjs",
-  "tools/coverage-verdict.mjs",
-  "tools/coverage/docs-advisory-url.mjs",
-  "tools/make-fixtures.mjs",
-  "tools/moderation-coverage.mjs",
-  "tools/regenerate-signed.mjs",
-  "tools/served-set/",
-  "tools/sign-revocations.mjs",
-  "tools/sign-trust.mjs",
-  "tools/signer/git.mjs",
-  "tools/signer/key-window.mjs",
-  "tools/signer/pages.mjs",
-  "tools/signer/plan.mjs",
-  "tools/signer/run.mjs",
-  "tools/testkeys/make-rehearsal-r2.mjs",
-  // Ops couplings entry 126: `bot/sign-index.mjs`, a set entry, imports it —
-  // the one import from inside the set to outside it that leg (d) below found
-  // on the tree 0.34.0 left, besides the ones the gate's own cases make.
-  "tools/testkeys/regenerate.mjs",
-  "tools/testkeys/sign-trust.mjs",
-  // Ops couplings entry 132: since contract 0.36.0 the fifth gate holds the
-  // token file's `flow13_table` to this file, rows, order and source
-  // (tools/selftest/contract-tokens.mjs). The registry's own table, written by
-  // a desk tool from `bot/lib/codes.mjs` (in the set) and by no workflow, so
-  // hashing it costs no acknowledgement a change to the codes does not already.
-  "tools/codes-table.json",
-  "policy/reserved-ids.json",
-  "policy/spdx-allowlist.json",
-  "policy/listing-language-exemptions.json",
-  // Contract 6.32.0: Astra's own GitHub ids. `tools/build-index.mjs` grants the
-  // `astra_team` tier from it and `bot/lib/service-decide.mjs` skips MIG-10's
-  // `R_FIRST_BINDING` hold by it, so it decides what a bot run publishes.
-  "policy/first-party.json",
-  // Contract 2.4.0's: B.4's alert record, which tools/validate.mjs judges
-  // against it by literal path (the fourteenth schema).
-  "schema/alert-v1.json",
-  "schema/cutover-v1.json",
-  "schema/deadline-v1.json",
-  // B-T2.1's three, added by contract 0.21.0. `tools/lib/sources.mjs`'s
-  // `loadSchemas` loads them by literal path and `tools/validate.mjs` judges
-  // records against them — from THIS repository, never from the tree under
-  // test, so that `--registry-dir` cannot supply the rules it is judged by.
-  // That is what makes them gate inputs rather than documents. This comment
-  // used to say `loadSchemas` loads "all eleven", the sentence contract 0.21.0
-  // carried and later struck: it loads eight of the set's thirteen, and
-  // `bot/lib/holds.mjs`, `bot/lib/listing-state.mjs` and
-  // `bot/moderation-run.mjs` read the other five. Which loader opens each one
-  // is asked now rather than written: tools/selftest/primitives.mjs runs every
-  // loader, records what it opens, and holds this list to it.
-  "schema/decision-v1.json",
-  "schema/hold-record-v1.json",
-  "schema/hold-v1.json",
-  "schema/identity-v1.json",
-  "schema/index-v1.json",
-  // Contract 0.31.0's, published before the file landed, as
-  // `schema/moderation-work-v1.json` was at 0.23.0. B.4 typed MIG-13's marker in that
-  // version and this file asserts the types; `loadSchemas` takes it by literal
-  // path and `tools/validate.mjs` — the first of the five checks the publish
-  // path runs — judges every `log/migration-notice-<n>.json` against it. A
-  // writer who could edit it from outside the set could make that check pass a
-  // marker whose `round` the token file's condition cannot compare, without
-  // the bot returning to shadow.
-  "schema/migration-notice-v1.json",
-  // Contract 0.23.0's, and the one entry under `schema/` that is not a record
-  // schema: it is the registry's check of the SERVICE's own
-  // `astra.plugins.bot-moderation-work/1` answer, read by
-  // `bot/moderation-run.mjs` by literal path. A writer who could edit it from
-  // outside the set could widen what a moderation run accepts from the service
-  // — and compile an advisory out of an entry nobody validated — without the
-  // bot returning to shadow.
-  "schema/moderation-work-v1.json",
-  // Contract 6.8.0's, published before either file lands, for the registry
-  // pull request that is the first bot-code tree ever acknowledged before
-  // its merge (astra-plugins-ops `dev/operator-acts-on-site-design.md` §6
-  // step 6; TRUST-31 "A tree acknowledged before its merge"). The first is
-  // the registry's check of the service's `astra.plugins.bot-moderation-
-  // work/2` answer, named as `schema/moderation-work-v1.json` names `/1`'s;
-  // the second types the record `state/acts/<jti>.json` the bot writes for
-  // every operator act it applies. Both are below, in `UNRESOLVED_BY`.
-  "schema/moderation-work-v2.json",
-  "schema/operator-act-v1.json",
-  "schema/plugin-v1.json",
-  "schema/publisher-v1.json",
-  "schema/queue-v1.json",
-  "schema/version-v1.json",
-];
+/** `tools/lib/trust31-lists.json`, the registry's copy of the contract's two fenced blocks (contract 6.48.0). */
+export const LISTS_FILE = "tools/lib/trust31-lists.json";
+const LISTS = JSON.parse(fs.readFileSync(path.join(REPO, LISTS_FILE), "utf8"));
+export const ENTRIES = LISTS.set;
 
 /** Is this repository-relative path inside TRUST-31's hashed set? */
 export function inSet(p) {
   return ENTRIES.some((e) => (e.endsWith("/") ? p.startsWith(e) : p === e));
+}
+
+// ── the trust root, exactly as the contract's TRUST-31 fences it ───────────
+//
+// The part of the set whose change still waits for the owner's own word before
+// it goes live. Every other change to the set from a reviewed registry pull
+// request is acknowledged by the service itself (6.43.0's automatic
+// acknowledgement), announced to him with a «Вернуть» stop. Since 6.48.0 the
+// root is being narrowed to keys and signing (the owner, Telegram #58,
+// 2026-11-28): the catalogue build left the job that holds the key (the
+// `prepare` job, `tools/signer/prepare.mjs`), so what runs where the key is
+// is `tools/signer/run.mjs` and what it loads, and nothing else.
+//
+// Exact files, never directories: a directory entry would let a file be added
+// beside the signer's code and judged as root or not by where it sits, when
+// what decides is whether the signer loads it. The canary below recomputes
+// what the four root entry points load, and fails naming any file that is
+// loaded and not rooted, so a new import into the signer is red until a
+// contract MINOR roots it. Adding an entry needs no one; removing or
+// narrowing one merges only on the owner's word ("Who changes the lists"),
+// and the canary fails that way too.
+//
+// The root is the closure of ROOT_ENTRY_POINTS, plus ROOT_EXTRAS (each with
+// the reason it is root although no entry point imports it), plus RETIRING:
+// the files 6.48.0's root still names that the entry points no longer load,
+// which contract 6.49.0 removes on the owner's word (the narrowing plan's
+// steps 5-7). The canary holds that sum to ROOT exactly, so RETIRING is the
+// exact list step 7 deletes, and it shrinks to nothing then.
+export const ROOT = LISTS.root;
+
+/** The workflow whose `publish` job holds the index signing key. */
+export const SIGN_WORKFLOW = ".github/workflows/sign.yml";
+/** The workflow that shows the owner a new passkey's fingerprint (contract 6.48.0's fingerprint channel). */
+export const PINS_WORKFLOW = ".github/workflows/passkey-pins.yml";
+/** The verifier of the owner's acts (TRUST-48), split out of `operator-act.mjs` so that its closure is the verifier's alone. */
+export const ACT_VERIFIER = "bot/lib/operator-act-verify.mjs";
+
+/**
+ * Where root code starts: what the key-holding job runs, the act verifier, and
+ * what the fingerprint channel runs. `sign.yml`'s `publish` job and
+ * `passkey-pins.yml` are held to running exactly these (the canary below).
+ */
+export const ROOT_ENTRY_POINTS = Object.freeze([
+  "tools/signer/run.mjs",
+  ACT_VERIFIER,
+  "tools/passkey-pins.mjs",
+  "tools/lib/passkey-pins-send.mjs",
+]);
+
+/**
+ * Root files no entry point imports, each for a stated reason. A data file
+ * names the module that reads it by literal path (`reader`), and the canary
+ * holds that module in the closure and naming it.
+ */
+export const ROOT_EXTRAS = Object.freeze({
+  [SIGN_WORKFLOW]: { why: "decides which job gets the key and what it runs" },
+  [PINS_WORKFLOW]: { why: "the fingerprint channel's workflow, which runs main's copy on pull_request_target" },
+  "bot/lib/roots.mjs": { why: "the compiled root public keys every trust.json is verified against" },
+  "tools/sign-trust.mjs": { why: "writes and signs trust.json in the operator's root ceremony" },
+  "tools/lib/trust31-set.mjs": { why: "the reader of the two lists" },
+  [LISTS_FILE]: { why: "the registry's copy of the two lists", reader: "tools/lib/trust31-set.mjs" },
+  "bot/lib/operator-passkeys.json": { why: "TRUST-48's pin", reader: ACT_VERIFIER },
+  "policy/first-party.json": { why: "grants astra_team, an entitlement", reader: "tools/lib/first-party.mjs" },
+  "policy/index-key-retirements.json": { why: "decides whether a dropped index key was retired or compromised", reader: "tools/signer/key-window.mjs" },
+});
+
+/**
+ * Root files at 6.48.0 that no entry point loads after the split. Contract
+ * 6.49.0 removes them, on the owner's word; until then they stay root, and a
+ * change to one still waits for him. Sorted by bytes.
+ */
+export const RETIRING = Object.freeze([
+  "bot/baseline.mjs",
+  "bot/decide.mjs",
+  "bot/export-issues.mjs",
+  "bot/ingest.mjs",
+  "bot/lib/attestation.mjs",
+  "bot/lib/binding.mjs",
+  "bot/lib/bundle.mjs",
+  "bot/lib/certificate.mjs",
+  "bot/lib/codes.mjs",
+  "bot/lib/compile-decision.mjs",
+  "bot/lib/decisions.mjs",
+  "bot/lib/derive.mjs",
+  "bot/lib/github.mjs",
+  "bot/lib/holds.mjs",
+  "bot/lib/identity.mjs",
+  "bot/lib/listing-state.mjs",
+  "bot/lib/locales.mjs",
+  "bot/lib/names.mjs",
+  "bot/lib/oidc.mjs",
+  "bot/lib/operator-act.mjs",
+  "bot/lib/ownership.mjs",
+  "bot/lib/policy.mjs",
+  "bot/lib/policy/comment.mjs",
+  "bot/lib/policy/constants.mjs",
+  "bot/lib/policy/decision.mjs",
+  "bot/lib/policy/queue.mjs",
+  "bot/lib/policy/release.mjs",
+  "bot/lib/policy/sla.mjs",
+  "bot/lib/policy/time.mjs",
+  "bot/lib/policy/track-record.mjs",
+  "bot/lib/poll.mjs",
+  "bot/lib/probe.mjs",
+  "bot/lib/rpcscan.mjs",
+  "bot/lib/safe.mjs",
+  "bot/lib/service-decide.mjs",
+  "bot/lib/service-jobs.mjs",
+  "bot/lib/service-results.mjs",
+  "bot/lib/service.mjs",
+  "tools/build-index.mjs",
+  "tools/coverage/git.mjs",
+  "tools/lib/first-party.mjs",
+  "tools/lib/json-literal.mjs",
+  "tools/lib/platform.mjs",
+  "tools/lib/priv-rules.mjs",
+  "tools/lib/reserved.mjs",
+  "tools/lib/review-mark.mjs",
+  "tools/lib/schema-patterns.mjs",
+  "tools/lib/tags.mjs",
+  "tools/lib/tree-modes.mjs",
+  "tools/lib/zip.mjs",
+  "tools/served-set/main-vs-signed.mjs",
+  "tools/served-set/provenance.mjs",
+  "tools/served-set/report.mjs",
+  "tools/served-set/served-vs-signed.mjs",
+  "tools/signer/pages.mjs",
+  "tools/signer/plan.mjs",
+  "tools/validate.mjs",
+]);
+
+/** Root files that may be absent from the tree, with the module that names the path and why it is absent. */
+const ROOT_NOT_ON_TREE = new Map([
+  ["policy/index-key-retirements.json", {
+    by: "tools/signer/key-window.mjs",
+    why: "the operator writes it at the first planned index-key retirement (SERVE-30); without it every dropped key reads as a compromise, so its absence can block a catalogue and never carry one",
+  }],
+]);
+
+/** SHA-256 of each line followed by a newline, lines sorted by bytes: the form both token digests take. */
+export function listDigest(lines) {
+  const h = crypto.createHash("sha256");
+  for (const l of [...lines].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))) h.update(`${l}\n`);
+  return h.digest("hex");
 }
 
 const tracked = () => git("ls-tree", "-r", "--name-only", "HEAD").split("\n").filter(Boolean);
@@ -447,7 +379,35 @@ test("every entry is a well-formed path, and one bad entry refuses the whole set
 // nothing is pending, and the next entry that names a path not yet on the
 // tree writes its row here with a task and a step.
 const UNRESOLVED_BY = new Map([
+  // Contract 6.48.0: in the set (and the root) before it exists, and it may
+  // never exist. Its landing condition is not a rollout step but a tree:
+  // the operator writes it in the commit whose `registry/v1/trust.json`
+  // drops an index key at the end of a planned overlap (SERVE-30; the root
+  // ceremony's runbook). So the row expires on that, read from git, and not
+  // on a marker: `landed` is true once some commit's trust.json names fewer
+  // index keys than its parent's did.
+  ["policy/index-key-retirements.json", {
+    by: "the operator's first planned index-key retirement (SERVE-30)",
+    why: "tools/signer/key-window.mjs reads it at the Source-Commit; absent, every dropped key reads as a compromise, which can block a catalogue and never carry one",
+    landed: () => trustDroppedAKey(),
+  }],
 ]);
+
+/** Has any commit's `registry/v1/trust.json` named an index key its parent's did not keep? */
+function trustDroppedAKey() {
+  const shas = git("log", "--format=%H", "--", "registry/v1/trust.json").split("\n").filter(Boolean).reverse();
+  let before = null;
+  for (const sha of shas) {
+    let keys;
+    try {
+      const doc = JSON.parse(git("show", `${sha}:registry/v1/trust.json`));
+      keys = new Set((doc?.signed?.index_keys ?? []).map((k) => k.key_id));
+    } catch { continue; } // a commit that deleted or broke the file drops nothing this probe can name
+    if (before && [...before].some((k) => !keys.has(k))) return true;
+    before = keys;
+  }
+  return false;
+}
 
 /** Edit distance, with an early exit: anything over `max` is just "far". */
 function editDistance(a, b, max) {
@@ -494,12 +454,17 @@ test("every entry resolves, or carries an excuse that expires", () => {
   const exited = exitedSteps(files);
   for (const [e, row] of UNRESOLVED_BY) {
     assert.ok(ENTRIES.includes(e), `${e} is excused as not-yet-landed and is not in the set at all`);
-    assert.ok(row.by && row.why && row.due, `${e}'s excuse is missing a task, a reason or a due step`);
+    assert.ok(row.by && row.why && (row.due || row.landed), `${e}'s excuse is missing a task, a reason, or a due step or a landing probe`);
     assert.ok(
       !resolves(e),
       `${e} is on the tree now (${row.by}: ${row.why}); delete its UNRESOLVED_BY row, or the next entry ` +
         `that names nothing hides behind a row that stopped being true`,
     );
+    if (row.landed) {
+      assert.ok(!row.landed(), `${e} is excused until ${row.by}, and that has happened without the file appearing; ` +
+        "either the record was not written, or this entry is a misspelling wearing a real task's name");
+      continue;
+    }
     assert.ok(
       !exited.has(row.due),
       `${e} is excused until ${row.due} and log/rollout/${row.due}-exit.json is on the tree, so that step ` +
@@ -543,7 +508,7 @@ test("every entry resolves, or carries an excuse that expires", () => {
   }
   console.log(exited.size === 0
     ? `note  no rollout exit marker is on the tree, so ${UNRESOLVED_BY.size} excuse(s) have not expired: ` +
-      `${[...UNRESOLVED_BY].map(([e, r]) => `${e} until ${r.due}`).join(", ")}.`
+      `${[...UNRESOLVED_BY].map(([e, r]) => `${e} until ${r.due ?? r.by}`).join(", ")}.`
     : `note  exited: ${[...exited].sort().join(", ")}; ${UNRESOLVED_BY.size} excuse(s) held against them.`);
 });
 
@@ -709,9 +674,10 @@ const ROUTINE = [
   // never reaches — true of the bot's closure and false of its fifth gate,
   // which loaded both (ops pending item 19). Both went into the set; the
   // manifest signer has since left the tree with the rest of the release desk
-  // (RC-R3-4(b)), and the row that stays is the one file under `tools/signer/`
-  // neither reaches.
-  { p: "tools/signer/verdict.mjs", why: "the signer workflow's verdict step, which neither a bot run nor the fifth gate loads", exists: true },
+  // (RC-R3-4(b)). A row held `tools/signer/verdict.mjs` outside, the one file
+  // under `tools/signer/` neither reaches, until contract 6.48.0 made
+  // `tools/signer/` a directory entry: it is code `sign.yml` runs beside the
+  // key's job, never a file a run writes, so it is inside now.
 ];
 
 test("(a) the files a run writes as it works are outside the hashed set", () => {
@@ -759,11 +725,12 @@ test("the operator workflow is outside the set, and the two bot workflows and th
   assert.equal(inSet(".github/workflows/plugins-anything.yml"), false);
   for (const w of WORKFLOWS) assert.equal(inSet(w), true);
   // 6.43.0: the signing workflow is inside, as an entry of its own.
-  const SIGN_WORKFLOW = ".github/workflows/sign.yml";
   assert.equal(inSet(SIGN_WORKFLOW), true, "sign.yml holds the index signing key and is a TRUST-31 entry since 6.43.0");
   // Every other workflow file on the tree is outside.
+  // 6.48.0: the fingerprint channel's workflow is an entry of its own too.
+  assert.equal(inSet(PINS_WORKFLOW), true, "passkey-pins.yml is a TRUST-31 entry since 6.48.0");
   const others = tracked().filter((p) =>
-    /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p) && !WORKFLOWS.includes(p) && p !== SIGN_WORKFLOW);
+    /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p) && !WORKFLOWS.includes(p) && p !== SIGN_WORKFLOW && p !== PINS_WORKFLOW);
   assert.ok(others.length >= 10, `only ${others.length} other workflows found; this is a broken read`);
   assert.deepEqual(others.filter(inSet), []);
 });
@@ -787,20 +754,7 @@ function localUses(yaml) {
 
 /** Relative static imports and re-exports, followed transitively. */
 function importClosure(entries) {
-  const seen = new Set();
-  const missing = [];
-  const walk = (rel) => {
-    if (seen.has(rel)) return;
-    seen.add(rel);
-    if (!present(rel)) { missing.push(rel); return; }
-    const src = read(rel);
-    const re = /(?:^|[\s;{}])(?:import\s[^;]*?from\s*|import\s*|export\s[^;]*?from\s*)["'](\.[^"']+)["']/g;
-    for (const m of src.matchAll(re)) {
-      walk(path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1])));
-    }
-  };
-  for (const e of entries) walk(e);
-  return { modules: [...seen], missing };
+  return walkImports(entries, (rel) => (present(rel) ? read(rel) : null));
 }
 
 /**
@@ -1434,4 +1388,177 @@ test("the set hash, which a TRUST-42 acknowledgement names", () => {
   assert.match(digest, /^[0-9a-f]{64}$/);
   console.log(`set   TRUST-31 hashed set: ${rows.length} files, sha256 ${digest}`);
   console.log(`set   at ${git("rev-parse", "HEAD").trim()}`);
+});
+
+// ── the trust root (contract 6.43.0) ────────────────────────────────────────
+
+const TOKENS = () => JSON.parse(read("schema/contract-tokens-v1.json"));
+
+/** The body of one top-level job of a workflow file, by indentation. */
+function jobBody(yaml, job) {
+  const start = yaml.search(new RegExp(`^ {2}${job}:\\s*$`, "m"));
+  if (start < 0) return null;
+  const rest = yaml.slice(start + 1);
+  const end = rest.search(/^ {2}[A-Za-z0-9_-]+:\s*$/m);
+  return end < 0 ? rest : rest.slice(0, end);
+}
+
+/** The node scripts a workflow's jobs run, every job of the file. */
+const workflowScripts = (file) => [...nodeEntryPoints(read(file))].sort();
+
+/**
+ * What the root has to be, derived from the tree: the closure of the four
+ * entry points, after holding the two workflows to running exactly those.
+ */
+function derivedRoot() {
+  const publish = jobBody(read(SIGN_WORKFLOW), "publish");
+  assert.ok(publish, `${SIGN_WORKFLOW} has no \`publish\` job, so the canary would derive a root from nothing`);
+  const runs = [...nodeEntryPoints(publish)];
+  assert.deepEqual(runs, ["tools/signer/run.mjs"],
+    `the publish job runs ${runs.join(", ") || "no node script"}; a script the key-holding job starts is a root entry ` +
+    "point, and adding one is a contract MINOR that roots its closure");
+  const pins = workflowScripts(PINS_WORKFLOW);
+  assert.deepEqual(pins, ["tools/lib/passkey-pins-send.mjs", "tools/passkey-pins.mjs"],
+    `${PINS_WORKFLOW} runs ${pins.join(", ") || "no node script"}; the fingerprint channel runs root code alone`);
+  const { modules, missing, unfollowable } = importClosure([...ROOT_ENTRY_POINTS]);
+  assert.deepEqual(missing, [], `root code imports files that are not on the tree: ${missing.join(", ")}`);
+  // A load the walk cannot follow would load a module this canary never sees (review F3).
+  assert.deepEqual(unfollowable, [],
+    `root code loads modules the closure walk cannot follow: ${unfollowable.join("; ")}. Use a static import or a literal import("./…")`);
+  for (const [file, { reader }] of Object.entries(ROOT_EXTRAS)) {
+    if (!reader) continue;
+    assert.ok(modules.includes(reader) || Object.hasOwn(ROOT_EXTRAS, reader) || RETIRING.includes(reader),
+      `${file} is rooted as data ${reader} reads, and ${reader} is not root`);
+    assert.ok(read(reader).includes(file.split("/").pop()), `${file} is rooted as data ${reader} reads, and ${reader} no longer names it`);
+  }
+  return { runs, modules };
+}
+
+test("the trust root is exact files, inside the set, on the tree", () => {
+  assert.equal(new Set(ROOT).size, ROOT.length, "a duplicated root entry");
+  const onTree = new Set(tracked());
+  for (const r of ROOT) {
+    assert.ok(!r.endsWith("/"), `${r} is a directory; the root names files`);
+    assert.ok(inSet(r), `${r} is in the root and outside TRUST-31's set; every root file is covered by the set`);
+    const excuse = ROOT_NOT_ON_TREE.get(r);
+    if (excuse) {
+      assert.ok(read(excuse.by).includes(r.split("/").pop()), `${r} is excused for ${excuse.by}, which no longer names it`);
+      continue;
+    }
+    assert.ok(onTree.has(r), `${r} is in the root and not on the tree`);
+  }
+  for (const r of ROOT_NOT_ON_TREE.keys()) assert.ok(ROOT.includes(r), `${r} is excused and not in the root`);
+  for (const e of [...ROOT_ENTRY_POINTS, ...Object.keys(ROOT_EXTRAS), ...RETIRING]) {
+    assert.ok(ROOT.includes(e), `${e} is named as root here and is not in ${LISTS_FILE}'s \`root\``);
+  }
+});
+
+test("the set and the root digest to the contract's tokens", () => {
+  const tokens = TOKENS();
+  assert.equal(listDigest(ENTRIES), tokens.trust31_tracked_set_sha256,
+    "TRUST-31's set here is not the contract's: trust31_tracked_set_sha256 in schema/contract-tokens-v1.json is " +
+    `the digest of its fenced block, and ${LISTS_FILE}'s \`set\` is the registry's copy`);
+  assert.equal(listDigest(ROOT), tokens.trust31_root_set_sha256,
+    "the trust root here is not the contract's: trust31_root_set_sha256 in schema/contract-tokens-v1.json is the " +
+    `digest of its root fence, and ${LISTS_FILE}'s \`root\` is the registry's copy`);
+  // The lists file is read whole by the same reader the bot's writers and the pull-request check use.
+  assert.deepEqual(parseLists(read(LISTS_FILE)), { set: sortEntries(ENTRIES), root: sortEntries(ROOT) });
+  console.log(`root  trust root: ${ROOT.length} files, sha256 ${listDigest(ROOT)}`);
+});
+
+test("canary (e): what the root entry points load is root, and the root is that, its extras and what 6.49.0 retires", () => {
+  const { modules } = derivedRoot();
+  const rooted = new Set(ROOT);
+  const unrooted = modules.filter((f) => !rooted.has(f));
+  assert.deepEqual(unrooted, [],
+    `root code loads files the trust root does not name: ${unrooted.join(", ")}. What ${ROOT_ENTRY_POINTS.join(", ")} ` +
+    "import runs with the index signing key or decides the owner's acts, and a change to it would go live on the " +
+    "service's automatic acknowledgement, without the owner. Root it: a contract MINOR adds it to TRUST-31's root " +
+    `fence, then ${LISTS_FILE}`);
+  const loaded = new Set(modules);
+  const extras = Object.keys(ROOT_EXTRAS).filter((f) => loaded.has(f));
+  assert.deepEqual(extras, [], `ROOT_EXTRAS names files an entry point loads, so their reason is the closure: ${extras.join(", ")}`);
+  const rest = sortEntries(ROOT.filter((f) => !loaded.has(f) && !Object.hasOwn(ROOT_EXTRAS, f)));
+  assert.deepEqual(rest, [...RETIRING],
+    "the root, less what the entry points load and the declared extras, is not RETIRING. A file in the first list " +
+    "and not the second is root for no reason this file states; one in the second and not the first is loaded " +
+    "again or left the root. Removing a root entry merges only on the owner's word (TRUST-31, \"Who changes the lists\")");
+  console.log(`root  derived: ${modules.length} modules from ${ROOT_ENTRY_POINTS.length} entry points, ` +
+    `${Object.keys(ROOT_EXTRAS).length} extras, ${RETIRING.length} retiring at 6.49.0; ${ROOT.length} in all`);
+});
+
+test("canary (e): the key-holding job imports nothing the act verifier and the channel do not need rooted", () => {
+  // The verifier's closure and the channel's are inside the root on their own,
+  // so moving one of them out of run.mjs's closure never unroots it.
+  for (const entry of ROOT_ENTRY_POINTS.slice(1)) {
+    const { modules } = importClosure([entry]);
+    assert.deepEqual(modules.filter((f) => !ROOT.includes(f)), [], `${entry}'s closure leaves the root`);
+  }
+  // The verifier is the act verifier's whole closure: it imports only leaves.
+  assert.deepEqual(importClosure([ACT_VERIFIER]).modules,
+    ["bot/lib/operator-act-verify.mjs", "tools/lib/ids.mjs", "tools/lib/time.mjs"]);
+});
+
+// Paths a root module that imports child_process names as a quoted `.mjs`
+// literal, or after `node ` in a string, and never runs. The scanner is leg
+// (b)'s and over-inclusive on purpose (spawnedScripts); each row says why the
+// path is not a child, and dies when the module stops naming it.
+const NOT_SPAWNED = new Map([
+  ["tools/build-revocations.mjs", { by: "tools/lib/revocations.mjs", why: "named in an error message telling a maintainer what to run" }],
+]);
+/** Executables a root module names literally as the first argument of a child_process call. */
+const ROOT_BINARIES = new Set(["git", "gh"]);
+
+test("canary: the signing job's code starts no node child outside the root, and no binary but git and gh", () => {
+  const { modules } = derivedRoot();
+  const rooted = new Set(ROOT);
+  const spawning = modules.filter((rel) => /child_process/.test(read(rel)));
+  const children = new Map();
+  const note = (p, by) => { if (!children.has(p)) children.set(p, new Set()); children.get(p).add(by); };
+  for (const p of spawnedScripts(spawning)) note(p, "(a quoted literal)");
+  const binaries = new Map();
+  for (const rel of spawning) {
+    const src = read(rel);
+    for (const m of src.matchAll(/["'`]node\s+(?:--[\w-]+(?:=\S+)?\s+)*([\w./-]+\.mjs)/g)) if (present(m[1])) note(m[1], rel);
+    for (const m of src.matchAll(/\b(?:execFileSync|execFile|spawnSync|spawn|execSync|exec|fork)\(\s*(["'])([^"']+)\1/g)) {
+      if (!binaries.has(m[2])) binaries.set(m[2], new Set());
+      binaries.get(m[2]).add(rel);
+    }
+  }
+  const outside = [...children.keys()].filter((p) => !rooted.has(p) && !NOT_SPAWNED.has(p)).sort();
+  assert.deepEqual(outside, [],
+    `code that runs with the index signing key can start node scripts the trust root does not name: ${outside.join(", ")}. ` +
+    "A child runs with the job's environment, key included. Root it (a contract MINOR), or, if the path is only named, " +
+    "say why in NOT_SPAWNED");
+  for (const [p, { by }] of NOT_SPAWNED) {
+    assert.ok(present(by) && read(by).includes(p), `NOT_SPAWNED names ${p} for ${by}, which no longer names it; delete the row`);
+  }
+  const strange = [...binaries.keys()].filter((b) => !ROOT_BINARIES.has(b)).sort();
+  assert.deepEqual(strange, [], `root code starts ${strange.map((b) => `${b} (${[...binaries.get(b)].join(", ")})`).join("; ")}`);
+  assert.ok(binaries.has("git"), "the scan found no git call in the signer's code, so it is reading nothing");
+  console.log(`root  children: ${[...binaries.keys()].sort().join(", ")}; ${spawning.length} spawning modules, ` +
+    `${children.size} node path(s) named, ${NOT_SPAWNED.size} of them declared not run`);
+});
+
+test("canary: a new import into the signer is red until it is rooted", () => {
+  // The walk itself, against a copy of the signer's entry with one import
+  // more: what the test above would see the day someone adds it.
+  const extra = "tools/lib/not-yet-rooted.mjs";
+  const src = `${read("tools/signer/run.mjs")}\nimport "../lib/not-yet-rooted.mjs";\n`;
+  const fake = (rel) => (rel === "tools/signer/run.mjs" ? src : rel === extra ? "export {};\n" : present(rel) ? read(rel) : null);
+  const { modules } = walkImports([...ROOT_ENTRY_POINTS], fake);
+  assert.ok(modules.includes(extra), "the walk did not follow a bare import added to the signer");
+  assert.ok(!ROOT.includes(extra));
+  // A dynamic import is followed too, and a backtick literal is a literal.
+  const dyn = walkImports(["a.mjs"], (r) => (r === "a.mjs" ? 'await import("./b.mjs");' : r === "b.mjs" ? "" : null));
+  assert.deepEqual(dyn.modules, ["a.mjs", "b.mjs"]);
+  const tick = walkImports(["a.mjs"], (r) => (r === "a.mjs" ? "await import(`./b.mjs`);" : r === "b.mjs" ? "" : null));
+  assert.deepEqual([tick.modules, tick.unfollowable], [["a.mjs", "b.mjs"], []]);
+  // What the walk cannot follow is named, never passed over (review F3).
+  const cannot = (src) => walkImports(["a.mjs"], (r) => (r === "a.mjs" ? src : null)).unfollowable;
+  assert.deepEqual(cannot("const m = await import(name);"), ["a.mjs: import(name…)"]);
+  assert.deepEqual(cannot("await import(`./${which}.mjs`);"), ["a.mjs: import(`${D}`…)"]);
+  assert.deepEqual(cannot('const x = require("./b.cjs");'), ["a.mjs: require("]);
+  assert.deepEqual(cannot('import { createRequire } from "node:module";'), ["a.mjs: createRequire"]);
+  assert.deepEqual(cannot('// import(name) and require( in a comment\nconst s = "import(x) require(";'), []);
 });

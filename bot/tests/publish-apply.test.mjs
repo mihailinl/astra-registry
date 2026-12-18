@@ -1055,6 +1055,9 @@ function writerEstate(w, { ghost = false } = {}) {
   git(work, "config", "user.name", "test");
   git(work, "config", "commit.gpgsign", "false");
   write(work, "README.md", "a registry\n");
+  // TRUST-31's list, which each job's `--refuse-commit` step reads from the
+  // commit's parent (tools/lib/trust31-refuse.mjs).
+  write(work, "tools/lib/trust31-lists.json", fs.readFileSync(path.join(REPO, "tools", "lib", "trust31-lists.json"), "utf8"));
   for (const [rel, body] of Object.entries(w.base)) write(work, rel, body);
   git(work, "add", "-A");
   git(work, "commit", "--quiet", "-m", "seed");
