@@ -554,6 +554,12 @@ export const CODES = {
   },
 
   // ── versions and identity ──────────────────────────────────────────────────
+  // Owner, 2026-12-17: a version is reserved once a signed catalogue lists it
+  // (`tools/lib/signed-versions.mjs`), so this code is now raised only for a
+  // published version or one older than it, where "bump the version" is the
+  // whole remedy; the finding's message says which. The plainer title and
+  // remedy ("reserved only once Astra users can see it") wait for a contract
+  // version: this row is a FLOW-13 token, and a moved token needs one.
   E_VERSION_NOT_NEW: { level: "error", stage: "version", fix: "new_tag", title: "That version is already listed, or is older than one that is", remedy: "Releases go forward. Bump the version and cut a new release — a version that is republished with different bytes is how a downgrade attack starts." },
   E_VERSION_INCONSISTENT: { level: "error", stage: "version", fix: "new_tag", title: "The release's bundles do not agree on a version", remedy: "One release, one version, every target. Check the build matrix." },
   // These two are also declared in `POLICY_CODES`, and they are the only two

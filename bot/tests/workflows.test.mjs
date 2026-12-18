@@ -561,7 +561,8 @@ const ALERT_EVENTS = new Map([
   ["plugins-moderation.yml/alert", "MOD-8 alerts every advisory and hold before the push, and gates the push on it"],
   ["alarm-drill.yml/drill", "BOT-86's weekly drill pages every week, and its start signal follows a delivered alarm"],
   ["operator.yml/alert", "each refused operator act is somebody with dispatch access trying; each one pages"],
-  ["passkey-pins.yml/alert", "each key a pull request adds to the owner's passkey pin is a fingerprint he must compare; each one pages"],
+  // passkey-pins.yml/alert left this list with contract 6.48.0: it sends through its own root sender
+  // (tools/lib/passkey-pins-send.mjs), never the alert action, and holds no state.
   ["plugins-moderation.yml/takedown-alert", "TRUST-26 since 6.32.0: every run that takes the day past three withdrawals pages, with the ids a revert names"],
 ]);
 const STATE_SPARSE = [".github/actions/alert-state", "bot/alert.mjs", "bot/lib/alert-verdict.mjs", "bot/lib/alert-checks.mjs", "tools/lib/ids.mjs"];
@@ -689,6 +690,30 @@ test("the alert-state action holds no secret and sends nothing", () => {
   for (const bad of [/secrets\./, /github\.token/, /ASTRA_ALERT_(TELEGRAM_TOKEN|CHAT_ID|COPY_CHAT_ID|OWNER_CHAT_ID)/, /ASTRA_DEADMAN_URL_/, /--verdict/, /heartbeat/]) {
     assert.equal(lines.filter((l) => bad.test(l)).join("\n"), "", `the alert-state action reaches for ${bad}`);
   }
+});
+
+test("the alert-state action's save is looked up under its own key, and a save the cache refused is red (2026-12-15)", () => {
+  const src = fs.readFileSync(path.join(REPO, ".github", "actions", "alert-state", "action.yml"), "utf8");
+  const block = (name) => {
+    const i = src.indexOf(`    - name: ${name}\n`);
+    assert.ok(i >= 0, `the alert-state action has no step ${JSON.stringify(name)}`);
+    const rest = src.slice(i + 1);
+    const j = rest.search(/\n\n {4}(#|- name:)/);
+    return j < 0 ? rest : rest.slice(0, j);
+  };
+  const save = block("Save it under a new key");
+  const look = block("Was it saved?");
+  const red = block("A save the cache refused is red");
+  const keyOf = (b) => /\n\s+key: (.+)\n/.exec(`${b}\n`)?.[1];
+  assert.ok(keyOf(save), "the save names its key");
+  assert.equal(keyOf(look), keyOf(save), "the lookup asks for the key the save wrote");
+  assert.match(look, /uses: actions\/cache\/restore@[0-9a-f]{40} /);
+  assert.match(look, /lookup-only: true/, "a lookup, not a restore that would overwrite the file just saved");
+  assert.match(look, /if: inputs\.mode == 'save' && steps\.write\.outputs\.saved == 'true'/);
+  assert.doesNotMatch(look, /continue-on-error/);
+  assert.match(red, /if: inputs\.mode == 'save' && steps\.write\.outputs\.saved == 'true' && steps\.saved\.outputs\.cache-hit != 'true'/);
+  assert.match(red, /::error::[^\n]*\n\s+exit 1/);
+  assert.ok(src.indexOf("    - name: Save it under a new key") < src.indexOf("    - name: Was it saved?") && src.indexOf("    - name: Was it saved?") < src.indexOf("    - name: A save the cache refused is red"), "save, then look, then judge");
 });
 
 // ── Which ping URLs an alert job may map ────────────────────────────────────
@@ -1270,10 +1295,12 @@ test("the unconfigured state is derived from every channel secret bot/alert.mjs 
   const inputs = src.slice(src.indexOf("\ninputs:"), src.indexOf("\noutputs:"));
   assert.equal(
     [...inputs.matchAll(/^ {2}([a-z0-9-]+):$/gm)].map((m) => m[1]).sort().join(" "),
-    "ack-check check no-heartbeat-because state verdict",
+    "ack-check check no-heartbeat-because state state-saves verdict",
     "an input was added to the alert action; if it can turn the alarm off, the unconfigured state stopped being " +
     "derived and became declared. (`state`, R4's memory, quiets only a red state paged in the last 24 hours, and " +
-    "bot/tests/alert.test.mjs holds it to that; it says nothing about whether the channel exists.)",
+    "`state-saves: false` quiets only the repeat and the \"resolved\" of a run that cannot save that memory, never " +
+    "a first red or a new code or id; bot/tests/alert.test.mjs holds both to that, and neither says anything about " +
+    "whether the channel exists.)",
   );
 });
 
@@ -3719,7 +3746,11 @@ test("passkey-pins.yml reads the head's pin as data only: no head checkout, no h
   assert.deepEqual(inRun, [], "a pull request's value is interpolated into a script");
   // Main's reader is the only program run, and the head's file only its `--head`.
   const programs = lines.filter((l) => /\bnode\s/.test(l) && !l.trim().startsWith("#")).map((l) => l.trim());
-  assert.deepEqual(programs, ["node tools/passkey-pins.mjs --base bot/lib/operator-passkeys.json --head head-pin.json --out verdict.json"]);
+  assert.deepEqual(programs, [
+    "node tools/passkey-pins.mjs --base bot/lib/operator-passkeys.json --head head-pin.json --out verdict.json",
+    // Contract 6.48.0: the fingerprint channel's own root sender, over the verdict the reader wrote.
+    "run: node tools/lib/passkey-pins-send.mjs --verdict verdict.json",
+  ]);
   assert.match(text, /Accept: application\/vnd\.github\.raw/);
   const touching = lines.filter((l) => /head-pin\.json/.test(l) && !l.trim().startsWith("#")).map((l) => l.trim());
   assert.equal(touching.length, 2);

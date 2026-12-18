@@ -21,7 +21,7 @@
 import fs from "node:fs";
 
 import { VERDICT_SCHEMA, runUrl, verdictProblems } from "../bot/lib/alert-verdict.mjs";
-import { KID_RE, keyFingerprint, pinProblems } from "../bot/lib/operator-act.mjs";
+import { KID_RE, keyFingerprint, pinProblems } from "../bot/lib/operator-act-verify.mjs";
 
 /** The head's pin, at most this many bytes. */
 export const MAX_PIN_BYTES = 256 * 1024;

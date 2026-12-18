@@ -1,0 +1,952 @@
+// What the key-holding job signs, decided from git and from the prepare
+// job's artifact read as data (contract 6.48.0; a trust-root file).
+//
+// The catalogue build left the job that holds the key (the narrowing plan's
+// step 3): `sign.yml`'s `prepare` job, with no secret and no environment,
+// runs `tools/signer/prepare.mjs`, which plans, validates and builds the
+// catalogue and uploads it unsigned with its assets. The `publish` job checks
+// out the run's own commit, downloads that artifact into $RUNNER_TEMP and
+// runs `tools/signer/run.mjs`, whose decisions are this file's. Root code
+// treats the artifact as data, never as code or authority (TRUST-31, "The key-
+// holding job runs root code alone"):
+//
+//   * it takes from it the catalogue's unsigned payload and the asset files
+//     that catalogue names, and nothing else (`readPrepared`): an artifact
+//     holding any other path, a link or an oversized file is refused whole;
+//   * the withdrawal list is never taken from it: `listGate` builds the list
+//     from the records in git at the Source-Commit, in every run;
+//   * the catalogue's Source-Commit is the run's own, its serial is D3's count
+//     from git (`serialsAt`), it may not go below `signed`'s (SERVE-36) and
+//     at an equal serial its listings equal the head's (TRUST-28); otherwise
+//     it is refused and `signed`'s copy is carried, as for any catalogue the
+//     run may not publish (D4);
+//   * the times are stamped by the signers (`stampFreshness`), the schema and
+//     the size are checked again on the signed bytes, and every asset is held
+//     to the sha256 its member names (tools/signer/run.mjs);
+//   * trust.json and root.json are byte copies from git at the Source-Commit
+//     (`copiesAt`), never from the artifact;
+//   * in the withdrawal-only run the list is also held to keep every entry of
+//     the list at `signed`'s head (`supersetProblem`), or it is not signed.
+//
+// A refusal here is a refusal of that DOCUMENT, never of the run: D4's rule
+// that each document stands alone keeps a broken or missing artifact from
+// holding a withdrawal back. The list is root's own work and still commits.
+//
+// What a "change" is, the serial formulas, and why trust.json and root.json
+// are reasons to commit on their own, are in tools/signer/plan.mjs's header,
+// which is where the decisions below were made until this split; they moved
+// unchanged.
+
+import fs from "node:fs";
+import path from "node:path";
+
+import { SERIAL_FLAGS, SERIAL_PATHSPEC, buildRevocations } from "../lib/revocations.mjs";
+import { ijsonProblems, stableStringify } from "../lib/canonical.mjs";
+import { REPO_ROOT } from "../lib/sources.mjs";
+import { ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE, namedAssets } from "../lib/catalogue-assets.mjs";
+import { INDEX_SCHEMA } from "../../bot/lib/sign.mjs";
+import { blobAt, gitMaybe, revCount } from "./git.mjs";
+
+/**
+ * D3's catalogue pathspec. Spelt here and not imported from
+ * `tools/build-index.mjs`, which is the catalogue build and not root; a test
+ * (bot/tests/signer-split.test.mjs) holds the two equal.
+ */
+export const CATALOGUE_PATHSPEC = "plugins";
+
+export const SIGNED_BRANCH = "signed";
+
+/**
+ * D2: each `signed` commit holds these four documents, and since contract
+ * 6.28.0 beside them exactly the asset files the catalogue's `icon` and
+ * `readme_file` members name, under `registry/v1/assets/` (BOT-109,
+ * tools/lib/catalogue-assets.mjs; written in tools/signer/run.mjs).
+ */
+export const SIGNED_FILES = {
+  index: "registry/v1/index.json",
+  revocations: "registry/v1/revocations.json",
+  trust: "registry/v1/trust.json",
+  root: "registry/v1/root.json",
+};
+
+/** D2's two byte copies: never generated or signed here, compared with `signed`'s head. */
+export const COPIED_DOCUMENTS = Object.freeze(["trust", "root"]);
+
+/** D4's cadence: an unchanged document is re-signed once the head's is this old. */
+export const RESIGN_AFTER_HOURS = 20;
+
+// ── who refreshes an unchanged document (2026-09-24) ────────────────────────
+//
+// ROLL-14 arms every shipped client only after THREE CONSECUTIVE UNATTENDED
+// re-signs, and SERVE-41's re-sign is "attempted, unattended and at least
+// hourly" — the schedule. The decision below used to be blind to what started
+// the run, so any `push` or `workflow_run` that landed after the 20-hour mark
+// re-signed first. Measured on `signed` on 2026-09-24: four of its five
+// re-signs were fired by a `push` (de0d294, f2afd04, 5966ccf, 430efba), each
+// a merge minutes past the mark, and one by the schedule (5b46b89). With
+// several lanes merging a day that resets the unattended count every time,
+// and the claim ROLL-14 exists to test — the documents stay fresh with nobody
+// watching — is never the one that gets tested.
+//
+// So an UNCHANGED document is refreshed at 20 h only by the schedule, or by a
+// hand dispatch (RUNBOOK §7, the recovery drill). A `push` or `workflow_run`
+// run still publishes every CHANGED document at once, exactly as before, and
+// refreshes an unchanged one only as a backstop, at 34 h.
+//
+// Why 34, and why this weakens no bound. The longest gap between two runs of
+// any hourly schedule in this repository is 13.34 h (build-index.yml, 472
+// scheduled runs from 2026-08-12, the gap ending 2026-08-28T18:47Z); sign.yml's
+// own, over its 21 scheduled runs from 2026-09-20T11:36Z to 09-23T23:47Z, is
+// 6.26 h, with a mean of 4.21 h. So the schedule's refresh lands by
+// 20 + 13.34 = 33.34 h after the last one, before the backstop can pre-empt it,
+// and the backstop is under Table 5-C's 36 h operator alarm on the served list,
+// its 72 h page, and CLIENT-81's 7-day staleness. The catalogue's 30 days are
+// further still. A quiet day with no pushes was already schedule-only.
+export const BACKSTOP_RESIGN_AFTER_HOURS = 34;
+
+/**
+ * Every event `sign.yml` starts on, and the age at which that run re-signs an
+ * unchanged document. `tools/selftest/signer.mjs` holds these keys equal to
+ * the workflow's `on:` block, so a trigger added there must choose here.
+ */
+export const RESIGN_HOURS_BY_EVENT = Object.freeze({
+  schedule: RESIGN_AFTER_HOURS,
+  workflow_dispatch: RESIGN_AFTER_HOURS,
+  push: BACKSTOP_RESIGN_AFTER_HOURS,
+  workflow_run: BACKSTOP_RESIGN_AFTER_HOURS,
+});
+
+/**
+ * The re-sign age for the event that started this run (`GITHUB_EVENT_NAME`).
+ * No event is a run from an operator's shell, which gets D4's 20 h. An event
+ * `sign.yml` does not list is refused rather than guessed: either answer would
+ * be a decision nobody took.
+ */
+export function resignAfterHoursFor(event) {
+  if (event === undefined || event === null || event === "") return RESIGN_AFTER_HOURS;
+  if (!Object.hasOwn(RESIGN_HOURS_BY_EVENT, event)) {
+    throw new Error(
+      `the signer was started by \`${event}\`, and RESIGN_HOURS_BY_EVENT in tools/signer/signed.mjs names no ` +
+      `re-sign age for it (it names ${Object.keys(RESIGN_HOURS_BY_EVENT).join(", ")}). A trigger added to sign.yml ` +
+      "decides whether its runs may refresh an unchanged document, in the same commit",
+    );
+  }
+  return RESIGN_HOURS_BY_EVENT[event];
+}
+
+const HOUR_MS = 3600 * 1000;
+
+const hoursBetween = (from, to) => (Date.parse(to) - Date.parse(from)) / HOUR_MS;
+
+/**
+ * The part of a document a fresh generation reproduces: `signed`, minus the two
+ * members signing stamps.
+ *
+ * A DENYLIST and not an allowlist, and the difference decides what happens when
+ * a member is added to either document. An allowlist — `{schema, serial,
+ * revocations}` — silently stops comparing anything new, so a member added to
+ * the generator would make every run report "unchanged" and the new member
+ * would never reach `signed` at all, with nothing red. Naming the two members
+ * that are NOT content fails the other way: a third publication-time member
+ * added without a thought here shows up as a document that changes every run,
+ * which is loud.
+ *
+ * `tools/build-index.mjs`'s `indexContent` is the same projection for the
+ * catalogue and the suite asserts the two agree, so this is not a second
+ * opinion about the catalogue — it is the same opinion, extended to the list.
+ */
+export function contentOf(doc) {
+  const signed = doc?.signed ?? doc ?? {};
+  const { issued_at, expires_at, ...content } = signed;
+  return content;
+}
+
+/** TRUST-28's comparand: the listings, with the publisher block taken off each. */
+export function pluginsWithoutPublisher(doc) {
+  const signed = doc?.signed ?? doc ?? {};
+  const plugins = Array.isArray(signed.plugins) ? signed.plugins : [];
+  return plugins.map((p) => {
+    if (p === null || typeof p !== "object" || Array.isArray(p)) return p;
+    const { publisher, ...rest } = p;
+    return rest;
+  });
+}
+
+/**
+ * SERVE-49's cap, from policy/limits.json. Never a literal in a gate.
+ *
+ * Read from THIS repository, not from the tree being signed, which is
+ * `tools/validate.mjs`'s rule for the same reason it gives there: a tree
+ * supplies the sources to be judged and does not get to supply the rules it is
+ * judged by. A catalogue that could raise its own ceiling by editing a file
+ * inside itself has no ceiling.
+ */
+export function maxIndexBytes(root = REPO_ROOT) {
+  const limits = JSON.parse(fs.readFileSync(path.join(root, "policy", "limits.json"), "utf8"));
+  const n = limits.max_index_bytes;
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    throw new Error(`policy/limits.json max_index_bytes is ${JSON.stringify(n)}, not a positive integer`);
+  }
+  return n;
+}
+
+/**
+ * SERVE-49, as a decision over a number so it can be tested at the boundary.
+ *
+ * `what` says which bytes were measured: `generated`, the plan's early gate
+ * over the generator's output, or `signed`, the run's gate over the bytes
+ * `signed` will hold and a client receives (`tools/signer/run.mjs`; ops
+ * couplings 155). Only the second is SERVE-49 on what clients refuse.
+ */
+export function indexSizeVerdict(byteLength, limit, what = "generated") {
+  if (byteLength <= limit) return { ok: true, message: null };
+  const measured = what === "signed"
+    ? `the signed catalogue, with its \`issued_at\`, \`expires_at\` and signatures, is ${byteLength} bytes, ` +
+      `which the service (SERVE-50) and every client refuse, and policy/limits.json caps it at ${limit}`
+    : `the generated catalogue is ${byteLength} bytes and policy/limits.json caps it at ${limit}`;
+  return {
+    ok: false,
+    message:
+      `${measured} ` +
+      `(SERVE-49). The catalogue at \`signed\`'s head is carried; raising the cap is a written ` +
+      `decision in policy/limits.json, and the note there says what grew.`,
+  };
+}
+
+/**
+ * `signed`'s head: the four documents, their exact bytes, and the commit.
+ *
+ * `{present: false}` before the first signer run has created the branch, which
+ * is not an error — it is R1's opening state, and every carry below is
+ * conditioned on it.
+ *
+ * The fetch lands in a ref of the signer's own — not `refs/remotes/<remote>/…`
+ * — for two reasons: `remote` may be a URL or a path, which cannot be spliced
+ * into a ref name at all, and a job that writes to the remote-tracking ref of
+ * the branch it is about to push is a job whose next `git push` has an opinion
+ * it did not form itself.
+ *
+ * @param {{root: string, remote?: string, branch?: string, fetch?: boolean, ref?: string}} opts
+ */
+export function fetchSignedHead({
+  root,
+  remote = "origin",
+  branch = SIGNED_BRANCH,
+  fetch = true,
+  ref = `refs/astra-signer/${branch}`,
+}) {
+  if (fetch) {
+    const fetched = gitMaybe(
+      ["fetch", "--quiet", "--no-tags", remote, `+refs/heads/${branch}:${ref}`],
+      { root },
+    );
+    if (!fetched.ok) {
+      return { present: false, reason: `no ${remote}/${branch}: ${fetched.error}`, sha: null, bytes: {}, documents: {} };
+    }
+  }
+  const resolved = gitMaybe(["rev-parse", "--verify", `${ref}^{commit}`], { root });
+  if (!resolved.ok) {
+    return { present: false, reason: `no ${ref}: ${resolved.error}`, sha: null, bytes: {}, documents: {} };
+  }
+  const sha = resolved.out.trim();
+  const bytes = {};
+  const documents = {};
+  const parseErrors = [];
+  for (const [name, rel] of Object.entries(SIGNED_FILES)) {
+    const text = blobAt({ root, ref: sha, path: rel });
+    bytes[name] = text;
+    if (text === null) {
+      parseErrors.push(`${rel} is missing from ${branch}@${sha.slice(0, 12)}`);
+      documents[name] = null;
+      continue;
+    }
+    try {
+      documents[name] = JSON.parse(text);
+    } catch (e) {
+      documents[name] = null;
+      parseErrors.push(`${rel} at ${branch}@${sha.slice(0, 12)} is not readable JSON (${e.message})`);
+    }
+  }
+  return { present: true, reason: null, sha, ref, bytes, documents, parseErrors };
+}
+
+/**
+ * D3's two formulas, at an explicit commit.
+ *
+ * @param {{root: string, sha: string}} opts
+ */
+export function serialsAt({ root, sha }) {
+  return {
+    index: revCount({ root, sha, pathspec: CATALOGUE_PATHSPEC }),
+    revocations: revCount({ root, sha, pathspec: SERIAL_PATHSPEC, flags: SERIAL_FLAGS }) + 1,
+  };
+}
+
+/**
+ * The list's gates (D4).
+ *
+ * Built from `tools/revocations/**` alone. Nothing here reads
+ * `registry/v1/revocations.json` on `main`: that file is an unsigned
+ * regeneration compared by content at its own serial (ROLL-12), and a stale one
+ * — which is what it is between an advisory commit and the next `build-index`
+ * run — must not be able to hold a withdrawal back.
+ *
+ * @param {{root: string, serial: number, head: object}} opts
+ */
+export function listGate({ root, serial, head }) {
+  const failures = [];
+  const notes = [];
+
+  let candidate = null;
+  let bytes = null;
+  try {
+    // Advisory validation, ROLL-50's host refusal included, happens inside
+    // buildRevocations: it refuses to build from invalid sources.
+    candidate = buildRevocations({ root, serial });
+    bytes = stableStringify(candidate);
+    const again = stableStringify(buildRevocations({ root, serial }));
+    if (again !== bytes) {
+      failures.push("two generations of the withdrawal list at one serial produced different bytes");
+    }
+  } catch (e) {
+    failures.push(`the withdrawal list does not generate: ${e.message}`);
+    return { ok: false, failures, notes, candidate: null, bytes: null, serial };
+  }
+
+  const headDoc = head?.present ? head.documents.revocations : null;
+  const headSerial = headDoc?.signed?.serial;
+  if (Number.isSafeInteger(headSerial) && serial < headSerial) {
+    failures.push(
+      `the list's serial at the Source-Commit is ${serial} and \`signed\`'s head is ${headSerial} ` +
+      `(SERVE-36). The daemon replaces its set on a strictly greater serial and may only add on an ` +
+      `equal one, so a list that goes backwards is a list every armed client refuses.`,
+    );
+  }
+
+  return { ok: failures.length === 0, failures, notes, candidate, bytes, serial };
+}
+
+/**
+ * One document's decision, given its gates and the head.
+ *
+ * `changed` and `resign` are signed this run at `now`; `unchanged` and `carry`
+ * re-commit the head's exact bytes and differ only in whether that is news.
+ * `blocked` is the one state the run cannot commit through: the gates failed
+ * and there is nothing to carry — either because `signed` has no head yet, or
+ * because D10 forbids carrying this one.
+ *
+ * `hold` is a sentence, or null. When it is set, a document whose content
+ * changed is carried at the head instead of signed, and the result says so
+ * with `held: true`: it is how a run whose TRUST-31 verdict could not be read
+ * keeps a catalogue change unpublished (`verdictHold`, below). A re-sign of
+ * identical content is not held, because it serves nothing the head did not.
+ *
+ * @param {{name: string, file: string, gate: object, head: object, now: string,
+ *          resignAfterHours?: number, carryAllowed?: boolean, hold?: string|null}} opts
+ */
+export function decideDocument({
+  name,
+  file,
+  gate,
+  head,
+  now,
+  resignAfterHours = RESIGN_AFTER_HOURS,
+  carryAllowed = true,
+  hold = null,
+}) {
+  const headDoc = head?.present ? head.documents[name] : null;
+  const headBytes = head?.present ? head.bytes[name] : null;
+  const canCarry = carryAllowed && headDoc !== null && typeof headBytes === "string";
+
+  const carry = (reasons) => ({
+    document: name,
+    file,
+    decision: "carry",
+    reasons,
+    serial: headDoc?.signed?.serial ?? null,
+    bytes: headBytes,
+    issued_at: headDoc?.signed?.issued_at ?? null,
+    expires_at: headDoc?.signed?.expires_at ?? null,
+  });
+  const blocked = (reasons, why) => ({
+    document: name,
+    file,
+    decision: "blocked",
+    reasons,
+    blocked_because: why,
+    serial: gate.serial,
+    bytes: null,
+  });
+
+  if (!gate.ok) {
+    if (!canCarry) {
+      return blocked(
+        gate.failures,
+        carryAllowed
+          ? "`signed` has no usable copy of this document to carry forward"
+          : "D10's compromise mode forbids carrying a document signed by the dropped key",
+      );
+    }
+    return carry(gate.failures);
+  }
+
+  const candidateContent = stableStringify(contentOf(gate.candidate));
+  const headContent = headDoc ? stableStringify(contentOf(headDoc)) : null;
+
+  if (headContent !== candidateContent) {
+    if (hold) {
+      return canCarry
+        ? { ...carry([hold]), held: true }
+        : blocked([hold], "`signed` has no copy of this document to keep while the change is held");
+    }
+    // SERVE-89: a CHANGED document must carry an `issued_at` later than the
+    // one it replaces. Not a style rule — two documents at two serials with the
+    // same instant, or with time going backwards, is how a reader that orders
+    // by `issued_at` can be walked to the older one.
+    const headIssued = headDoc?.signed?.issued_at;
+    if (headIssued && !(Date.parse(now) > Date.parse(headIssued))) {
+      const reason =
+        `the catalogue changed but this run's clock (${now}) is not later than \`signed\`'s head ` +
+        `(${headIssued}) (SERVE-89)`;
+      return canCarry ? carry([reason]) : blocked([reason], "SERVE-89 and nothing to carry");
+    }
+    return {
+      document: name,
+      file,
+      decision: "changed",
+      reasons: [],
+      serial: gate.serial,
+      candidate: gate.candidate,
+      issued_at: now,
+    };
+  }
+
+  const age = hoursBetween(headDoc.signed.issued_at, now);
+  if (age >= resignAfterHours) {
+    return {
+      document: name,
+      file,
+      decision: "resign",
+      reasons: [`\`signed\`'s copy was issued ${headDoc.signed.issued_at}, ${age.toFixed(2)} h ago`],
+      serial: gate.serial,
+      candidate: gate.candidate,
+      issued_at: now,
+    };
+  }
+  return {
+    document: name,
+    file,
+    decision: "unchanged",
+    reasons: [`unchanged and issued ${age.toFixed(2)} h ago; re-signed at ${resignAfterHours} h`],
+    serial: headDoc.signed.serial,
+    bytes: headBytes,
+    issued_at: headDoc.signed.issued_at,
+    expires_at: headDoc.signed.expires_at,
+  };
+}
+
+/**
+ * One of D2's byte copies, against `signed`'s head.
+ *
+ * trust.json and root.json are not generated, gated or signed by this job:
+ * the root ceremony made them, and the signer copies them from the
+ * Source-Commit's tree (TRUST-3) into every commit. So whether one changed is
+ * a comparison of bytes and nothing else — not of parsed content, because the
+ * client verifies the root signature over what it is served, and a copy that
+ * differs only in whitespace is still a different file on `main`.
+ *
+ * `bytes` is the Source-Commit's file as `blobAt` reads it, and the head's is
+ * `fetchSignedHead`'s `bytes[name]`, keyed by the `SIGNED_FILES` name (`trust`,
+ * `root`) and decoded by the same reader, so equal files compare equal. A file
+ * that is not UTF-8 decodes leniently on both sides; `signRun` refuses such a
+ * file at the Source-Commit (§0.7) whatever this says.
+ *
+ * `changed` is a reason to commit on its own. `absent` is a Source-Commit
+ * without the file, which D2 cannot commit; `signRun` makes that refusal, so
+ * the plan only declines to count it as a reason.
+ *
+ * @param {{name: string, file: string, bytes: string|null, head: object}} opts
+ */
+export function decideCopy({ name, file, bytes, head }) {
+  if (bytes === null) {
+    return { document: name, file, decision: "absent", reason: `${file} is not in the Source-Commit's tree` };
+  }
+  const headBytes = head?.present ? head.bytes?.[name] : null;
+  if (typeof headBytes !== "string") {
+    const why = head?.present ? `\`signed\`'s head has no ${file}` : "`signed` has no head yet";
+    return { document: name, file, decision: "changed", reason: `${file} is published for the first time: ${why}` };
+  }
+  if (headBytes !== bytes) {
+    return { document: name, file, decision: "changed", reason: `${file} changed at this Source-Commit` };
+  }
+  return { document: name, file, decision: "unchanged", reason: null };
+}
+
+/**
+ * What `planSigning` would decide for D2's byte copies at `sourceCommit`.
+ *
+ * Exported so that `tools/signer/run.mjs` names them in its summary line
+ * with this function, over the same three inputs, rather than with a
+ * comparison of its own that could come to another answer.
+ *
+ * With `hold` set, a copy that changed is kept at `signed`'s head instead
+ * (`decision: "held"`, which is no reason to commit), and a copy the head does
+ * not have is `blocked`, because there is nothing to keep (`verdictHold`).
+ *
+ * @param {{root: string, sourceCommit: string, head: object, hold?: string|null}} opts
+ */
+export function copiesAt({ root, sourceCommit, head, hold = null }) {
+  return Object.fromEntries(COPIED_DOCUMENTS.map((name) => {
+    const decided = decideCopy({
+      name, file: SIGNED_FILES[name], bytes: blobAt({ root, ref: sourceCommit, path: SIGNED_FILES[name] }), head,
+    });
+    if (!hold || decided.decision !== "changed") return [name, decided];
+    const kept = head?.present && typeof head.bytes?.[name] === "string";
+    return [name, kept
+      ? { ...decided, decision: "held", reason: `${decided.reason}; kept at \`signed\`'s head: ${hold}` }
+      : { ...decided, decision: "blocked", reason: `${decided.reason}, and \`signed\` has no copy to keep: ${hold}` }];
+  }));
+}
+
+/** D4: every carry alerts, and the alert says what is being served meanwhile. */
+export function carryAlert(result) {
+  const served = result.issued_at
+    ? `\`signed\`'s copy, issued ${result.issued_at} and expiring ${result.expires_at}, stays served`
+    : "nothing is served for it";
+  const outage =
+    result.document === "revocations"
+      ? " A carried withdrawal list is an outage, not a delay. SERVE-85 reports it 30 minutes after the oldest " +
+        "main commit whose list serial passed the carried one; at the carried serial, only when the entries " +
+        "differ, 30 minutes after main's head; and at its next run when main's serial is below the carried one " +
+        "(SERVE_85_SERIAL_AHEAD). A carry at the carried serial with the carried entries is reported by this " +
+        "alert alone."
+      : "";
+  // Each reason one inert line (contract 6.48.0's review, F4): a reason can
+  // quote a listing id or a prepare-job failure, and this sentence is printed
+  // as a `::warning::` and written into the `signed` commit's message.
+  return `CARRY ${result.file}: ${result.reasons.map(inertLine).join("; ")}. ${served}.${outage}`;
+}
+
+// ── the prepare job's artifact ──────────────────────────────────────────────
+
+/** The prepare job's plan file: what it decided about the catalogue, and nothing else. */
+export const PREPARED_SCHEMA = "astra.registry.signer-prepared/1";
+export const PREPARED_PLAN = "plan.json";
+export const PREPARED_INDEX = "index.json";
+export const PREPARED_ASSETS = "assets";
+// `alerts`: the prepare job's pages that are not carries (TRUST-51's RESTORED,
+// contract 6.52.0); the publish job pages them as it pages its own.
+const PREPARED_MEMBERS = ["alerts", "failures", "notes", "ok", "schema", "serial", "source_commit"];
+/** Bounds on what is read at all. The catalogue's own cap is policy/limits.json's, checked on the signed bytes. */
+export const PREPARED_PLAN_MAX_BYTES = 1024 * 1024;
+export const PREPARED_INDEX_MAX_BYTES = 4 * 1024 * 1024;
+const PREPARED_LINES_MAX = 200;
+const PREPARED_LINE_MAX_CHARS = 2000;
+
+/**
+ * A line the prepare job wrote, as text this job may print: one line, no
+ * control character, bounded. The publish job prints its notes and carries
+ * its failures into alerts, so a `::` workflow command or a newline written
+ * by code that is not root must never reach the log as one.
+ */
+export function inertLine(value) {
+  const one = String(value).replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").replace(/::/g, ": :").trim();
+  return one.length > PREPARED_LINE_MAX_CHARS ? `${one.slice(0, PREPARED_LINE_MAX_CHARS)}…` : one;
+}
+
+/**
+ * What stops a record's bytes from being a document every party can hold:
+ * bytes that are not UTF-8 (a literal lone surrogate is `ED A0 80`, which no
+ * UTF-8 decoder accepts and `readFileSync(…, "utf8")` silently turns into three
+ * U+FFFD), text that is not JSON, and any member name or string value that is
+ * not an I-JSON string — which is where a `\ud800` ESCAPE lands, because
+ * `JSON.parse` admits it as one lone UTF-16 unit.
+ *
+ * Contract §0.7. Here, in root code, because the key-holding job asks it of
+ * the four documents it commits (tools/signer/run.mjs) and loads no
+ * validator; `tools/validate.mjs` re-exports it for the records it walks. It
+ * is not in tools/lib/canonical.mjs, beside `ijsonProblems`, because Astra
+ * vendors that file's bytes for its update signer.
+ *
+ * @param {Buffer} bytes
+ * @returns {{path: string, problem: string}[]}
+ */
+export function recordStringProblems(bytes) {
+  let text;
+  try {
+    // `ignoreBOM` keeps a byte-order mark, so JSON.parse refuses it below as it
+    // refuses it everywhere else, and as serde_json does.
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return [{ path: "$", problem: "bytes that are not valid UTF-8" }];
+  }
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch (e) {
+    return [{ path: "$", problem: `text that is not JSON (${e.message})` }];
+  }
+  return ijsonProblems(doc);
+}
+
+/**
+ * Every file under `dir`, relative path (with `/`) to bytes, refusing a link,
+ * a device or anything but a regular file or a directory. `{}` when `dir` is
+ * not there. `limit` bounds the bytes read in all.
+ */
+export function readTree(dir, { limit = Infinity } = {}) {
+  const out = {};
+  if (!dir || !fs.existsSync(dir)) return out;
+  let total = 0;
+  const walk = (rel) => {
+    for (const entry of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      const next = path.join(rel, entry.name);
+      const name = next.split(path.sep).join("/");
+      const stat = fs.lstatSync(path.join(dir, next));
+      if (stat.isDirectory()) { walk(next); continue; }
+      if (!stat.isFile()) throw new Error(`${name} is neither a regular file nor a directory`);
+      total += stat.size;
+      if (total > limit) throw new Error(`the files under ${dir} pass ${limit} bytes`);
+      out[name] = fs.readFileSync(path.join(dir, next));
+    }
+  };
+  walk("");
+  return out;
+}
+
+/**
+ * The prepare job's artifact, read as data: a catalogue gate in the shape
+ * `planSigning` takes (`ok`, `failures`, `notes`, `alerts`, `candidate`,
+ * `assets`, `serial`).
+ *
+ * Every way the artifact can be wrong is a failed gate, never a thrown error
+ * and never a refused run: absent (the prepare job failed, or uploaded
+ * nothing), a path that is not one of `plan.json`, `index.json` and
+ * `assets/<sha256>.<ext>`, a link, a file past its bound, a plan of another
+ * shape or for another commit, a catalogue that does not parse or does not
+ * state the plan's serial, or an asset the catalogue does not name. The
+ * catalogue is then carried at `signed`'s head (D4) and the withdrawal list,
+ * which root builds itself, still commits.
+ *
+ * @param {string} dir  where the publish job downloaded the artifact ($RUNNER_TEMP, outside the checkout)
+ * @param {{sourceCommit: string}} o  the run's own commit (`github.sha`)
+ */
+export function readPrepared(dir, { sourceCommit }) {
+  const refused = (why) => ({
+    ok: false, failures: [`the prepare job's artifact is refused: ${why}`], notes: [], alerts: [], candidate: null,
+    assets: new Map(), serial: null,
+  });
+  if (!dir || !fs.existsSync(dir)) return refused(`there is none at ${dir} (the prepare job failed or uploaded nothing)`);
+  let files;
+  try {
+    files = readTree(dir, { limit: PREPARED_PLAN_MAX_BYTES + PREPARED_INDEX_MAX_BYTES + ASSETS_TOTAL_MAX_BYTES });
+  } catch (e) {
+    return refused(inertLine(e.message));
+  }
+  const foreign = Object.keys(files).filter((rel) =>
+    rel !== PREPARED_PLAN && rel !== PREPARED_INDEX && !ASSET_PATH_RE.test(rel)).sort();
+  if (foreign.length) {
+    return refused(`it holds ${foreign.length} path(s) that are not the plan, the catalogue or an asset: ` +
+      `${foreign.slice(0, 5).map(inertLine).join(", ")}`);
+  }
+  if (!files[PREPARED_PLAN]) return refused(`it has no ${PREPARED_PLAN}`);
+  if (files[PREPARED_PLAN].length > PREPARED_PLAN_MAX_BYTES) return refused(`${PREPARED_PLAN} passes ${PREPARED_PLAN_MAX_BYTES} bytes`);
+  let plan;
+  try { plan = JSON.parse(files[PREPARED_PLAN].toString("utf8")); } catch { return refused(`${PREPARED_PLAN} is not JSON`); }
+  const lines = (v) => Array.isArray(v) && v.length <= PREPARED_LINES_MAX && v.every((x) => typeof x === "string");
+  if (plan === null || typeof plan !== "object" || Array.isArray(plan) ||
+      JSON.stringify(Object.keys(plan).sort()) !== JSON.stringify(PREPARED_MEMBERS) ||
+      plan.schema !== PREPARED_SCHEMA || typeof plan.ok !== "boolean" || !lines(plan.failures) || !lines(plan.notes) ||
+      !lines(plan.alerts) ||
+      !(Number.isSafeInteger(plan.serial) && plan.serial >= 0) || !/^[0-9a-f]{40}$/.test(String(plan.source_commit))) {
+    return refused(`${PREPARED_PLAN} is not ${PREPARED_SCHEMA}: exactly {${PREPARED_MEMBERS.join(", ")}}`);
+  }
+  if (plan.source_commit !== sourceCommit) {
+    return refused(`it was prepared at ${plan.source_commit}, and this run signs ${sourceCommit} (the catalogue's ` +
+      "Index-Source-Commit is the run's own commit, or it is not signed)");
+  }
+  const notes = plan.notes.map(inertLine);
+  const alerts = plan.alerts.map(inertLine);
+  if (!plan.ok) {
+    if (files[PREPARED_INDEX] || Object.keys(files).some((r) => ASSET_PATH_RE.test(r))) {
+      return refused("its plan says the catalogue failed its gates, and it carries a catalogue anyway");
+    }
+    const failures = plan.failures.map(inertLine);
+    return { ok: false, failures: failures.length ? failures : ["the prepare job says the catalogue failed and names no reason"], notes, alerts, candidate: null, assets: new Map(), serial: plan.serial };
+  }
+  if (!files[PREPARED_INDEX]) return refused(`its plan says the catalogue passed, and it has no ${PREPARED_INDEX}`);
+  if (files[PREPARED_INDEX].length > PREPARED_INDEX_MAX_BYTES) return refused(`${PREPARED_INDEX} passes ${PREPARED_INDEX_MAX_BYTES} bytes`);
+  // Every value root cannot sign is a refused catalogue here, never a throw
+  // inside the signer, which would take the withdrawal list down with it: the
+  // depth and the numbers first (a walk without recursion), then contract
+  // §0.7 on the bytes (UTF-8, JSON, I-JSON strings: a lone surrogate, a
+  // noncharacter).
+  let candidate;
+  try { candidate = JSON.parse(files[PREPARED_INDEX].toString("utf8")); } catch { return refused(`${PREPARED_INDEX} is not JSON`); }
+  const valueProblem = catalogueValueProblem(candidate);
+  if (valueProblem) return refused(valueProblem);
+  let strings;
+  try { strings = recordStringProblems(files[PREPARED_INDEX]); } catch (e) { strings = [{ path: "$", problem: inertLine(e?.message ?? e) }]; }
+  if (strings.length) return refused(`${PREPARED_INDEX} ${inertLine(`${strings[0].path} carries ${strings[0].problem}`)} (contract §0.7)`);
+  const envelopeProblem = catalogueEnvelopeProblem(candidate);
+  if (envelopeProblem) return refused(envelopeProblem);
+  if (candidate.signed.serial !== plan.serial) {
+    return refused(`${PREPARED_INDEX} states serial ${JSON.stringify(candidate.signed.serial)} and its plan ${plan.serial}`);
+  }
+  // Exactly the files the catalogue names; whether each holds its member's
+  // bytes is `assetFilesFor`'s question, asked where they are committed.
+  const named = new Set(namedAssets(candidate).assets.map((a) => a.rel));
+  const assets = new Map();
+  for (const [rel, bytes] of Object.entries(files)) {
+    if (!ASSET_PATH_RE.test(rel)) continue;
+    const at = `${ASSETS_DIR}/${rel.slice(PREPARED_ASSETS.length + 1)}`;
+    if (!named.has(at)) return refused(`it carries ${inertLine(rel)}, which the catalogue does not name`);
+    assets.set(at, bytes);
+  }
+  return { ok: true, failures: [], notes, alerts, candidate, assets, serial: plan.serial };
+}
+
+/** How deep a prepared catalogue may nest. The generator's deepest path is a handful of levels. */
+export const PREPARED_MAX_DEPTH = 32;
+
+/**
+ * Why a prepared catalogue holds a value root cannot sign, or null: deeper
+ * than PREPARED_MAX_DEPTH, or a number that is not a safe integer (the
+ * catalogue carries none, and RFC 8785 as the signer canonicalises refuses
+ * what JSON.parse admits: 1e400 is Infinity, 2**60 and 0.5 are not
+ * integers it may write). Walked without recursion, so the depth itself
+ * cannot exhaust the stack.
+ */
+export function catalogueValueProblem(doc) {
+  const stack = [[doc, 0, "$"]];
+  while (stack.length) {
+    const [value, depth, where] = stack.pop();
+    if (depth > PREPARED_MAX_DEPTH) return `${PREPARED_INDEX} nests deeper than ${PREPARED_MAX_DEPTH} levels`;
+    if (typeof value === "number" && !Number.isSafeInteger(value)) {
+      return `${PREPARED_INDEX} carries a number that is not a safe integer at ${inertLine(where)}`;
+    }
+    if (value !== null && typeof value === "object") {
+      for (const [k, v] of Object.entries(value)) stack.push([v, depth + 1, `${where}.${k}`.slice(0, 200)]);
+    }
+  }
+  return null;
+}
+
+/**
+ * Why a prepared catalogue is not an unsigned catalogue envelope, or null.
+ * The banner outside `signed` is unauthenticated text a client never reads
+ * as a decision (bot/sign-index.mjs), so it is bounded and kept to one line
+ * rather than trusted; `signatures` is empty, as the generator writes it.
+ */
+function catalogueEnvelopeProblem(doc) {
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return `${PREPARED_INDEX} is not a JSON object`;
+  const keys = Object.keys(doc).filter((k) => k !== "$comment").sort().join(",");
+  if (keys !== "signatures,signed") return `${PREPARED_INDEX} holds {${Object.keys(doc).join(", ")}}, not an unsigned catalogue`;
+  if (!Array.isArray(doc.signatures) || doc.signatures.length !== 0) return `${PREPARED_INDEX} carries signatures`;
+  if (doc.$comment !== undefined && (typeof doc.$comment !== "string" || doc.$comment.length > 1024 || /[\u0000-\u001f\u007f]/.test(doc.$comment))) {
+    return `${PREPARED_INDEX}'s $comment is not one short line`;
+  }
+  const signed = doc.signed;
+  if (signed === null || typeof signed !== "object" || Array.isArray(signed)) return `${PREPARED_INDEX}'s \`signed\` is not an object`;
+  if (signed.schema !== INDEX_SCHEMA) return `${PREPARED_INDEX}'s schema is not ${INDEX_SCHEMA}`;
+  if (!Number.isSafeInteger(signed.serial) || signed.serial < 0) return `${PREPARED_INDEX}'s serial is not a whole number`;
+  if (!Array.isArray(signed.plugins)) return `${PREPARED_INDEX}'s \`plugins\` is not a list`;
+  // Every list root reads holds objects (the re-check: a null listing threw
+  // in TRUST-28's comparison and took the run down).
+  const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+  const at = signed.plugins.findIndex((x) => !isObject(x));
+  if (at >= 0) return `${PREPARED_INDEX}'s \`plugins\`[${at}] is not an object`;
+  if (signed.publishers !== undefined) {
+    if (!isObject(signed.publishers)) return `${PREPARED_INDEX}'s \`publishers\` is not an object`;
+    const bad = Object.keys(signed.publishers).find((k) => !isObject(signed.publishers[k]));
+    if (bad !== undefined) return `${PREPARED_INDEX}'s \`publishers\` holds a member that is not an object (${inertLine(bad).slice(0, 60)})`;
+  }
+  return null;
+}
+
+/**
+ * The catalogue gate as root holds it, over what `readPrepared` returned:
+ * D3's serial recounted from git at the Source-Commit, never the artifact's
+ * (a serial the artifact chose could lock clients out of later catalogues);
+ * SERVE-36's floor; and TRUST-28's equal-serial rule. The prepare job asked
+ * the last two already (`catalogueGate`, plan.mjs); they are asked again here
+ * because the answer that counts is the one made where the key is.
+ */
+export function rootCatalogueGate({ prepared, serial, head }) {
+  if (!prepared.ok) return { ...prepared, serial };
+  const fail = (why) => ({ ...prepared, ok: false, failures: [why], candidate: null, assets: new Map(), serial });
+  // Whatever handed it over, a catalogue whose canonical bytes cannot be
+  // written is refused here, before any comparison would throw on it (review F1).
+  const unsignable = catalogueValueProblem(prepared.candidate);
+  if (unsignable) return fail(unsignable);
+  try { stableStringify(prepared.candidate); } catch (e) { return fail(`the prepared catalogue has no canonical bytes (${inertLine(e?.message ?? e)})`); }
+  if (prepared.serial !== serial) {
+    return fail(`the prepared catalogue states serial ${prepared.serial}, and D3's count at the Source-Commit is ${serial} ` +
+      "(DEC-9); the serial is recounted where the key is, never taken from the artifact");
+  }
+  const headDoc = head?.present ? head.documents.index : null;
+  const headSerial = headDoc?.signed?.serial;
+  if (Number.isSafeInteger(headSerial) && serial < headSerial) {
+    return fail(`the catalogue's serial at the Source-Commit is ${serial} and \`signed\`'s head is ${headSerial} (SERVE-36)`);
+  }
+  if (Number.isSafeInteger(headSerial) && serial === headSerial &&
+      stableStringify(pluginsWithoutPublisher(prepared.candidate)) !== stableStringify(pluginsWithoutPublisher(headDoc))) {
+    return fail(`the prepared catalogue differs from \`signed\`'s head at the same serial ${serial} (TRUST-28)`);
+  }
+  return { ...prepared, serial };
+}
+
+/**
+ * The withdrawal-only run's second check (contract 6.48.0): the list root
+ * built keeps every entry of the list at `signed`'s head, or it is not
+ * signed. Null when it does, or when there is no head list to keep.
+ */
+export function supersetProblem(candidate, head) {
+  const headEntries = head?.present ? head.documents.revocations?.signed?.revocations : null;
+  if (!Array.isArray(headEntries)) return null;
+  const now = new Set((candidate?.signed?.revocations ?? []).map((e) => stableStringify(e)));
+  const lost = headEntries.filter((e) => !now.has(stableStringify(e)));
+  if (!lost.length) return null;
+  return `the withdrawal list built at the Source-Commit drops ${lost.length} entr${lost.length === 1 ? "y" : "ies"} of the list ` +
+    `at \`signed\`'s head (${lost.slice(0, 5).map((e) => inertLine(e?.id ?? "?")).join(", ")}), and a withdrawal-only run ` +
+    "signs a list that keeps every one (TRUST-31, contract 6.48.0)";
+}
+
+// ── the signing plan ────────────────────────────────────────────────────────
+
+/**
+ * The whole run's plan, from git and the prepared catalogue.
+ *
+ * Holds no key and signs nothing — `carryCatalogueAllowed` is how D10's
+ * compromise mode reaches here, as a boolean from
+ * `tools/signer/key-window.mjs`, so that this file never has to know what a
+ * key is.
+ *
+ * `commit` is true when nothing is refused and `commit_reasons` names at least
+ * one thing to publish: a changed or re-signed catalogue or list, or a changed
+ * trust.json or root.json (`copies`). Each reason is a sentence an operator
+ * reads in the run's summary line.
+ *
+ * @param {object} opts
+ * @param {string} opts.root
+ * @param {string} opts.sourceCommit  the run's own commit
+ * @param {object} opts.head          from fetchSignedHead
+ * @param {string} opts.now           RFC 3339
+ * @param {object} opts.catalogue     the prepared catalogue gate (`readPrepared`, or plan.mjs's `catalogueGate`)
+ * @param {number} [opts.resignAfterHours]
+ * @param {boolean} [opts.carryCatalogueAllowed]
+ * @param {string|null} [opts.hold]   `verdictHold`'s sentence: the catalogue
+ *   and the two copies are kept at `signed`'s head unless unchanged, and only
+ *   the withdrawal list may be signed
+ */
+export function planSigning({
+  root,
+  sourceCommit,
+  head,
+  now,
+  catalogue,
+  resignAfterHours = RESIGN_AFTER_HOURS,
+  carryCatalogueAllowed = true,
+  hold = null,
+}) {
+  const serials = serialsAt({ root, sha: sourceCommit });
+
+  const gates = {
+    index: null,
+    revocations: listGate({ root, serial: serials.revocations, head }),
+  };
+  // The withdrawal-only run's second check, made on the list root built.
+  if (hold && gates.revocations.ok) {
+    const lost = supersetProblem(gates.revocations.candidate, head);
+    if (lost) gates.revocations = { ...gates.revocations, ok: false, failures: [lost], candidate: null, bytes: null };
+  }
+
+  // The catalogue side, whole, in one try: everything that reads the
+  // prepared catalogue (root's gate, TRUST-28's comparison, the decision's
+  // content comparison). Any throw there is a catalogue that failed its gate,
+  // carried at `signed`'s head (D4), and the list, root's own, still commits
+  // (contract 6.48.0's review). The fallback decision reads no candidate.
+  const decideIndex = (gate) => decideDocument({
+    name: "index",
+    file: SIGNED_FILES.index,
+    gate,
+    head,
+    now,
+    resignAfterHours,
+    carryAllowed: carryCatalogueAllowed,
+    hold,
+  });
+  let indexDecision;
+  try {
+    gates.index = rootCatalogueGate({ prepared: catalogue, serial: serials.index, head });
+    indexDecision = decideIndex(gates.index);
+  } catch (e) {
+    gates.index = {
+      ok: false, failures: [`the prepared catalogue could not be judged (${inertLine(e?.message ?? e)})`],
+      notes: (catalogue?.notes ?? []).map(inertLine), alerts: Array.isArray(catalogue?.alerts) ? catalogue.alerts : [],
+      candidate: null, assets: new Map(), serial: serials.index,
+    };
+    indexDecision = decideIndex(gates.index);
+  }
+
+  const documents = {
+    index: indexDecision,
+    revocations: decideDocument({
+      name: "revocations",
+      file: SIGNED_FILES.revocations,
+      gate: gates.revocations,
+      head,
+      now,
+      resignAfterHours,
+    }),
+  };
+
+  // The catalogue gate's own pages first (TRUST-51's RESTORED: the run
+  // publishes, and somebody has to look), then one per carry.
+  const alerts = (gates.index.alerts ?? []).map(inertLine);
+  const refusals = [];
+  for (const result of Object.values(documents)) {
+    if (result.decision === "carry") alerts.push(carryAlert(result));
+    if (result.decision === "blocked") {
+      refusals.push(
+        `BLOCKED ${result.file}: ${result.reasons.join("; ")} — ${result.blocked_because}. ` +
+        "A `signed` commit holds all four documents (D2), so the run commits nothing.",
+      );
+    }
+  }
+
+  // D2's byte copies. A changed one commits on its own, beside the catalogue
+  // and the list exactly as decided above (plan.mjs's header, 2026-10-12).
+  const copies = copiesAt({ root, sourceCommit, head, hold });
+  for (const c of Object.values(copies)) {
+    if (c.decision === "blocked") refusals.push(`BLOCKED ${c.file}: ${c.reason}. A \`signed\` commit holds all four documents (D2), so the run commits nothing.`);
+  }
+  const held = [
+    ...Object.values(documents).filter((d) => d.held).map((d) => `${d.file} changed and is carried at \`signed\`'s head`),
+    ...Object.values(copies).filter((c) => c.decision === "held").map((c) => c.reason),
+  ];
+
+  const notes = [...gates.index.notes, ...gates.revocations.notes];
+  const commitReasons = [
+    ...Object.values(documents)
+      .filter((d) => d.decision === "changed" || d.decision === "resign")
+      .map((d) => `${d.file} ${d.decision === "changed" ? "changed" : "is due its re-sign"}`),
+    ...Object.values(copies).filter((c) => c.decision === "changed").map((c) => c.reason),
+  ];
+  const commit = refusals.length === 0 && commitReasons.length > 0;
+
+  return {
+    source_commit: sourceCommit,
+    head_sha: head?.sha ?? null,
+    serials,
+    gates,
+    documents,
+    copies,
+    alerts,
+    notes,
+    refusals,
+    held,
+    commit_reasons: commitReasons,
+    commit,
+  };
+}

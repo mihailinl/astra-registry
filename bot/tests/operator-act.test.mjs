@@ -36,7 +36,10 @@ import {
   verifyBatch,
 } from "../lib/operator-act.mjs";
 import { submissionDigest } from "../lib/policy/release.mjs";
-import { holdEntry } from "../lib/holds.mjs";
+import { HOLD_KINDS as HOLDS_KINDS, holdEntry } from "../lib/holds.mjs";
+import * as verifier from "../lib/operator-act-verify.mjs";
+import * as treeSide from "../lib/operator-act.mjs";
+import { importClosure } from "../../tools/lib/import-closure.mjs";
 import { fixtureEnv } from "../../tools/lib/git-env.mjs";
 import * as A from "./fixtures/authenticator.mjs";
 
@@ -928,4 +931,52 @@ test("the pin reader logs the head's values JSON-quoted, and a head that is not 
   const { notes } = pinVerdict({ base, headText: hostile });
   assert.ok(notes.length > 0);
   for (const n of notes) assert.ok(!/\n/.test(n), `a note carries a raw line break: ${JSON.stringify(n)}`);
+});
+
+// ── the verifier, split out (contract 6.48.0; the narrowing plan's step 3 (b)) ─
+
+test("the verifier is its own module: two leaves beneath it, and operator-act.mjs re-exports all of it", () => {
+  const repo = path.resolve(import.meta.dirname, "..", "..");
+  const read = (rel) => { try { return fs.readFileSync(path.join(repo, rel), "utf8"); } catch { return null; } };
+  // What decides which acts are the owner's is a trust-root file; the tree
+  // reader beside it (holds, moderation, service-decide) is not.
+  assert.deepEqual(importClosure(["bot/lib/operator-act-verify.mjs"], read).modules,
+    ["bot/lib/operator-act-verify.mjs", "tools/lib/ids.mjs", "tools/lib/time.mjs"]);
+  for (const name of Object.keys(verifier)) assert.equal(treeSide[name], verifier[name], `operator-act.mjs does not re-export ${name}`);
+  // The hold kinds an approve may name are copied into the verifier, and held equal.
+  assert.deepEqual([...verifier.HOLD_KINDS], [...HOLDS_KINDS]);
+  assert.ok(Object.isFrozen(verifier.HOLD_KINDS));
+});
+
+// ── the fingerprint channel's own sender (contract 6.48.0) ─────────────────
+
+test("passkey-pins-send: a red pin verdict reaches the alarm chat and its copy as plain text; green, bad or uncredentialled sends nothing", async () => {
+  const { sendPins, chatsOf } = await import("../../tools/lib/passkey-pins-send.mjs");
+  // What tools/passkey-pins.mjs writes for a pull request that adds a key.
+  const { verdict } = pinVerdict({ base: loadPin(), headText: JSON.stringify({ ...loadPin(), keys: [] }) });
+  assert.equal(verdict.status, "red", JSON.stringify(verdict));
+  const sent = [];
+  const fetchImpl = async (url, init) => { sent.push([url, JSON.parse(init.body)]); return { ok: true, json: async () => ({ ok: true, result: {} }) }; };
+  const quiet = { log() {}, error() {} };
+  const env = { ASTRA_ALERT_TELEGRAM_TOKEN: "t0ken", ASTRA_ALERT_CHAT_ID: "-1", ASTRA_ALERT_COPY_CHAT_ID: "-2" };
+  assert.equal(await sendPins({ verdict, env, fetchImpl, apiBase: "https://api.example", log: quiet }), 0);
+  assert.deepEqual(sent.map(([u, b]) => [u, b.chat_id, b.parse_mode]), [
+    ["https://api.example/bott0ken/sendMessage", "-1", undefined],
+    ["https://api.example/bott0ken/sendMessage", "-2", undefined],
+  ]);
+  assert.match(sent[0][1].text, /^ASTRA REGISTRY ALARM\ncheck: passkey-pins\nstatus: red\n/);
+  assert.deepEqual(chatsOf({ ASTRA_ALERT_CHAT_ID: "-1", ASTRA_ALERT_COPY_CHAT_ID: " -1 " }), ["-1"]);
+
+  sent.length = 0;
+  assert.equal(await sendPins({ verdict: { ...verdict, status: "green", codes: [], ids: [] }, env, fetchImpl, log: quiet }), 0);
+  assert.equal(await sendPins({ verdict: { ...verdict, extra: 1 }, env, fetchImpl, log: quiet }), 1);
+  assert.equal(await sendPins({ verdict: { ...verdict, check: "signer" }, env, fetchImpl, log: quiet }), 1);
+  assert.equal(await sendPins({ verdict, env: { ASTRA_ALERT_CHAT_ID: "-1" }, fetchImpl, log: quiet }), 1);
+  assert.equal(sent.length, 0);
+  // A failed send is red, and what it says never carries the token.
+  const errors = [];
+  const down = async () => ({ ok: false, status: 502 });
+  assert.equal(await sendPins({ verdict, env, fetchImpl: down, log: { log() {}, error: (m) => errors.push(m) } }), 1);
+  assert.match(errors.join("\n"), /HTTP 502/);
+  assert.doesNotMatch(errors.join("\n"), /t0ken/);
 });

@@ -1,5 +1,6 @@
 // TRUST-31's hashed set, as the registry's copy of it states it, for the test
 // modules that hold something to it. Not a test module: it exports no `run()`.
+// astra-plugins-ops' tools/check-trust31-copies.mjs reads the same copy.
 //
 // Two readers and one definition. `primitives.mjs` holds the schemas to the set,
 // and `publishers.mjs` holds the daily re-check's commit outside it (dev/couplings.md
@@ -13,42 +14,18 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { REPO_ROOT } from "../lib/sources.mjs";
+import { parseLists } from "../lib/trust31-set.mjs";
 
-/** The registry's copy of TRUST-31's set. */
-export const TRUST31_COPY = "bot/tests/code-paths.test.mjs";
+/** The registry's copy of TRUST-31's set and root (contract 6.48.0; until then `ENTRIES` in bot/tests/code-paths.test.mjs). */
+export const TRUST31_COPY = "tools/lib/trust31-lists.json";
 
 /**
- * `ENTRIES` in the TRUST-31 copy, read as TEXT and the way astra-plugins-ops'
- * `tools/check-trust31-copies.mjs` reads it, so that the two readers of one
- * list cannot disagree about what it holds.
- *
- * Not imported, because it cannot be: the file is a `node:test` suite, and
- * importing it would run its tests — git calls, the import walk, the set hash —
- * inside this one. Each anchor must occur exactly once, because a second
- * `export const ENTRIES = [` read from the first would be a guess.
+ * The set in the TRUST-31 copy, read with `tools/lib/trust31-set.mjs`'s
+ * `parseLists`, the reader the bot's writers and the pull-request check use,
+ * so that the readers of one list cannot disagree about what it holds.
  */
 export function trust31Entries() {
-  const src = fs.readFileSync(path.join(REPO_ROOT, ...TRUST31_COPY.split("/")), "utf8");
-  const block = (open, close) => {
-    const at = src.indexOf(open);
-    if (at < 0 || src.indexOf(open, at + open.length) >= 0) {
-      throw new Error(
-        `${TRUST31_COPY}: \`${open}\` occurs ${at < 0 ? "nowhere" : "more than once"}, so TRUST-31's set cannot ` +
-        `be read off it. astra-plugins-ops' tools/check-trust31-copies.mjs reads the same anchor`,
-      );
-    }
-    const end = src.indexOf(close, at + open.length);
-    if (end < 0) throw new Error(`${TRUST31_COPY}: \`${open}\` is never closed`);
-    return src.slice(at + open.length, end).replace(/\/\/.*/g, "");
-  };
-  const workflows = block("const WORKFLOWS = [", "];");
-  const entries = block("export const ENTRIES = [", "\n];");
-  // `ENTRIES` spreads `WORKFLOWS` in; reading both is right only while it does.
-  if (!/^\s*\.\.\.WORKFLOWS,/.test(entries)) {
-    throw new Error(`${TRUST31_COPY}: \`ENTRIES\` no longer opens with \`...WORKFLOWS,\`, so reading both lists is a guess`);
-  }
-  const strings = (body) => [...body.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-  return [...strings(workflows), ...strings(entries)];
+  return parseLists(fs.readFileSync(path.join(REPO_ROOT, ...TRUST31_COPY.split("/")), "utf8")).set;
 }
 
 /**

@@ -7,6 +7,14 @@ export default {
   // Unfinished for longer than this many minutes is stale.
   stale_minutes: 30,
 
+  // A Signer run (sign.yml) waiting on environment `publish` for longer than
+  // this many minutes is held by the TRUST-31 gate (A_SIGNER_GATE_HELD). The
+  // gate answers within a minute or two when it approves, and sends nothing,
+  // by contract, when the commit's root is not the acknowledged one; 20 is
+  // well past an approval and earlier than the 30-minute stale bound, so the
+  // precise code says it before the generic one would.
+  gate_held_minutes: 20,
+
   // Runs GitHub will neither cancel, force-cancel nor delete (queued or
   // in_progress for ever; support was asked to purge them on 2026-11-10). They
   // are reported once, as known ghosts, and are never stale. Remove an id when
@@ -22,8 +30,15 @@ export default {
     // with no runner ever assigned. Unlike the rows above, nobody has asked GitHub
     // to cancel them yet: the agents' permission tooling refused `gh run cancel`.
     // `cancel_tried: false` makes the watchdog name them as "not cancelled yet"
-    // instead of "nothing to do". The owner runs `gh run cancel <id>` for each and
-    // removes the row; GitHub may otherwise still start a late Signer or ingest run.
+    // instead of "nothing to do". These five have NO jobs at all (checked
+    // 2026-12-18: total_count 0), so the lost-job rule, which needs a job
+    // `queued` with no runner and no step, never takes them: the owner runs
+    // `gh run cancel <id>` for each and removes the row. A row that does have
+    // such a job is cancelled by the `cancel-held` job like any lost run, with
+    // one force-cancel if GitHub refuses; if GitHub refuses both, a person sets
+    // its `cancel_tried` to `true` (a row without the field counts as tried
+    // too) and it is never touched again. GitHub may otherwise still start a
+    // late Signer or ingest run.
     { id: 47899536285, workflow: "Moderation coverage", created_at: "2026-12-07T19:12:23Z", cancel_tried: false },
     { id: 47899536312, workflow: "Signer", created_at: "2026-12-07T19:12:23Z", cancel_tried: false },
     { id: 47899678065, workflow: "Run watchdog", created_at: "2026-12-07T19:13:43Z", cancel_tried: false },

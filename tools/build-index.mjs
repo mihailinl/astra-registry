@@ -69,6 +69,7 @@ import { ICON_FORMATS, MAX_README_BYTES, iconDataUri } from "../bot/lib/assets.m
 import { FLOOR_READS_README_FILE, applyReadmeRule } from "./lib/index-budget.mjs";
 import { iconAsset, readmeAsset } from "./lib/catalogue-assets.mjs";
 import { FLAT_PROJECTION_KEYS } from "./lib/platform.mjs";
+import { readWithheld, withheldPath, withheldVersions } from "./lib/withheld.mjs";
 
 const BANNER =
   "GENERATED FILE — DO NOT EDIT. Source of truth: plugins/<id>/plugin.json and " +
@@ -166,11 +167,15 @@ export function resolveSerial({ explicit, root = REPO_ROOT } = {}) {
   }
 }
 
-/** Latest-first, yanked releases removed. */
-function listedReleases(plugin) {
+/**
+ * Latest-first, yanked releases removed, and the versions `withheld` names
+ * (`plugins/<id>/withheld.json`: a release seen gone from GitHub and from the
+ * archive mirror; `tools/lib/withheld.mjs`).
+ */
+function listedReleases(plugin, withheld = new Set()) {
   return plugin.versions
     .map((v) => v.doc)
-    .filter((d) => d && d.yanked !== true)
+    .filter((d) => d && d.yanked !== true && !withheld.has(d.version))
     .sort((a, b) => -compareSemver(a.version, b.version));
 }
 
@@ -238,7 +243,7 @@ function releaseRecord(doc) {
  * fields has no way to verify what it downloads, so the only safe thing to hand
  * it is nothing at all.
  */
-function flatDownloads(latest) {
+export function flatDownloads(latest) {
   const installable =
     latest.staging !== true &&
     Object.values(latest.artifacts).every((a) => typeof a.sha256 === "string" && typeof a.size === "number");
@@ -601,7 +606,16 @@ export function buildCatalogue({ root = REPO_ROOT, serial, floorReadsReadmeFile 
   const assets = new Map();
   for (const plugin of plugins) {
     if (plugin.doc.unlisted === true) continue;
-    const releases = listedReleases(plugin);
+    // A record that does not read stops the build, as a version record that
+    // does not read does: skipped, it would put back a release nobody can
+    // download, which is the failure the record exists to end.
+    const held = readWithheld(root, plugin.dir);
+    if (held.error) {
+      entryErrors.push({ file: withheldPath(plugin.dir), message: held.error });
+      continue;
+    }
+    const withheld = withheldVersions(held.doc);
+    const releases = listedReleases(plugin, withheld);
     if (releases.length === 0) {
       // Two different states, and only one is an error. A listing with NO
       // version records is a broken tree — nobody withdrew anything, and a
@@ -614,8 +628,11 @@ export function buildCatalogue({ root = REPO_ROOT, serial, floorReadsReadmeFile 
       // it. Its directory, records and history stay on `main`, and the next
       // version that is not yanked brings it back. Until 2026-09-24 both were
       // one error, and the moderation commit job threw on it — losing every
-      // takedown in the batch, on every run.
-      const everyYanked = plugin.versions.length > 0 && plugin.versions.every((v) => v.doc?.yanked === true);
+      // takedown in the batch, on every run. A version whose release is gone
+      // (`withheld.json`) has nothing to offer either, and counts the same:
+      // the listing leaves the catalogue until a version can be installed.
+      const everyYanked = plugin.versions.length > 0 &&
+        plugin.versions.every((v) => v.doc?.yanked === true || withheld.has(v.doc?.version));
       if (everyYanked) continue;
       entryErrors.push({
         file: `plugins/${plugin.dir}`,

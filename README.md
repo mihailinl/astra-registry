@@ -5,8 +5,12 @@ The catalogue Astra's plugin store reads.
 **The author's GitHub Release is the origin of the bytes. This repository pins
 *which* bytes, by digest.** Nothing is hosted here — no binaries, no archives,
 no mirrors. A listing is a small JSON file saying: this plugin, this version,
-this repository's release, this exact SHA-256. Astra downloads from the author's
-release and refuses anything whose digest is not the one listed here.
+this repository's release, this exact SHA-256. Astra downloads the archive from
+the catalogue host's mirror (`registry/v1/archives/<sha256>`, which the plugins
+service fills from the author's release; contract 6.44.0) or from the release
+itself, and refuses anything whose digest is not the one listed here. A listed
+release that is gone from both is withheld from the catalogue until it is back
+(`plugins/<id>/withheld.json`, docs/RUNBOOK.md §7.15).
 
 That split is the whole design. Hosting the bytes would make this repository a
 target worth attacking; pinning them makes it a target that is not worth much,
@@ -346,6 +350,13 @@ your listing's tag prefix, on a commit that carries your binding line, and let C
 build and attest it. This registry polls your release feed every 30 minutes
 (BOT-41) and takes a registered release up at its next run, every 10 minutes
 (BOT-51). No comment, no form.
+
+**Versions.** A version you submit is reserved only once Astra users can see
+it; until then you can re-cut the same version — a new tag, or the same release
+deleted and recreated — and the newest accepted one replaces the earlier. A
+published version can never change: other bytes under it are refused
+`E_VERSION_NOT_NEW`, and the same bytes again are simply the publication that
+already happened. A new version is newer than every version already accepted.
 
 A release waits for a person only on a change of hands, and a report reaches
 one at any time. A moderator may read any version afterwards and mark it

@@ -1690,5 +1690,119 @@ await test("run-watchdog: reach-assertion is red without its credential, like ev
   assert.ok(out.lines.some((l) => /^RED {3}ASTRA_DEADMAN_URL_RUN_WATCHDOG .*is not set/.test(l)), out.lines.join("\n"));
 });
 
+console.log("\nthe run watchdog's alarms: run ids are pairs, and every code it raises is the owner's\n");
+
+await test("run-watchdog: a new stale run id pages while an old red without ids stands in the state (2026-12-14)", async () => {
+  const state = { schema: "astra.registry.alert-state/1", checks: { "run-watchdog": { pairs: ["A_RUN_STALE|"], first_red: "2026-11-23T13:18:33Z", last_sent: "2026-12-14T10:26:16Z" } } };
+  const now = new Date("2026-12-14T23:30:00Z");
+  assert.equal(alertDecision(STALE, state, { now }).act, "quiet", "the same codes and no id: the same red");
+  const held = { ...STALE, codes: ["A_RUN_STALE", "A_SIGNER_GATE_HELD"], ids: ["49413588128"] };
+  assert.deepEqual(verdictProblems(held), [], "a run id is an id this channel carries");
+  const d = alertDecision(held, state, { now });
+  assert.equal(d.act, "page");
+  assert.deepEqual(d.fresh, ["A_RUN_STALE|49413588128", "A_SIGNER_GATE_HELD|49413588128"]);
+  const again = alertDecision(held, d.state, { now: new Date(now.getTime() + 600_000) });
+  assert.equal(again.act, "quiet", "and the same run ten minutes later is the same red");
+  assert.equal(alertDecision({ ...held, ids: ["49413588129"] }, d.state, { now }).act, "page", "another run is a new pair");
+});
+
+await test("run-watchdog: every code tools/run-watchdog.mjs raises is owner-class and in the runbook's table", async () => {
+  const { alarmCodes } = await import("../../tools/run-watchdog.mjs");
+  const raised = alarmCodes({ stale: [{ id: 1 }], silentWorkflows: [{ workflow: "x" }], held: [{ id: 2 }] });
+  assert.deepEqual(raised, ["A_RUN_STALE", "A_WORKFLOW_SILENT", "A_SIGNER_GATE_HELD"]);
+  const row = CHECKS.find((c) => c.name === "run-watchdog");
+  assert.deepEqual([...row.owner_codes].sort(), [...raised].sort(), "owner_codes and the codes the watchdog raises disagree");
+  const table = fs.readFileSync(path.join(REPO, "docs", "RUNBOOK.md"), "utf8").split("\n").find((l) => l.startsWith("| `run-watchdog` |")) ?? "";
+  for (const c of raised) assert.ok(table.includes(`\`${c}\``), `docs/RUNBOOK.md's owner table lacks ${c}`);
+  assert.deepEqual(routeOf("run-watchdog", ["A_SIGNER_GATE_HELD"], OWNER), { shared: false, owner: true });
+});
+
+console.log("\na run that cannot save the state (2026-12-15): no repeat, no resolved, but a first red and a new id still page\n");
+
+await test("saves: false quiets the 24-hour repeat and \"resolved\", and nothing else", async () => {
+  const stuck = { schema: "astra.registry.alert-state/1", checks: { "run-watchdog": { pairs: ["A_RUN_STALE|", "A_WORKFLOW_SILENT|"], first_red: "2026-11-23T13:18:33Z", last_sent: "2026-12-14T10:26:16Z" } } };
+  const red = { ...STALE, codes: ["A_RUN_STALE", "A_WORKFLOW_SILENT"] };
+  const now = new Date("2026-12-15T16:24:49Z");
+  assert.equal(alertDecision(red, stuck, { now }).act, "page", "a run that can save repeats after 24 hours");
+  const q = alertDecision(red, stuck, { now, saves: false });
+  assert.equal(q.act, "quiet");
+  assert.equal(q.changed, false);
+  assert.match(q.why, /cannot save the alert state/);
+  const empty = { schema: "astra.registry.alert-state/1", checks: {} };
+  assert.equal(alertDecision(red, empty, { now, saves: false }).act, "page", "a first red pages, saved or not");
+  const fresh = alertDecision({ ...red, ids: ["49413588128"] }, stuck, { now, saves: false });
+  assert.equal(fresh.act, "page", "a new id pages, saved or not");
+  const green = { ...STALE, status: "green", codes: undefined };
+  delete green.codes;
+  assert.equal(alertDecision(green, stuck, { now }).act, "resolve");
+  assert.equal(alertDecision(green, stuck, { now, saves: false }).act, "quiet", "a resolved it cannot save would be sent on every green run");
+});
+
+await test("the alert action hands --state-unsaved on only for state-saves: false, and only with a state", async () => {
+  const src = fs.readFileSync(path.join(REPO, ".github", "actions", "alert", "action.yml"), "utf8");
+  assert.match(src, /\n  state-saves:\n[\s\S]*?default: 'true'\n/);
+  assert.match(src, /ASTRA_ALERT_STATE_SAVES: \$\{\{ inputs\.state-saves \}\}/);
+  const block = /if \[ -n "\$\{ASTRA_ALERT_STATE:-\}" \]; then\n([\s\S]*?)\n {8}fi\n/.exec(src)[1];
+  assert.match(block, /if \[ "\$\{ASTRA_ALERT_STATE_SAVES:-true\}" = false \]; then state_args\+=\(--state-unsaved\); fi/);
+  const cli = fs.readFileSync(path.join(REPO, "bot", "alert.mjs"), "utf8");
+  assert.match(cli, /a === "--state-unsaved"\) args\.stateUnsaved = true/);
+  assert.match(cli, /stateSaves: !args\.stateUnsaved/);
+});
+
+console.log("\nreview of 0bd7de6c, 2: while a code stays red its pairs are kept, so an id that comes and goes pages once\n");
+
+await test("a pair that flips between `CODE|` and `CODE|<id>` pages once per red stretch, not at every flip", async () => {
+  let state = { schema: "astra.registry.alert-state/1", checks: {} };
+  let t = new Date("2026-12-15T12:00:00Z").getTime();
+  const step = (verdict) => {
+    const d = alertDecision(verdict, state, { now: new Date((t += 600_000)) });
+    if (d.changed) state = d.state;
+    return d.act;
+  };
+  const withId = { ...STALE, ids: ["49413588128"] };
+  assert.equal(step(withId), "page", "first red");
+  assert.equal(step(STALE), "page", "the id-less pair is new once");
+  assert.equal(step(withId), "quiet", "the id came back: kept, so not new");
+  assert.equal(step(STALE), "quiet", "and the id-less one again: kept too");
+  assert.deepEqual(state.checks["run-watchdog"].pairs, ["A_RUN_STALE|", "A_RUN_STALE|49413588128"]);
+  assert.equal(step({ ...STALE, ids: ["49413588129"] }), "page", "a truly new id still pages");
+  // A code that went green drops its pairs: back to red, it pages again.
+  const silentOnly = { ...STALE, codes: ["A_WORKFLOW_SILENT"] };
+  assert.equal(step(silentOnly), "page");
+  assert.deepEqual(state.checks["run-watchdog"].pairs, ["A_WORKFLOW_SILENT|"], "A_RUN_STALE is not red now, so its pairs are gone");
+  assert.equal(step({ ...withId, codes: ["A_RUN_STALE", "A_WORKFLOW_SILENT"] }), "page", "A_RUN_STALE red again is new again");
+});
+
+await test("the kept pairs are bounded, and this verdict's pairs are always among them", async () => {
+  const prior = Array.from({ length: 400 }, (_, i) => `A_RUN_STALE|${1000 + i}`);
+  const state = { schema: "astra.registry.alert-state/1", checks: { "run-watchdog": { pairs: prior, first_red: "2026-12-15T00:00:00Z", last_sent: "2026-12-15T00:00:00Z" } } };
+  const d = alertDecision({ ...STALE, ids: ["7"] }, state, { now: new Date("2026-12-15T01:00:00Z") });
+  assert.equal(d.act, "page");
+  const saved = d.state.checks["run-watchdog"].pairs;
+  assert.equal(saved.length, 200);
+  assert.ok(saved.includes("A_RUN_STALE|7"));
+});
+
+await test("at the verdict's maximum size (40 codes x (40 ids + 40 hexes)) every current pair is saved, and the next run is quiet", async () => {
+  const codes = Array.from({ length: 40 }, (_, i) => `A_CODE_${i}`);
+  const ids = Array.from({ length: 40 }, (_, i) => String(49413588100 + i));
+  const hexes = Array.from({ length: 40 }, (_, i) => i.toString(16).padStart(2, "0").repeat(20));
+  const big = { ...STALE, codes, ids, hexes };
+  assert.deepEqual(verdictProblems(big), [], "the largest verdict the channel carries");
+  const prior = Array.from({ length: 300 }, (_, i) => `A_CODE_0|${1000 + i}`);
+  const state = { schema: "astra.registry.alert-state/1", checks: { "run-watchdog": { pairs: prior, first_red: "2026-12-15T00:00:00Z", last_sent: "2026-12-15T00:00:00Z" } } };
+  const first = alertDecision(big, state, { now: new Date("2026-12-15T01:00:00Z") });
+  assert.equal(first.act, "page");
+  const saved = first.state.checks["run-watchdog"].pairs;
+  assert.equal(first.fresh.length, 40 * 80);
+  for (const p of first.fresh) assert.ok(saved.includes(p), `${p} was paged and not saved`);
+  assert.equal(saved.length, 40 * 80, "no room is left for earlier pairs, and none is taken from the current ones");
+  const second = alertDecision(big, first.state, { now: new Date("2026-12-15T01:10:00Z") });
+  assert.equal(second.act, "quiet", "the same verdict ten minutes later pages nothing");
+  // Beside a small verdict the earlier pairs fill up to the cap.
+  const small = alertDecision({ ...STALE, codes: ["A_CODE_0"], ids: ["7"] }, state, { now: new Date("2026-12-15T01:00:00Z") });
+  assert.equal(small.state.checks["run-watchdog"].pairs.length, 200);
+});
+
 console.log(`\n${failures === 0 ? "PASS" : "FAIL"}  bot/tests/alert.test.mjs, ${failures} failed`);
 if (failures) process.exit(1);

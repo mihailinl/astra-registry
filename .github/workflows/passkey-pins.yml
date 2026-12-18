@@ -100,6 +100,8 @@ jobs:
       ASTRA_ALERT_TELEGRAM_TOKEN: ${{ secrets.ASTRA_ALERT_TELEGRAM_TOKEN }}
       ASTRA_ALERT_CHAT_ID: ${{ secrets.ASTRA_ALERT_CHAT_ID }}
       ASTRA_ALERT_COPY_CHAT_ID: ${{ secrets.ASTRA_ALERT_COPY_CHAT_ID }}
+      # Mapped though this check routes to the alarm chat and its copy only:
+      # every `alerts` job maps all of the channel's chats (workflows.test.mjs).
       ASTRA_ALERT_OWNER_CHAT_ID: ${{ secrets.ASTRA_ALERT_OWNER_CHAT_ID }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -115,11 +117,10 @@ jobs:
           ASTRA_VERDICT: ${{ needs.read.outputs.verdict }}
         run: printf '%s\n' "$ASTRA_VERDICT" > verdict.json
 
-      - uses: ./.github/actions/alert
-        id: alert
-        with:
-          verdict: verdict.json
-          no-heartbeat-because: >-
-            This workflow runs only when a pull request changes the passkey
-            pin, so it has no interval for a dead-man receiver to be silent
-            about; every key it names pages through the verdict above.
+      # The fingerprint channel's own sender (contract 6.48.0): root code,
+      # not the shared alert path (.github/actions/alert/, bot/alert.mjs),
+      # which most workflows use and which is not root. Every red run pages;
+      # this workflow runs only when a pull request changes the pin, so it has
+      # no interval for a dead-man receiver to be silent about.
+      - name: Tell the owner each key's fingerprint
+        run: node tools/lib/passkey-pins-send.mjs --verdict verdict.json

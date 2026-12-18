@@ -68,10 +68,14 @@ export function repositoryVars() {
   return [...REPOSITORY_VARS];
 }
 
-/** This process's environment without any variable that names a repository. */
+/** This process's environment without any variable that names a repository, and without the index signing key. */
 export function cleanEnv() {
   const env = { ...process.env };
   for (const v of repositoryVars()) delete env[v];
+  // No git child needs the index signing key, and the job that holds it runs
+  // git (tools/signer/git.mjs, run.mjs's commit): a hook or a configured
+  // program would otherwise inherit it (contract 6.48.0's review).
+  for (const v of Object.keys(env)) if (v.startsWith("ASTRA_INDEX_SIGNING_KEY")) delete env[v];
   return env;
 }
 

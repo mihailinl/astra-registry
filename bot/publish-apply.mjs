@@ -60,10 +60,14 @@ import path from "node:path";
 import { compareSemver, parseSemver } from "../tools/lib/semver.mjs";
 import { invalidId, unsafePathComponent } from "../tools/lib/ids.mjs";
 import { readTree, treeProblems } from "../tools/lib/tree-modes.mjs";
+import { entriesBesideMe, refusal } from "../tools/lib/trust31-set.mjs";
+import { setPathsInCommit } from "../tools/lib/trust31-refuse.mjs";
 import { PIN_REL, REVOKED_DIR, canonicalBody, keyByCredential, loadPin, pinRefusal } from "./lib/operator-act.mjs";
 import { baselineNamesRepository } from "./lib/identity.mjs";
 import { claimsVoiding } from "./lib/decisions.mjs";
 import { publicationUnlisted, stagingListingIdAt } from "../tools/lib/reserved.mjs";
+import { readSignedHistory, versionStanding } from "../tools/lib/signed-versions.mjs";
+import { artifactDigests } from "./lib/policy/release.mjs";
 
 export const EXIT = { ok: 0, refused: 1, broke: 2, conflict: 3 };
 
@@ -90,6 +94,8 @@ export class Refusal extends Error {
 const LISTING_FILE =
   /^plugins\/[^/]+\/(plugin\.json|README\.md|icon\.(png|webp|svg|jpg|jpeg|ico)|versions\/[^/]+\.json)$/;
 const QUEUE_FILE = /^state\/queue\/[^/]+\.json$/;
+/** A listing's card files beside `plugin.json`: what a re-cut of an OLDER version must not overwrite. */
+const PRESENTATION_FILE = /^plugins\/[^/]+\/(README\.md|icon\.(png|webp|svg|jpg|jpeg|ico))$/;
 
 /**
  * DEC-7's record, and the ONE path under `log/` a publish job may write
@@ -204,7 +210,8 @@ export function recordFileProblem(reportDir, rel) {
  * `published` record for that id and version in the same report, and every
  * `state/queue/<id>@<v>.json` it adds carries a `delayed` one.
  *
- * An addition, not a rewrite: an identical re-publish changes no bytes, and a
+ * An addition, or a version file replaced by a re-cut of a never-signed
+ * version — not an identical re-publish, which changes no bytes, and not a
  * queue entry re-written by a drain that re-decided `delayed` is not a new
  * entry into `delayed` (BOT-34: "for every ENTRY … into"). Before the marker
  * nothing writes records at all (B-T3.7's gate), so the rule has nothing to
@@ -227,8 +234,14 @@ export function recordRequirementProblems({ root, reportDir, rels }) {
   const has = (state, id, version) => records.some((d) => d.state === state && d.plugin_id === id && d.version === version);
   const problems = [];
   for (const rel of rels) {
-    if (fs.existsSync(path.join(root, rel))) continue;
     const v = /^plugins\/([^/]+)\/versions\/([^/]+)\.json$/.exec(rel);
+    const onTree = path.join(root, rel);
+    if (fs.existsSync(onTree)) {
+      // A version file REPLACED — a re-cut of a version that was never signed
+      // (`refuseVersionRegressions`) — is a publication of other bytes, and
+      // carries its own record like any other; only identical bytes are not one.
+      if (!v || fs.readFileSync(onTree).equals(fs.readFileSync(path.join(reportDir, rel)))) continue;
+    }
     if (v && !has("published", v[1], v[2])) {
       problems.push(
         `${rel} is added with no \`published\` decision record for ${v[1]} ${v[2]} in the same commit. MIG-20's ` +
@@ -411,45 +424,95 @@ export function newestVersionInTree(root, id) {
   return versions.sort(compareSemver).at(-1);
 }
 
+/** The version records on the tree for `id`, in `versionStanding`'s `listed` shape. */
+function versionsOnTree(root, id) {
+  const dir = path.join(root, "plugins", id, "versions");
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((n) => n.endsWith(".json")).map((n) => {
+    // The version is the file's name, as `newestVersionInTree` reads it;
+    // `tools/validate.mjs` holds the document to it.
+    const version = n.slice(0, -".json".length);
+    try {
+      return { doc: { ...JSON.parse(fs.readFileSync(path.join(dir, n), "utf8")), version } };
+    } catch {
+      // Unreadable: it still names a version, so it still counts as one.
+      return { doc: { version } };
+    }
+  });
+}
+
 /**
- * Hold one report directory's version files to the two rules that need the
- * tree, BEFORE anything is copied into it.
+ * Hold one report directory's version files to the rules that need the tree,
+ * BEFORE anything is copied into it.
  *
  * Both are the same failure from two directions: a publication that rewrites
- * history. The first is a version file that already exists with different bytes
- * — a release re-cut under a tag that is already published, which no listing may
- * silently adopt. The second is INV-12's publish-time half: a version that is
- * not strictly newer than the newest already listed. A queued release drains
- * hours after it was decided, and in those hours a newer one can land; without
- * this, the drain walks the listing backwards and every check still passes.
+ * what users were served. The first is a version file that already exists with
+ * different bytes — a release re-cut under a version that is already
+ * published, which no listing may silently adopt. The second is INV-12's
+ * publish-time half: a version that is not strictly newer than the newest
+ * already listed. A queued release drains hours after it was decided, and in
+ * those hours a newer one can land; without this, the drain walks the listing
+ * backwards and every check still passes.
+ *
+ * **"Published" means signed (owner, 2026-12-17).** A version file on the tree
+ * that no commit on `signed` ever listed was accepted and never served, and a
+ * re-cut of it REPLACES it: the signer stalled for 26 hours on 12-16/17 and
+ * every author who re-cut a release in that window was refused for a version
+ * no user had seen. `signed` is `readSignedHistory`'s answer, read again by
+ * `run` before every attempt; when it could not be read, every version file on
+ * the tree counts as published, which is the rule before that date.
+ *
+ * A replaced version that is not the newest on the tree keeps the card: its
+ * report's `plugin.json`, README and icon are the OLDER bundle's, and writing
+ * them would walk the card backwards the way INV-12's drain would. Those paths
+ * come back in `skip`, and the version file and its records land alone.
  *
  * An identical re-publish is allowed through as a no-op, because it is one: the
  * bytes on disk do not change, so nothing is rewritten.
+ *
+ * @returns {{skip: Set<string>, replaced: string[]}}
  */
-export function refuseVersionRegressions(root, reportDir, rels) {
+export function refuseVersionRegressions(root, reportDir, rels, signed = null) {
+  const skip = new Set();
+  const replaced = [];
   for (const rel of rels) {
     const m = /^plugins\/([^/]+)\/versions\/([^/]+)\.json$/.exec(rel);
     if (!m) continue;
     const [, id, version] = m;
     const target = path.join(root, rel);
     const incoming = fs.readFileSync(path.join(reportDir, rel));
-    if (fs.existsSync(target)) {
-      if (!fs.readFileSync(target).equals(incoming)) {
-        throw new Refusal(
-          `${rel} is already published with different bytes; a released version is never rewritten`,
-          { file: rel },
-        );
+    const onTree = fs.existsSync(target);
+    if (onTree && fs.readFileSync(target).equals(incoming)) continue;
+    let doc;
+    try {
+      doc = JSON.parse(incoming.toString("utf8"));
+    } catch (e) {
+      throw new Refusal(`${rel} in the report is not JSON (${e.message})`, { file: rel });
+    }
+    // One judge for every case, `signed` readable or not: unreadable is the
+    // strict rule inside `versionStanding`, not a second copy of it here.
+    const standing = versionStanding({
+      id, version, digests: artifactDigests(doc), listed: versionsOnTree(root, id), signed,
+    });
+    if (standing.verdict === "new") continue;
+    if (standing.verdict === "replace") {
+      replaced.push(rel);
+      const newest = newestVersionInTree(root, id);
+      if (newest !== null && compareSemver(version, newest) < 0) {
+        for (const r of rels) {
+          if (r === `plugins/${id}/plugin.json` || (PRESENTATION_FILE.test(r) && idOfPath(r) === id)) skip.add(r);
+        }
       }
       continue;
     }
-    const newest = newestVersionInTree(root, id);
-    if (newest !== null && compareSemver(version, newest) <= 0) {
-      throw new Refusal(
-        `${rel} is not newer than ${newest}, which is already listed (INV-12)`,
-        { file: rel },
-      );
-    }
+    throw new Refusal(
+      onTree
+        ? `${rel} is already published with different bytes; a released version is never rewritten (${standing.message})`
+        : `${rel}: ${standing.message} (INV-12)`,
+      { file: rel },
+    );
   }
+  return { skip, replaced };
 }
 
 /**
@@ -524,7 +587,7 @@ export function applyReport(root, reportDir, state) {
     }
   }
 
-  const rels = [
+  let rels = [
     ...filesUnder(path.join(reportDir, "plugins")).map((r) => `plugins/${r}`),
     ...filesUnder(path.join(reportDir, "state")).map((r) => `state/${r}`),
     ...filesUnder(path.join(reportDir, "log")).map((r) => `log/${r}`),
@@ -571,7 +634,8 @@ export function applyReport(root, reportDir, state) {
     if (bad) throw new Refusal(`${rel}: ${bad}`, { file: rel });
   }
 
-  refuseVersionRegressions(root, reportDir, rels);
+  const { skip } = refuseVersionRegressions(root, reportDir, rels, state.signed ?? null);
+  if (skip.size) rels = rels.filter((r) => !skip.has(r));
   // ID-40 and ID-64: an identity record changes only in a publishing commit, and only for the listing that commit
   // publishes or for a SIBLING of it — a listing that already names the same repository id, by its identity record
   // or by MIG-20's baseline record — which the same commit rebinds to the same ids (service-decide writes them
@@ -854,8 +918,9 @@ export function withdrawnAt(root, ref, reports, names, { pin = null } = {}) {
  * again, against the tree as it is at that moment, which is the point: the
  * version rules above are only true of the tree they were checked against.
  */
-export function applyAll(root, { reports, watchState, dropWatchState = false, servicePath = false, skip = new Map() }) {
+export function applyAll(root, { reports, watchState, dropWatchState = false, servicePath = false, skip = new Map(), signed = null }) {
   const state = {
+    signed,
     changed: false,
     touchedIds: new Set(),
     removals: [],
@@ -948,6 +1013,29 @@ function registryChecks(root, log) {
 }
 
 /**
+ * What `signed` has ever listed, fetched for THIS attempt (`readSignedHistory`).
+ *
+ * Fetched every attempt rather than read off the checkout: the check job judged
+ * a re-cut against the branch as it stood minutes ago, and a version the signer
+ * listed since then is published and must not be replaced. A fetch that fails
+ * answers "unreadable", never the stale ref beside it — a stale history is one
+ * that has not yet seen the newest signature, which is exactly the version a
+ * replacement could reach.
+ */
+export function signedNow(root, remote, log = () => {}) {
+  const ref = `refs/remotes/${remote}/signed`;
+  try {
+    git(root, ["fetch", "--quiet", "--no-tags", remote, `+refs/heads/signed:${ref}`], { stdio: "pipe" });
+  } catch {
+    log("    `signed` could not be fetched; every version already on main counts as published this attempt");
+    return { ok: false, why: `\`signed\` could not be fetched from ${remote}` };
+  }
+  const history = readSignedHistory(root, { refs: [ref] });
+  if (!history.ok) log(`    ${history.why}; every version already on main counts as published this attempt`);
+  return history;
+}
+
+/**
  * Apply, check, commit, push; on a rejected push decide whether to retry.
  *
  * `skipChecks` exists for this file's own tests, which run against a toy
@@ -1007,6 +1095,7 @@ export function run({
       dropWatchState,
       servicePath,
       skip: withdrawn,
+      signed: signedNow(root, remote, log),
     });
     // The queue entries this run is answerable for: the ones that are on disk
     // when it settles. `comment` promises an author "publishes itself at 14:00"
@@ -1090,6 +1179,20 @@ export function run({
         swept.map((p) => `${p.path}: ${p.message}`).join("; "),
       ));
     }
+
+    // TRUST-31 (contract 6.43.0): the commit writes no path in the set. The
+    // pathspecs above name none, and this is what says so of the commit
+    // itself: a bot push to main has no pull request, and a set change goes
+    // live on the acknowledgement of a reviewed merge (tools/lib/trust31-refuse.mjs).
+    // The set is this checkout's, read beside this file, as the tree rule's
+    // limits are; it is the tree the run started from.
+    let intoSet = [];
+    try {
+      intoSet = setPathsInCommit(root, "HEAD", { entries: entriesBesideMe() ?? undefined }).paths;
+    } catch (err) {
+      attemptFailed(err);
+    }
+    if (intoSet.length > 0) attemptFailed(new ChecksFailed(refusal(intoSet, "the commit this run made")));
 
     if (!push) {
       return { outcome: "committed", attempts: attempt, touchedIds: [...state.touchedIds], queued: queued(), refusals };

@@ -44,7 +44,8 @@
 // perfectly and would say nothing at all about the program that will do this
 // for real. So every document below comes out of
 //
-//     node tools/signer/run.mjs --step sign --test-key … --test-key …
+//     node tools/signer/prepare.mjs --step prepare …
+//     node tools/signer/run.mjs --step sign --prepared … --test-key … --test-key …
 //
 // against a throwaway registry with real git history, and the `signed` branch
 // the next step plans against is made by `--step commit`. The commands are
@@ -402,10 +403,20 @@ function signTrustOnMain(reg, { rootKeyId, payload, step }) {
 function signStep(reg, { id, sourceCommit, now, testKeys, outDir, commitIt = true }) {
   const tree = path.join(reg.dir, ".dist-signed");
   const recordFile = path.join(reg.dir, `.record-${id.replace(/\//g, "-")}.json`);
+  // The catalogue is built as `sign.yml`'s prepare job builds it, in a process
+  // of its own, and handed to the signer as a directory (contract 6.48.0).
+  const prepared = reg.prepared;
+  run([
+    "node", path.join("tools", "signer", "prepare.mjs"), "--step", "prepare",
+    "--root", reg.dir,
+    "--source-commit", sourceCommit,
+    "--out", prepared,
+  ]);
   const signArgv = [
     "node", path.join("tools", "signer", "run.mjs"), "--step", "sign",
     "--root", reg.dir,
     "--source-commit", sourceCommit,
+    "--prepared", prepared,
     "--now", now,
     ...testKeys.flatMap((k) => ["--test-key", k]),
     "--out", tree,
@@ -500,11 +511,16 @@ export function buildSeries({ outDir, work, t0, indexLayout }) {
   const at = clockAt(t0);
   const advisory = advisoryOn(t0.slice(0, 10));
   commands.length = 0;
+  // The prepare job's artifact lives outside the throwaway registry, as it
+  // lives outside the checkout in sign.yml: inside it, the next main commit's
+  // `git add -A` would take it in and move every Source-Commit.
+  const preparedDir = fs.mkdtempSync(path.join(os.tmpdir(), "rehearsal-prepared-"));
   // Longest first, so a path that is a prefix of the other cannot eat it.
-  redactions = [[path.resolve(work), "$WORK"], [path.resolve(outDir), "$OUT"]]
+  redactions = [[path.resolve(work), "$WORK"], [path.resolve(outDir), "$OUT"], [path.resolve(preparedDir), "$PREPARED"]]
     .sort((a, b) => b[0].length - a[0].length);
   const reg = makeRegistry(work);
   reg.indexLayout = indexLayout;
+  reg.prepared = path.join(preparedDir, "prepared");
   const steps = [];
 
   const note = (id, rec, expectations) => {
@@ -774,6 +790,7 @@ export function buildSeries({ outDir, work, t0, indexLayout }) {
     trust_serial: 3,
     root_set: ROOT_SET_B.map((r) => r.keyId),
   });
+  fs.rmSync(preparedDir, { recursive: true, force: true });
 
   return {
     schema: "astra.registry.rehearsal-r2/1",

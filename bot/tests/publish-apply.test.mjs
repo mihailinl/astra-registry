@@ -1055,6 +1055,9 @@ function writerEstate(w, { ghost = false } = {}) {
   git(work, "config", "user.name", "test");
   git(work, "config", "commit.gpgsign", "false");
   write(work, "README.md", "a registry\n");
+  // TRUST-31's list, which each job's `--refuse-commit` step reads from the
+  // commit's parent (tools/lib/trust31-refuse.mjs).
+  write(work, "tools/lib/trust31-lists.json", fs.readFileSync(path.join(REPO, "tools", "lib", "trust31-lists.json"), "utf8"));
   for (const [rel, body] of Object.entries(w.base)) write(work, rel, body);
   git(work, "add", "-A");
   git(work, "commit", "--quiet", "-m", "seed");
@@ -1696,4 +1699,155 @@ test("a publication never delists a listed plugin, and a new listing is unlisted
   assert.equal(at("beta").unlisted, undefined, "a publication delisted a listed plugin");
   assert.equal(at("gamma").unlisted, undefined, "a new listing landed unlisted");
   assert.equal(at("astra-withdrawal-canary").unlisted, true, "the staging listing landed listed");
+});
+
+// ── a version is published once it is SIGNED (owner, 2026-12-17) ────────────
+//
+// The signer stalled for 26 hours on 12-16/17, and every author who re-cut a
+// release accepted in that window was refused for a version no user had seen.
+// A version file on main that no commit on `signed` ever listed is replaced by
+// a re-cut; one any signed catalogue listed keeps its bytes for ever.
+
+const digestOf = (c) => c.repeat(64);
+/** A version file with one artifact, as the bot derives it. */
+const versionBody = (id, version, digest, extra = {}) =>
+  `${JSON.stringify({ id, version, review: "unreviewed", artifacts: { noarch: { sha256: digestOf(digest), size: 1 } }, ...extra })}\n`;
+
+/** Push a `signed` branch to the estate's remote: one commit per catalogue, oldest first. */
+function pushSigned(dir, bare, catalogues) {
+  const at = path.join(dir, "signer");
+  git(dir, "clone", "--quiet", bare, at);
+  git(at, "config", "user.email", "signer@example.invalid");
+  git(at, "config", "user.name", "signer");
+  git(at, "checkout", "--quiet", "--orphan", "signed");
+  git(at, "rm", "--quiet", "-rf", "--ignore-unmatch", ".");
+  for (const plugins of catalogues) {
+    write(at, "registry/v1/index.json", JSON.stringify({
+      signed: {
+        plugins: Object.entries(plugins).map(([id, releases]) => ({
+          id,
+          releases: releases.map(([version, digest]) => ({ version, artifacts: { noarch: { sha256: digestOf(digest) } } })),
+        })),
+      },
+    }));
+    git(at, "add", "-A");
+    git(at, "commit", "--quiet", "-m", "signed");
+  }
+  git(at, "push", "--quiet", "origin", "signed");
+}
+
+/** main with alpha 0.1.0 (signed) and `waiting` (accepted, never signed), pushed. */
+function stalledSigner({ waiting = ["0.2.0"], waitingExtra = {} } = {}) {
+  const e = estate();
+  write(e.one, "plugins/alpha/plugin.json", '{"id":"alpha","card":"0.1.0"}\n');
+  write(e.one, "plugins/alpha/versions/0.1.0.json", versionBody("alpha", "0.1.0", "a"));
+  for (const v of waiting) write(e.one, `plugins/alpha/versions/${v}.json`, versionBody("alpha", v, "b", waitingExtra));
+  if (waiting.length) write(e.one, "plugins/alpha/plugin.json", `{"id":"alpha","card":"${waiting.at(-1)}"}\n`);
+  git(e.one, "add", "-A");
+  git(e.one, "commit", "-m", "0.1.0 signed, the rest accepted while the signer stalled");
+  git(e.one, "push", "origin", "HEAD:main");
+  pushSigned(e.dir, e.bare, [{ alpha: [["0.1.0", "a"]] }]);
+  return e;
+}
+
+/** A report re-cutting `version` with new bytes. */
+function recut(dir, version, digest, { card = `{"id":"alpha","card":"recut ${version}"}\n` } = {}) {
+  const reports = report(dir, "ingest-report-0", { id: "alpha", version, listing: card });
+  write(path.join(reports, "ingest-report-0"), `plugins/alpha/versions/${version}.json`, versionBody("alpha", version, digest));
+  write(path.join(reports, "ingest-report-0"), "plugins/alpha/README.md", `the README of the ${version} re-cut\n`);
+  return reports;
+}
+
+test("a version accepted and never signed is replaced by a re-cut with new bytes", () => {
+  const { dir, one, bare } = stalledSigner();
+  const result = run({ root: one, reports: recut(dir, "0.2.0", "c"), watchState: path.join(dir, "none"), skipChecks: true, log: quiet });
+  assert.equal(result.outcome, "committed", JSON.stringify(result.refusals));
+  assert.equal(git(bare, "show", "main:plugins/alpha/versions/0.2.0.json"), versionBody("alpha", "0.2.0", "c").trim());
+  // The newest version's re-cut carries the card with it, as any publication does.
+  assert.equal(git(bare, "show", "main:plugins/alpha/plugin.json"), '{"id":"alpha","card":"recut 0.2.0"}');
+});
+
+test("the same version again after it was signed: other bytes are refused, the same bytes are a no-op", () => {
+  const { dir, one, bare } = stalledSigner({ waiting: [] });
+  const refused = run({ root: one, reports: recut(dir, "0.1.0", "c"), watchState: path.join(dir, "none"), skipChecks: true, log: quiet });
+  assert.equal(refused.outcome, "refused");
+  assert.match(refused.refusals[0].message, /already published with different bytes.*can never change/);
+  fs.rmSync(path.join(dir, "reports"), { recursive: true, force: true });
+  const reports = report(dir, "ingest-report-0", { id: "alpha", version: "0.1.0", listing: '{"id":"alpha","card":"0.1.0"}\n' });
+  write(path.join(reports, "ingest-report-0"), "plugins/alpha/versions/0.1.0.json", versionBody("alpha", "0.1.0", "a"));
+  const before = git(bare, "rev-parse", "main");
+  const same = run({ root: one, reports, watchState: path.join(dir, "none"), skipChecks: true, log: quiet });
+  assert.equal(same.outcome, "nothing", JSON.stringify(same));
+  assert.equal(git(bare, "rev-parse", "main"), before);
+});
+
+test("a version the signer listed after the check job looked is published, and the publish job refuses its re-cut", () => {
+  // The check job judged the re-cut against `signed` minutes ago; the publish
+  // job fetches `signed` again before it applies, and the signature that
+  // landed in between makes the version published.
+  const { dir, one, bare } = stalledSigner();
+  const signer = path.join(dir, "signer");
+  write(signer, "registry/v1/index.json", JSON.stringify({
+    signed: { plugins: [{ id: "alpha", releases: [{ version: "0.2.0", artifacts: { noarch: { sha256: digestOf("b") } } }] }] },
+  }));
+  git(signer, "add", "-A");
+  git(signer, "commit", "--quiet", "-m", "the signer caught up");
+  git(signer, "push", "--quiet", "origin", "signed");
+  const result = run({ root: one, reports: recut(dir, "0.2.0", "c"), watchState: path.join(dir, "none"), skipChecks: true, log: quiet });
+  assert.equal(result.outcome, "refused");
+  assert.match(result.refusals[0].message, /can never change/);
+  assert.equal(git(bare, "show", "main:plugins/alpha/versions/0.2.0.json"), versionBody("alpha", "0.2.0", "b").trim());
+});
+
+test("a version lower than the highest signed one is refused", () => {
+  const { dir, one } = stalledSigner({ waiting: [] });
+  const result = run({ root: one, reports: recut(dir, "0.0.9", "c"), watchState: path.join(dir, "none"), skipChecks: true, log: quiet });
+  assert.equal(result.outcome, "refused");
+  assert.match(result.refusals[0].message, /not newer than 0\.1\.0/);
+});
+
+test("with no `signed` to read, a version on main is never replaced (the rule before 2026-12-17)", () => {
+  const { dir, one } = estate();
+  write(one, "plugins/alpha/versions/0.2.0.json", versionBody("alpha", "0.2.0", "b"));
+  git(one, "add", "-A");
+  git(one, "commit", "-m", "0.2.0, and no signed branch anywhere");
+  git(one, "push", "origin", "HEAD:main");
+  const result = run({ root: one, reports: recut(dir, "0.2.0", "c"), watchState: path.join(dir, "none"), skipChecks: true, log: quiet });
+  assert.equal(result.outcome, "refused");
+  assert.match(result.refusals[0].message, /already published with different bytes/);
+});
+
+test("re-cutting an OLDER never-signed version replaces only its version file; the card stays the newest's", () => {
+  // dwertyfa-prime-ai's shape: 0.2.27-0.2.29 accepted, never signed, then re-cut
+  // in order. The 0.2.27 re-cut's plugin.json and README are 0.2.27's bundle's,
+  // and writing them would walk the card back two versions.
+  const { dir, one, bare } = stalledSigner({ waiting: ["0.2.27", "0.2.28", "0.2.29"] });
+  const result = run({ root: one, reports: recut(dir, "0.2.27", "c"), watchState: path.join(dir, "none"), skipChecks: true, log: quiet });
+  assert.equal(result.outcome, "committed", JSON.stringify(result.refusals));
+  assert.equal(git(bare, "show", "main:plugins/alpha/versions/0.2.27.json"), versionBody("alpha", "0.2.27", "c").trim());
+  assert.equal(git(bare, "show", "main:plugins/alpha/plugin.json"), '{"id":"alpha","card":"0.2.29"}', "the card walked backwards");
+  const files = git(bare, "show", "--name-only", "--format=", "main").split("\n");
+  assert.ok(!files.includes("plugins/alpha/README.md"), `the older re-cut wrote the card's README: ${files.join(" ")}`);
+});
+
+test("a record a moderator reviewed, or the author yanked, is never re-cut even when never signed", () => {
+  for (const extra of [{ review: "reviewed" }, { yanked: true }]) {
+    const { dir, one } = stalledSigner({ waitingExtra: extra });
+    const result = run({ root: one, reports: recut(dir, "0.2.0", "c"), watchState: path.join(dir, "none"), skipChecks: true, log: quiet });
+    assert.equal(result.outcome, "refused", JSON.stringify(extra));
+    assert.match(result.refusals[0].message, /never re-cut/);
+  }
+});
+
+test("once the marker is on main, a REPLACED version file needs its own `published` record too (BOT-34)", () => {
+  const { dir, one } = stalledSigner();
+  withMarker(one);
+  git(one, "push", "origin", "HEAD:main");
+  const bare = run({ root: one, reports: recut(dir, "0.2.0", "c"), watchState: path.join(dir, "none"), skipChecks: true, log: quiet });
+  assert.equal(bare.outcome, "refused");
+  assert.match(bare.refusals[0].message, /no `published` decision record for alpha 0\.2\.0/);
+  fs.rmSync(path.join(dir, "reports"), { recursive: true, force: true });
+  const recorded = withRecord(recut(dir, "0.2.0", "c"), "ingest-report-0", recordDoc({ plugin_id: "alpha", version: "0.2.0" }));
+  const result = run({ root: one, reports: recorded, watchState: path.join(dir, "none"), skipChecks: true, log: quiet });
+  assert.equal(result.outcome, "committed", JSON.stringify(result.refusals));
 });

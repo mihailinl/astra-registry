@@ -165,6 +165,13 @@ jobs:
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node --test bot/tests/publish-apply.test.mjs
 
+      # Which versions are taken: the ones a signed catalogue ever listed
+      # (owner, 2026-12-17). The judge, and the reader of `signed`'s history
+      # over a real git repository. Only git, ~200 ms.
+      - name: A version is taken once it is signed
+        if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
+        run: node --test bot/tests/signed-versions.test.mjs
+
       # These four ran nowhere on the path to `main` until now. Each is cheap,
       # each asserts agreement between code and something a human reads, and
       # each was already written: `presentation.test.mjs` holds the card's text
@@ -531,6 +538,15 @@ jobs:
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node --test bot/tests/moderation-run.test.mjs
 
+      # A listed release whose archive is gone (bot/lib/asset-gone.mjs): two
+      # gone reads half an hour apart withhold it, a 5xx or a timeout never
+      # does, the previous version becomes latest, the same bytes back lift it,
+      # and the author's notice is written once. Replays dwertyfa-prime-ai and
+      # game-buddy as they stood on 2026-12-17, against a fake network.
+      - name: A release whose archive is gone, withheld and lifted
+        if: ${{ !cancelled() }}
+        run: node --test bot/tests/asset-gone.test.mjs
+
       # B-T3.11. BOT-90's conformance harness, against a stub service on
       # 127.0.0.1 that answers each way the real one could be wrong. It ran
       # only from service-conformance.yml's `suite` job until lane S3a found
@@ -573,6 +589,29 @@ jobs:
       - name: The TRUST-31 check on a pull request, against the digests the owner read off the site
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node --test bot/tests/trust31-pr-check.test.mjs
+
+      # tools/signer/verdict-read.mjs's `askVerdicts`, sign.yml's question before
+      # it signs (TRUST-31, contract 6.43.0): every status and body the verdict
+      # read can give, and the 300 s budget. Fake clock, fake fetch, no network.
+      - name: The signer's TRUST-31 question, one answer at a time
+        if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
+        run: node --test bot/tests/signer-verdict.test.mjs
+
+      # The key-holding job runs root code alone (contract 6.48.0): the prepare
+      # job's artifact read as data by tools/signer/signed.mjs, every refusal,
+      # the serial recount, the withdrawal-only superset check, and an artifact
+      # carrying tools/signer/run.mjs that cannot reach the checkout, with
+      # sign.yml's own clean-checkout step run by bash. Real files and git.
+      - name: The signer reads the prepare job's catalogue as data
+        if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
+        run: node --test bot/tests/signer-split.test.mjs
+
+      # tools/lib/trust31-refuse.mjs and validate.mjs --writer: a bot commit into
+      # TRUST-31's set is refused before and after `git commit` (contract
+      # 6.43.0). Real git repositories; no network.
+      - name: A bot commit into TRUST-31's set is refused
+        if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
+        run: node --test bot/tests/trust31-set.test.mjs
 
       # tools/run-watchdog.mjs, `run-watchdog.yml`'s verdict: is a run
       # unfinished for more than 30 minutes (age decides, never status), has a

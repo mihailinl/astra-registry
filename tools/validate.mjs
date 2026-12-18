@@ -38,6 +38,7 @@ import {
   unsafeDisplayText,
   unsafePathComponent,
 } from "./lib/ids.mjs";
+import { readWithheld, withheldPath, withheldTreeProblems } from "./lib/withheld.mjs";
 import { FIRST_PARTY_FILE, firstPartyClaimProblems, isFirstPartyRecord, loadFirstParty, versionStandsUnderSource } from "./lib/first-party.mjs";
 import {
   ALERTS_DIR,
@@ -110,6 +111,7 @@ import {
   revokedRecordProblems,
 } from "../bot/lib/operator-act.mjs";
 import { cleanEnv } from "./lib/git-env.mjs";
+import { entriesBesideMe, refusal, setPathsAmong } from "./lib/trust31-set.mjs";
 import { execFileSync } from "node:child_process";
 
 // `tools/lib/platform.mjs`'s table, not a copy of it. Until 2026-09-22 these
@@ -741,6 +743,24 @@ function checkPluginVersions(plugin, ctx) {
       report.error(v.file, `version ${key} is listed twice`);
     }
     seen.add(key);
+  }
+}
+
+/**
+ * `plugins/<id>/withheld.json` (`tools/lib/withheld.mjs`): well formed, and
+ * naming only versions whose records pin exactly the digests it names. The
+ * moderation run writes it; this holds a hand edit, and the run itself, to the
+ * same shape the catalogue generator reads.
+ */
+export function checkWithheldRecords(plugins, ctx) {
+  for (const plugin of plugins) {
+    const held = readWithheld(ctx.root, plugin.dir);
+    if (held.error) {
+      ctx.report.error(withheldPath(plugin.dir), held.error);
+      continue;
+    }
+    if (!held.doc) continue;
+    for (const p of withheldTreeProblems(held.doc, plugin)) ctx.report.error(withheldPath(plugin.dir), p);
   }
 }
 
@@ -3062,34 +3082,11 @@ export function recordFiles(root) {
   return [...new Set(out)].sort();
 }
 
-/**
- * What stops a record's bytes from being a document every party can hold:
- * bytes that are not UTF-8 (a literal lone surrogate is `ED A0 80`, which no
- * UTF-8 decoder accepts and `readFileSync(…, "utf8")` silently turns into three
- * U+FFFD), text that is not JSON, and any member name or string value that is
- * not an I-JSON string — which is where a `\ud800` ESCAPE lands, because
- * `JSON.parse` admits it as one lone UTF-16 unit.
- *
- * @param {Buffer} bytes
- * @returns {{path: string, problem: string}[]}
- */
-export function recordStringProblems(bytes) {
-  let text;
-  try {
-    // `ignoreBOM` keeps a byte-order mark, so JSON.parse refuses it below as it
-    // refuses it everywhere else, and as serde_json does.
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return [{ path: "$", problem: "bytes that are not valid UTF-8" }];
-  }
-  let doc;
-  try {
-    doc = JSON.parse(text);
-  } catch (e) {
-    return [{ path: "$", problem: `text that is not JSON (${e.message})` }];
-  }
-  return ijsonProblems(doc);
-}
+// `recordStringProblems` lives in tools/signer/signed.mjs since contract 6.48.0,
+// because the key-holding job asks it of the four documents it commits and
+// does not load this validator; re-exported here.
+export { recordStringProblems } from "./signer/signed.mjs";
+import { recordStringProblems } from "./signer/signed.mjs";
 
 /**
  * Contract §0.7, since 2.16.0: every string member of every record the
@@ -3350,6 +3347,48 @@ export function checkOperatorPasskeys(ctx, { pinRoot = REPO_ROOT } = {}) {
 
 const isoSeconds = (t) => Math.floor(Date.parse(t) / 1000);
 
+/** The working tree against HEAD: every path changed, deleted or added (untracked included), with its status. */
+function changesSinceHead(root) {
+  const changes = [];
+  const diff = gitAt(root, ["diff", "--no-renames", "--name-status", "-z", "HEAD", "--"]).split("\0").filter((x) => x !== "");
+  for (let i = 0; i + 1 < diff.length; i += 2) changes.push({ status: diff[i], file: diff[i + 1] });
+  for (const f of gitAt(root, ["ls-files", "--others", "--exclude-standard", "-z"]).split("\0").filter(Boolean)) {
+    changes.push({ status: "A", file: f });
+  }
+  return changes;
+}
+
+// ── a bot writer leaves TRUST-31's set alone (contract 6.43.0) ──────────────
+//
+// Any `--writer`: the tree a bot job is about to commit may not add, change
+// or delete a path in TRUST-31's set, read beside this file, as the tree
+// rule's limits are: in a bot job that is HEAD's copy, the checkout this
+// validator runs from, and a working tree that edits it is refused below. A
+// bot job pushes to `main` with no pull request, and a set change since
+// 6.43.0 goes live on the service's acknowledgement of a reviewed merge. The
+// same refusal is asked again of the commit itself, after `git commit`
+// (tools/lib/trust31-refuse.mjs --refuse-commit), where a writer's own code
+// cannot have skipped this one. See tools/lib/trust31-set.mjs for why.
+export function checkWriterLeavesSet(ctx, writer) {
+  const { report, root } = ctx;
+  const where = `--writer ${writer}`;
+  const unaskable = unaskableRoot(root);
+  if (unaskable) {
+    report.error(where, `the tree cannot be compared with HEAD: ${unaskable}`);
+    return;
+  }
+  let entries;
+  try {
+    entries = entriesBesideMe();
+  } catch (e) {
+    report.error(where, `TRUST-31's set cannot be read: ${e.message}`);
+    return;
+  }
+  if (entries === null) return; // a checkout that is not this registry carries no set to keep
+  const paths = setPathsAmong(changesSinceHead(root).map((c) => c.file), entries);
+  if (paths.length) report.error(where, refusal(paths, "this tree"));
+}
+
 export function checkModerationWriter(ctx, { pinRoot = REPO_ROOT } = {}) {
   const { report, root } = ctx;
   const where = "--writer moderation";
@@ -3358,12 +3397,7 @@ export function checkModerationWriter(ctx, { pinRoot = REPO_ROOT } = {}) {
     report.error(where, `the tree cannot be compared with HEAD: ${unaskable}`);
     return;
   }
-  const changes = [];
-  const diff = gitAt(root, ["diff", "--no-renames", "--name-status", "-z", "HEAD", "--"]).split("\0").filter((x) => x !== "");
-  for (let i = 0; i + 1 < diff.length; i += 2) changes.push({ status: diff[i], file: diff[i + 1] });
-  for (const f of gitAt(root, ["ls-files", "--others", "--exclude-standard", "-z"]).split("\0").filter(Boolean)) {
-    changes.push({ status: "A", file: f });
-  }
+  const changes = changesSinceHead(root);
   const touched = changes.filter((c) => c.status === "A" || c.status === "M");
   let pin;
   try {
@@ -3503,6 +3537,7 @@ export async function runValidation(opts) {
     }
   }
   checkReviewedLowTools(usable, ctx);
+  checkWithheldRecords(usable, ctx);
   checkSquatting(usable, ctx);
   checkListingLanguage(usable, ctx);
   checkBaselineMarker(usable, ctx);
@@ -3511,6 +3546,7 @@ export async function runValidation(opts) {
   checkTreeModes(ctx);
   checkRecordStrings(ctx);
   checkOperatorPasskeys(ctx);
+  if (opts.writer) checkWriterLeavesSet(ctx, opts.writer);
   if (opts.writer === "moderation") checkModerationWriter(ctx);
 
   checkRecords(ctx, { plugins: usable }, records);
