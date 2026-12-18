@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from FluffyTaill/astra-stream-companion@v0.1.4 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "stream-companion",
+  "name": "Stream Companion",
+  "summary": "Astra on your stream: reads Twitch, YouTube and VK Play Live chats and DonationAlerts donations, thanks donors and subscribers by voice and avatar, answers viewers who talk to her",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "FluffyTaill/astra-stream-companion"
+  },
+  "added_at": "2026-12-18",
+  "description": "Astra on your stream: reads Twitch, YouTube and VK Play Live chats and DonationAlerts donations, thanks donors and subscribers by voice and avatar, answers viewers who talk to her",
+  "author": {
+    "name": "Taill"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ru": {
+      "name": "Стрим-компаньон",
+      "summary": "Astra на твоём стриме: читает чаты Twitch, YouTube и VK Play Live и донаты DonationAlerts, благодарит голосом и анимацией, отвечает зрителям, которые к ней обращаются"
+    }
+  }
+}
