@@ -225,12 +225,12 @@ function loadsIn(src, kinds) {
     else cannot.push({ what: `import ${src.slice(skip(j + 4), lit.end)}, an escaped specifier`, at });
   };
 
-  for (const m of src.matchAll(/\b(?:import|export|require|createRequire)\b/g)) {
+  for (const m of src.matchAll(/\b(?:import|export|require|createRequire|getBuiltinModule)\b/g)) {
     const at = m.index;
     if (kinds && kinds[at] !== CODE) continue;
     const word = m[0];
     let j = skip(at + word.length);
-    if (word === "createRequire") { cannot.push({ what: "createRequire", at }); continue; }
+    if (word === "createRequire" || word === "getBuiltinModule") { cannot.push({ what: word, at }); continue; }
     if (!kinds && (word === "import" || word === "require")) {
       // The raw reading's gate, the plugins service's own: after the keyword and
       // its whitespace comes a name, `{`, `*`, a quote or `.meta` (a statement,
@@ -350,6 +350,18 @@ function readings(src) {
     // One finding per place: the first reading to describe it names it.
     for (const c of found.cannot) if (!cannot.has(c.at)) cannot.set(c.at, c);
   }
+  // A specifier that is neither relative nor a `node:` builtin names a file this
+  // walk does not read: a package resolved from whatever node_modules the run
+  // finds, an absolute or `file:` path, a `data:` module. `node:module` hands
+  // out `createRequire` and loader hooks (`register`), which load by name.
+  for (const s of specs.values()) {
+    if (cannot.has(s.at)) continue;
+    if (s.spec === "node:module" || s.spec === "module") {
+      cannot.set(s.at, { what: `import "${s.spec}", whose createRequire and register load what this walk cannot see`, at: s.at });
+    } else if (!/^(?:\.\.?\/|node:)/.test(s.spec)) {
+      cannot.set(s.at, { what: `import "${s.spec}", not a file of this repository or a node: builtin`, at: s.at });
+    }
+  }
   const byAt = (a, b) => a.at - b.at;
   return { specs: [...specs.values()].sort(byAt), cannot: [...cannot.values()].sort(byAt) };
 }
@@ -374,7 +386,9 @@ function localFiles(rel, specs) {
 /**
  * The loads in `src` this walk cannot follow, each as `line N: <what>`: an
  * `import(` whose argument is not one literal string, a specifier written with
- * an escape, `require` used as code, and `createRequire`. A closure that
+ * an escape, `require` used as code, `createRequire`, `getBuiltinModule`
+ * (which hands out `node:module` by a string), and a specifier that is not
+ * relative or a `node:` builtin, or is `node:module`. A closure that
  * passed over one of them would call a module outside the root rooted, so a
  * caller that holds a closure to a list fails on any (contract 6.48.0's
  * review, F3). Found in any of the three readings, raw text included.

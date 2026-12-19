@@ -1559,7 +1559,8 @@ test("canary: a new import into the signer is red until it is rooted", () => {
   assert.deepEqual(cannot("const m = await import(name);"), ["a.mjs line 1: import(name…)"]);
   assert.deepEqual(cannot("await import(`./${which}.mjs`);"), ["a.mjs line 1: import(`./${which}.mjs`…)"]);
   assert.deepEqual(cannot('const x = require("./b.cjs");'), ["a.mjs line 1: require"]);
-  assert.deepEqual(cannot('import { createRequire } from "node:module";'), ["a.mjs line 1: createRequire"]);
+  assert.deepEqual(cannot('import { createRequire } from "node:module";'),
+    ["a.mjs line 1: createRequire", 'a.mjs line 1: import "node:module", whose createRequire and register load what this walk cannot see']);
   // The raw text is one of the readings, so a comment or a string that names a
   // load is reported as one: the text is reworded, the rule is not weakened.
   assert.deepEqual(cannot('// import(name) and require( in a comment\nconst s = "import(x) require(";'),
@@ -1613,6 +1614,23 @@ test("canary: a comment ends at every JS line terminator, and a regex literal ca
   // A specifier written with an escape names a file only Node can read.
   assert.deepEqual(cannot('import x from "\\u002e/x.mjs";\nawait import("\\x2e/y.mjs");'),
     ['d/a.mjs line 1: import "\\u002e/x.mjs", an escaped specifier', 'd/a.mjs line 2: import("\\x2e/y.mjs"…)']);
+  // A load of something that is not a file here: the walk cannot follow it, so it is named.
+  assert.deepEqual(cannot([
+    'import lodash from "lodash";',
+    'await import("/abs/tools/x.mjs");',
+    'await import("data:text/javascript,export default 1");',
+    'import "file:///tmp/x.mjs";',
+    'import { register } from "node:module";',
+    'const m = process.getBuiltinModule("module");',
+    'import fs from "node:fs";',
+  ].join("\n")), [
+    'd/a.mjs line 1: import "lodash", not a file of this repository or a node: builtin',
+    'd/a.mjs line 2: import "/abs/tools/x.mjs", not a file of this repository or a node: builtin',
+    'd/a.mjs line 3: import "data:text/javascript,export default 1", not a file of this repository or a node: builtin',
+    'd/a.mjs line 4: import "file:///tmp/x.mjs", not a file of this repository or a node: builtin',
+    'd/a.mjs line 5: import "node:module", whose createRequire and register load what this walk cannot see',
+    "d/a.mjs line 6: getBuiltinModule",
+  ]);
   // Each reading does its own job; the union above is not one reading covering for a broken other.
   const by = (src) => Object.fromEntries(Object.entries(loadsByReading(src)).map(([k, v]) => [k, v.unfollowable]));
   for (const eol of ["\r", "\u2028", "\u2029"]) {
