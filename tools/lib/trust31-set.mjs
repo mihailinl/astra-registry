@@ -79,9 +79,12 @@ export function parseEntries(source, name = "ENTRIES") {
       if (c === "]") break;
       if (c === "," || /\s/.test(c)) { i += 1; continue; }
       if (source.startsWith("//", i)) {
-        const end = source.indexOf("\n", i);
+        // A line comment ends at JavaScript's every line terminator, not only
+        // `\n`: `// x\r"tools/evil.mjs",` is an entry to Node, and skipping it
+        // here would leave the digest without it.
+        const end = source.slice(i).search(/[\n\r\u2028\u2029]/);
         if (end < 0) throw new CannotRead(`${LEGACY_SET_FILE}: \`${id}\` never closes`);
-        i = end;
+        i += end;
         continue;
       }
       if (source.startsWith("/*", i)) {
@@ -93,7 +96,7 @@ export function parseEntries(source, name = "ENTRIES") {
       if (c === '"' || c === "'") {
         const end = source.indexOf(c, i + 1);
         const value = end < 0 ? "\n" : source.slice(i + 1, end);
-        if (/[\\\n]/.test(value)) throw new CannotRead(`${LEGACY_SET_FILE}: a string in \`${id}\` at ${where()} is not a plain one`);
+        if (/[\\\n\r\u2028\u2029]/.test(value)) throw new CannotRead(`${LEGACY_SET_FILE}: a string in \`${id}\` at ${where()} is not a plain one`);
         out.push(value);
         i = end + 1;
         continue;
