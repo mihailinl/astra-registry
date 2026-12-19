@@ -695,6 +695,14 @@ export async function run() {
     assert(entries.some((p) => p.id === "second-plugin"), "another author's listing did not publish");
     assert(plan.alerts.some((a) => a.startsWith("RESTORED dice-roller 1.0.0")), `nobody was paged: ${JSON.stringify(plan.alerts)}`);
     assert(!plan.alerts.some((a) => a.startsWith("CARRY")), `the catalogue was carried: ${JSON.stringify(plan.alerts)}`);
+
+    // #555's review: a restore the run does not sign says so. Under a
+    // withdrawal-only hold the catalogue is kept at the head, so the page
+    // reads "not signed: RESTORED …" and nobody looks for a served change.
+    const held = await planRun({ root: t.dir, sourceCommit: second, head, now: "2026-09-19T01:00:00Z", hold: "a TRUST-31 hold, for the test" });
+    assert(!["changed", "resign"].includes(held.documents.index.decision), `the held catalogue was signed: ${held.documents.index.decision}`);
+    assert(held.alerts.some((a) => a.startsWith("not signed: RESTORED dice-roller 1.0.0")), `the unsigned restore was paged as signed: ${JSON.stringify(held.alerts)}`);
+    assert(!held.alerts.some((a) => a.startsWith("RESTORED")), JSON.stringify(held.alerts));
   });
 
   await test("a version only an OLDER signed catalogue listed, back on main with other bytes, still carries", async () => {

@@ -1016,7 +1016,7 @@ async function stepSign(args) {
   // The prepare job's catalogue, read as data, after the key is known to be
   // here and before anything is planned. A broken or missing artifact is a
   // catalogue carried at `signed`'s head, never a run that stops the list.
-  const prepared = readPrepared(args.prepared, { sourceCommit });
+  const prepared = readPrepared(args.prepared, { sourceCommit, headSha: head.present ? head.sha : null });
   if (!prepared.ok) console.log(`::warning::${prepared.failures.join("; ")}`);
 
   const record = await signRun({

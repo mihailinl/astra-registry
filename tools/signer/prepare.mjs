@@ -94,14 +94,16 @@ function planSection(gate, built, what) {
  * catalogue's (`catalogueGate` keeps the named ones alone).
  *
  * @param {string} dir
- * @param {{sourceCommit: string, gate: object, list?: object}} o  `list` absent writes a list that failed
+ * @param {{sourceCommit: string, gate: object, list?: object, headSha?: string|null}} o  `list` absent writes a
+ *   list that failed; `headSha` the `signed` head both gates were judged against, null when there was none
  */
-export function writePrepared(dir, { sourceCommit, gate, list }) {
+export function writePrepared(dir, { sourceCommit, gate, list, headSha = null }) {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
   const plan = {
     schema: PREPARED_SCHEMA,
     source_commit: sourceCommit,
+    head_sha: headSha ?? null,
     catalogue: { ...planSection(gate, gate?.candidate != null, "catalogue"), alerts: gate?.alerts ?? [] },
     list: planSection(list, list?.candidate != null, "withdrawal list"),
   };
@@ -173,7 +175,7 @@ async function stepPrepare(args) {
   try { gate = await prepareCatalogue({ root, sourceCommit, head }); } catch (e) { gate = { ok: false, failures: [`the catalogue could not be built (${e.message})`], notes: [], serial: 0 }; }
   let list;
   try { list = prepareList({ root, sourceCommit, head }); } catch (e) { list = { ok: false, failures: [`the withdrawal list could not be built (${e.message})`], notes: [], serial: 0 }; }
-  const plan = writePrepared(args.out, { sourceCommit, gate, list });
+  const plan = writePrepared(args.out, { sourceCommit, gate, list, headSha: head.present ? head.sha : null });
   for (const [name, what] of [["catalogue", "the catalogue"], ["list", "the withdrawal list"]]) {
     for (const note of plan[name].notes) console.log(`note  ${note}`);
     for (const failure of plan[name].failures) console.log(`::warning::${what} failed a check: ${failure}`);

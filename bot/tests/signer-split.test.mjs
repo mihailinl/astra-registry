@@ -21,8 +21,10 @@ import test from "node:test";
 import { CATALOGUE_PATHSPEC as BUILD_PATHSPEC } from "../../tools/build-index.mjs";
 import { cleanEnv, fixtureEnv } from "../../tools/lib/git-env.mjs";
 import { stableStringify } from "../../tools/lib/canonical.mjs";
+import { artifactDigests, digestKey } from "../../tools/lib/served-restore.mjs";
 import {
-  CATALOGUE_PATHSPEC, PREPARED_SCHEMA, inertLine, readPrepared, rootCatalogueGate, rootListGate, supersetProblem,
+  CATALOGUE_PATHSPEC, PREPARED_SCHEMA, inertLine, readPrepared, releaseDigestKey, rootCatalogueGate, rootListGate,
+  supersetProblem,
 } from "../../tools/signer/signed.mjs";
 import { writePrepared } from "../../tools/signer/prepare.mjs";
 
@@ -65,9 +67,9 @@ const unsignedList = (serial = 3, revocations = [ENTRY]) => ({
 });
 const listGateOf = (over = {}) => ({ ok: true, failures: [], notes: ["a list note"], candidate: unsignedList(), serial: 3, ...over });
 /** An artifact directory as the prepare job writes it. */
-function artifact(over = {}, { sourceCommit = SHA, list = {} } = {}) {
+function artifact(over = {}, { sourceCommit = SHA, list = {}, headSha = null } = {}) {
   const dir = path.join(tmp("artifact"), "prepared");
-  writePrepared(dir, { sourceCommit, gate: gate(over), list: listGateOf(list) });
+  writePrepared(dir, { sourceCommit, gate: gate(over), list: listGateOf(list), headSha });
   return dir;
 }
 
@@ -79,10 +81,10 @@ test("the prepare job's artifact reads back as the catalogue it wrote, and only 
   const dir = artifact();
   assert.deepEqual(fs.readdirSync(dir).sort(), ["assets", "index.json", "plan.json", "revocations.json"]);
   const plan = JSON.parse(fs.readFileSync(path.join(dir, "plan.json"), "utf8"));
-  assert.deepEqual(Object.keys(plan).sort(), ["catalogue", "list", "schema", "source_commit"]);
+  assert.deepEqual(Object.keys(plan).sort(), ["catalogue", "head_sha", "list", "schema", "source_commit"]);
   assert.deepEqual(Object.keys(plan.catalogue).sort(), ["alerts", "failures", "largest", "notes", "serial", "verdict"]);
   assert.deepEqual(Object.keys(plan.list).sort(), ["failures", "largest", "notes", "serial", "verdict"]);
-  assert.deepEqual([plan.catalogue.verdict, plan.list.verdict], ["pass", "pass"]);
+  assert.deepEqual([plan.catalogue.verdict, plan.list.verdict, plan.head_sha], ["pass", "pass", null]);
   assert.equal(plan.schema, PREPARED_SCHEMA);
   const read = readPrepared(dir, { sourceCommit: SHA });
   assert.equal(read.ok, true, read.failures.join("; "));
@@ -151,13 +153,14 @@ test("every way an artifact can be wrong is a refused catalogue, never a thrown 
   }), /neither a regular file nor a directory/);
   assert.match(refusedFor((d) => fs.rmSync(path.join(d, "plan.json"))), /no plan\.json/);
   assert.match(refusedFor((d) => write(d, "plan.json", "not json")), /plan\.json is not JSON/);
-  assert.match(refusedFor((d) => plan(d, (p) => { p.ok = true; })), /exactly \{catalogue, list, schema, source_commit\}/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.ok = true; })), /exactly \{catalogue, head_sha, list, schema, source_commit\}/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.schema = "astra.registry.signer-prepared/1"; })), /is not astra\.registry\.signer-prepared\/2/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.serial = -1; })), /is not astra/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.notes = [5]; })), /is not astra/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.alerts = [5]; })), /is not astra/);
   assert.match(refusedFor((d) => plan(d, (p) => { delete p.catalogue.alerts; })), /the catalogue exactly \{alerts, failures/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.list.alerts = []; })), /the list exactly \{failures, largest/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.head_sha = "HEAD"; })), /is not astra/);
   // The checks' verdict: missing, or anything but "pass", signs nothing.
   assert.match(refusedFor((d) => plan(d, (p) => { delete p.catalogue.verdict; })), /the catalogue exactly \{alerts, failures, largest, notes, serial, verdict\}/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.verdict = "passed"; })), /check verdict for the catalogue is "passed", not "pass"/);
@@ -387,6 +390,61 @@ test("the serial is recounted where the key is: the artifact's is refused when i
   // A failed artifact stays failed, at root's serial.
   const failed = readPrepared(path.join(tmp("gone"), "x"), { sourceCommit: SHA });
   assert.deepEqual([rootCatalogueGate({ prepared: failed, serial: 7, head: { present: false } }).serial], [7]);
+});
+
+test("#555's review: an artifact judged against another `signed` head than root's own is refused whole", () => {
+  const HEAD = "c".repeat(40);
+  const judged = artifact({}, { headSha: HEAD });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(judged, "plan.json"), "utf8")).head_sha, HEAD);
+  const same = readPrepared(judged, { sourceCommit: SHA, headSha: HEAD });
+  assert.deepEqual([same.ok, same.list.ok], [true, true], same.failures.join("; "));
+  for (const [dir, headSha] of [[judged, "d".repeat(40)], [judged, null], [artifact(), HEAD]]) {
+    const r = readPrepared(dir, { sourceCommit: SHA, headSha });
+    assert.deepEqual([r.ok, r.list.ok, r.candidate, r.assets.size], [false, false, null, 0]);
+    assert.match(r.failures[0], /judged against `signed`@(c{40}|none), and this job reads `signed`@(d{40}|none|c{40})/);
+  }
+});
+
+test("#555's review: the prepare job's only page is TRUST-51's RESTORED; any other line refuses the whole artifact", () => {
+  for (const page of ["Index-Source-Commit: " + "b".repeat(40), "RESTORED", "RESTORED ", " RESTORED x", "CARRY registry/v1/index.json", "restored x"]) {
+    for (const over of [{}, { ok: false, failures: ["x"], candidate: null, assets: new Map() }]) {
+      const r = readPrepared(artifact({ ...over, alerts: ["RESTORED fine 1.0.0", page] }), { sourceCommit: SHA });
+      assert.deepEqual([r.ok, r.list.ok, r.alerts], [false, false, []], JSON.stringify(page));
+      assert.match(r.failures[0], /the one page the prepare job may hand over is TRUST-51's `RESTORED …`/);
+    }
+  }
+  assert.deepEqual(readPrepared(artifact({ alerts: ["RESTORED x 1.0.0: y"] }), { sourceCommit: SHA }).alerts, ["RESTORED x 1.0.0: y"]);
+});
+
+test("#555's review: TRUST-51 is asked again where the key is: a served version with other digests refuses the catalogue, a review mark does not", () => {
+  const rel = (sha256, more = {}) => ({ version: "1.0.0", published_at: "2026-09-19T00:00:00Z", artifacts: { "linux-x64": { sha256, size: 1, url: "https://example.invalid/a" } }, ...more });
+  const withReleases = (releases) => {
+    const doc = catalogue();
+    doc.signed.plugins[0] = { ...doc.signed.plugins[0], releases };
+    return doc;
+  };
+  const head = (releases, verified = true) => ({ present: true, verified, documents: { index: { signed: { serial: 6, plugins: withReleases(releases).signed.plugins } } } });
+  const prepared = (releases) => readPrepared(artifact({ candidate: withReleases(releases) }), { sourceCommit: SHA });
+  const A = "a".repeat(64);
+  const B = "b".repeat(64);
+  assert.equal(rootCatalogueGate({ prepared: prepared([rel(A)]), serial: 7, head: head([rel(A)]) }).ok, true);
+  const raced = rootCatalogueGate({ prepared: prepared([rel(B)]), serial: 7, head: head([rel(A)]) });
+  assert.deepEqual([raced.ok, raced.candidate], [false, null]);
+  assert.match(raced.failures[0], /lists 1 version\(s\) `signed`'s head serves with other digests \(hello@1\.0\.0\).*TRUST-51/);
+  // A platform added under a served version is other digests too.
+  assert.equal(rootCatalogueGate({ prepared: prepared([{ ...rel(A), artifacts: { "linux-x64": { sha256: A }, "win-x64": { sha256: A } } }]), serial: 7, head: head([rel(A)]) }).ok, false);
+  // Same bytes, a moderator's mark moved, another URL: signed.
+  assert.equal(rootCatalogueGate({ prepared: prepared([rel(A, { review: "reviewed" })]), serial: 7, head: head([rel(A, { review: "unreviewed" })]) }).ok, true);
+  // A version the head does not list, and an unverified head, decide nothing here.
+  assert.equal(rootCatalogueGate({ prepared: prepared([{ ...rel(B), version: "1.0.1" }]), serial: 7, head: head([rel(A)]) }).ok, true);
+  assert.equal(rootCatalogueGate({ prepared: prepared([rel(B)]), serial: 7, head: head([rel(A)], false) }).ok, true);
+});
+
+test("root's digest spelling is served-restore.mjs's, held equal", () => {
+  for (const r of [
+    {}, { artifacts: {} }, { artifacts: { "linux-x64": { sha256: "a".repeat(64) } } },
+    { artifacts: { "win-x64": { sha256: "b".repeat(64) }, "linux-x64": { sha256: "a".repeat(64) }, noarch: {} } },
+  ]) assert.equal(releaseDigestKey(r), digestKey(artifactDigests(r)), JSON.stringify(r));
 });
 
 test("the withdrawal-only run signs a list that keeps every entry at `signed`'s head", () => {

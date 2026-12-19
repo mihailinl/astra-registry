@@ -730,12 +730,17 @@ export const PREPARED_ASSETS = "assets";
 /** The one verdict that lets the key job sign a document; anything else, or none, refuses it. */
 export const PREPARED_PASS = "pass";
 export const PREPARED_FAIL = "fail";
-const PREPARED_MEMBERS = ["catalogue", "list", "schema", "source_commit"];
+// `head_sha`: the `signed` head the prepare job judged the documents against
+// (null when there was none); root refuses an artifact judged against any
+// other head than the one it reads itself (#555's review).
+const PREPARED_MEMBERS = ["catalogue", "head_sha", "list", "schema", "source_commit"];
 const PREPARED_DOCUMENT_MEMBERS = ["failures", "largest", "notes", "serial", "verdict"];
 // The catalogue's `alerts`: the prepare job's pages that are not carries
 // (TRUST-51's RESTORED, contract 6.52.0); the publish job pages them as it
-// pages its own.
+// pages its own, and refuses the artifact for any line that is not one.
 const PREPARED_CATALOGUE_MEMBERS = ["alerts", ...PREPARED_DOCUMENT_MEMBERS];
+/** The one kind of page the prepare job may hand root: TRUST-51's restore. */
+export const PREPARED_ALERT_RE = /^RESTORED \S/;
 /** Bounds on what is read at all. The catalogue's own cap is policy/limits.json's, checked on the signed bytes. */
 export const PREPARED_PLAN_MAX_BYTES = 1024 * 1024;
 export const PREPARED_INDEX_MAX_BYTES = 4 * 1024 * 1024;
@@ -833,9 +838,17 @@ export function readTree(dir, { limit = Infinity } = {}) {
  * of its shape, or an asset file whose bytes are not the sha256 its name is.
  *
  * @param {string} dir  where the publish job downloaded the artifact ($RUNNER_TEMP, outside the checkout)
- * @param {{sourceCommit: string}} o  the run's own commit (`github.sha`)
+ * Wrong as a whole too: a plan judged against another `signed` head than
+ * the one this job read (`headSha`), and a catalogue page that is not
+ * TRUST-51's `RESTORED` (PREPARED_ALERT_RE): a page is written into the
+ * `signed` commit's body, so a prepare job that could write any line could
+ * write a `Key: value` one there.
+ *
+ * @param {string} dir  where the publish job downloaded the artifact ($RUNNER_TEMP, outside the checkout)
+ * @param {{sourceCommit: string, headSha?: string|null}} o  the run's own commit (`github.sha`), and the sha of
+ *   `signed`'s head as this job fetched it, null when there is none
  */
-export function readPrepared(dir, { sourceCommit }) {
+export function readPrepared(dir, { sourceCommit, headSha = null }) {
   const failed = (why, serial = null, notes = []) => ({ ok: false, failures: [why], notes, candidate: null, serial });
   const refusedWhole = (why) => {
     const said = `the prepare job's artifact is refused: ${why}`;
@@ -864,6 +877,7 @@ export function readPrepared(dir, { sourceCommit }) {
   const documentShaped = (d, members) => exactly(d, members) && lines(d.failures) && lines(d.notes) &&
     Number.isSafeInteger(d.serial) && d.serial >= 0 && (d.largest === null || typeof d.largest === "string");
   if (!exactly(plan, PREPARED_MEMBERS) || plan.schema !== PREPARED_SCHEMA || !/^[0-9a-f]{40}$/.test(String(plan.source_commit)) ||
+      !(plan.head_sha === null || /^[0-9a-f]{40}$/.test(String(plan.head_sha))) ||
       !documentShaped(plan.catalogue, PREPARED_CATALOGUE_MEMBERS) || !lines(plan.catalogue.alerts) ||
       !documentShaped(plan.list, PREPARED_DOCUMENT_MEMBERS)) {
     return refusedWhole(`${PREPARED_PLAN} is not ${PREPARED_SCHEMA}: exactly {${PREPARED_MEMBERS.join(", ")}}, the catalogue ` +
@@ -872,6 +886,15 @@ export function readPrepared(dir, { sourceCommit }) {
   if (plan.source_commit !== sourceCommit) {
     return refusedWhole(`it was prepared at ${plan.source_commit}, and this run signs ${sourceCommit} (a document's ` +
       "Source-Commit is the run's own commit, or it is not signed)");
+  }
+  if (plan.head_sha !== (headSha ?? null)) {
+    return refusedWhole(`it was judged against \`${SIGNED_BRANCH}\`@${plan.head_sha ?? "none"}, and this job reads ` +
+      `\`${SIGNED_BRANCH}\`@${headSha ?? "none"} (TRUST-28's and TRUST-51's comparisons are against the head this run commits on)`);
+  }
+  const foreignAlert = plan.catalogue.alerts.find((a) => !PREPARED_ALERT_RE.test(a));
+  if (foreignAlert !== undefined) {
+    return refusedWhole(`its catalogue pages ${JSON.stringify(inertLine(foreignAlert).slice(0, 80))}, and the one page ` +
+      "the prepare job may hand over is TRUST-51's `RESTORED …`");
   }
   const assetPaths = Object.keys(files).filter((r) => ASSET_PATH_RE.test(r));
   return {
@@ -1118,9 +1141,55 @@ export function rootCatalogueGate({ prepared, serial, head }) {
       stableStringify(pluginsWithoutPublisher(prepared.candidate)) !== stableStringify(pluginsWithoutPublisher(headDoc))) {
     return fail(`the prepared catalogue differs from \`signed\`'s head at the same serial ${serial} (TRUST-28)`);
   }
+  const redigested = servedDigestProblem(prepared.candidate, headDoc);
+  if (redigested) return fail(redigested);
   return { ...prepared, serial };
 }
 
+/**
+ * A release record's digests as one comparable string: its `artifacts`'
+ * `<platform>:<sha256>`, sorted. The spelling tools/lib/served-restore.mjs's
+ * `digestKey(artifactDigests(r))` uses, written again here because that module
+ * is not root code; bot/tests/signer-split.test.mjs holds the two equal.
+ */
+export function releaseDigestKey(release) {
+  const artifacts = release?.artifacts ?? {};
+  const isObj = artifacts !== null && typeof artifacts === "object" && !Array.isArray(artifacts);
+  return JSON.stringify(Object.keys(isObj ? artifacts : {}).sort().map((k) => `${k}:${artifacts[k]?.sha256 ?? ""}`));
+}
+
+/**
+ * TRUST-51 asked again where the key is (#555's review): for every (id,
+ * version) both `signed`'s verified head and the prepared catalogue list, the
+ * prepared release record carries the head's digests, or the catalogue is
+ * refused and carried. The prepare job restores the head's record where
+ * `main` re-cut a listed version (`servedBytesProblems`, plan.mjs); this is
+ * the check that a prepare job which did not, or could not, never gets other
+ * bytes signed under a served version. Digests, not whole records, as
+ * TRUST-51 says: a listed version's `review` mark moves from `unreviewed` to
+ * `reviewed` with the same bytes, and that catalogue is signed. Null when
+ * every shared version agrees, or when there is no verified head.
+ */
+export function servedDigestProblem(candidate, headDoc) {
+  const pluginsOf = (doc) => { const at = (doc?.signed ?? doc)?.plugins; return Array.isArray(at) ? at : []; };
+  const headPlugins = pluginsOf(headDoc);
+  const served = new Map();
+  for (const p of headPlugins) {
+    if (typeof p?.id !== "string" || !Array.isArray(p.releases)) continue;
+    for (const r of p.releases) if (typeof r?.version === "string") served.set(`${p.id}@${r.version}`, releaseDigestKey(r));
+  }
+  const changed = [];
+  for (const p of pluginsOf(candidate)) {
+    if (typeof p?.id !== "string" || !Array.isArray(p.releases)) continue;
+    for (const r of p.releases) {
+      const at = `${p.id}@${r?.version}`;
+      if (served.has(at) && served.get(at) !== releaseDigestKey(r)) changed.push(at);
+    }
+  }
+  if (!changed.length) return null;
+  return `the prepared catalogue lists ${changed.length} version(s) \`signed\`'s head serves with other digests ` +
+    `(${changed.slice(0, 5).map(inertLine).join(", ")}); a signed version never changes its bytes (TRUST-51)`;
+}
 
 /**
  * The withdrawal-only run's second check (contract 6.48.0): the list root
@@ -1262,8 +1331,10 @@ export function planSigning({
   };
 
   // The catalogue gate's own pages first (TRUST-51's RESTORED: the run
-  // publishes, and somebody has to look), then one per carry.
-  const alerts = (gates.index.alerts ?? []).map(inertLine);
+  // publishes, and somebody has to look), then one per carry. A restore the
+  // run does not sign says so: what is served is still the head's catalogue.
+  const indexSigned = indexDecision.decision === "changed" || indexDecision.decision === "resign";
+  const alerts = (gates.index.alerts ?? []).map(inertLine).map((a) => (indexSigned ? a : `not signed: ${a}`));
   const refusals = [];
   for (const result of Object.values(documents)) {
     if (result.fallback) alerts.push(fallbackAlert(result));
