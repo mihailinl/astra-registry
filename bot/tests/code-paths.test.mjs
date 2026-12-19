@@ -1631,6 +1631,29 @@ test("canary: a comment ends at every JS line terminator, and a regex literal ca
     'd/a.mjs line 5: import "node:module", whose createRequire and register load what this walk cannot see',
     "d/a.mjs line 6: getBuiltinModule",
   ]);
+  // Code built or started at run time loads what it names: eval, Function, vm, worker threads.
+  assert.deepEqual(cannot([
+    "eval(src);",
+    "(0, eval)(src);",
+    "const f = new Function(body);",
+    "const g = Function (body);",
+    'import vm from "node:vm";',
+    'import { Worker } from "node:worker_threads";',
+    'new Worker("./w.mjs");',
+    'import * as v from "vm";',
+  ].join("\n")), [
+    "d/a.mjs line 1: eval(src);…",
+    "d/a.mjs line 2: eval)(src);…",
+    "d/a.mjs line 3: Function(body);…",
+    "d/a.mjs line 4: Function (body);…",
+    'd/a.mjs line 5: import "node:vm", which runs code this walk cannot see',
+    'd/a.mjs line 6: Worker } from "node:worker…',
+    'd/a.mjs line 6: import "node:worker_threads", which runs code this walk cannot see',
+    'd/a.mjs line 7: Worker("./w.mjs");…',
+    'd/a.mjs line 8: import "vm", which runs code this walk cannot see',
+  ]);
+  // ...and prose naming them is not code.
+  assert.deepEqual(cannot("// Function names, eval order and a Worker pool are words here\nexport {};"), []);
   // Each reading does its own job; the union above is not one reading covering for a broken other.
   const by = (src) => Object.fromEntries(Object.entries(loadsByReading(src)).map(([k, v]) => [k, v.unfollowable]));
   for (const eol of ["\r", "\u2028", "\u2029"]) {
