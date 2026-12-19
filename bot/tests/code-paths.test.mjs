@@ -40,7 +40,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cleanEnv, fixtureEnv } from "../../tools/lib/git-env.mjs";
 import { ROLLOUT_MARKER_RE } from "../../tools/priv-scan.mjs";
-import { importClosure as walkImports } from "../../tools/lib/import-closure.mjs";
+import { importClosure as walkImports, loadsByReading } from "../../tools/lib/import-closure.mjs";
 import { parseLists, sortEntries } from "../../tools/lib/trust31-set.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -1556,9 +1556,71 @@ test("canary: a new import into the signer is red until it is rooted", () => {
   assert.deepEqual([tick.modules, tick.unfollowable], [["a.mjs", "b.mjs"], []]);
   // What the walk cannot follow is named, never passed over (review F3).
   const cannot = (src) => walkImports(["a.mjs"], (r) => (r === "a.mjs" ? src : null)).unfollowable;
-  assert.deepEqual(cannot("const m = await import(name);"), ["a.mjs: import(name…)"]);
-  assert.deepEqual(cannot("await import(`./${which}.mjs`);"), ["a.mjs: import(`${D}`…)"]);
-  assert.deepEqual(cannot('const x = require("./b.cjs");'), ["a.mjs: require("]);
-  assert.deepEqual(cannot('import { createRequire } from "node:module";'), ["a.mjs: createRequire"]);
-  assert.deepEqual(cannot('// import(name) and require( in a comment\nconst s = "import(x) require(";'), []);
+  assert.deepEqual(cannot("const m = await import(name);"), ["a.mjs line 1: import(name…)"]);
+  assert.deepEqual(cannot("await import(`./${which}.mjs`);"), ["a.mjs line 1: import(`./${which}.mjs`…)"]);
+  assert.deepEqual(cannot('const x = require("./b.cjs");'), ["a.mjs line 1: require"]);
+  assert.deepEqual(cannot('import { createRequire } from "node:module";'), ["a.mjs line 1: createRequire"]);
+  // The raw text is one of the readings, so a comment or a string that names a
+  // load is reported as one: the text is reworded, the rule is not weakened.
+  assert.deepEqual(cannot('// import(name) and require( in a comment\nconst s = "import(x) require(";'),
+    ["a.mjs line 1: import(name…)", "a.mjs line 1: require", "a.mjs line 2: import(x…)", "a.mjs line 2: require"]);
+});
+
+// minice #1301: the walk read code through a stripper that an author could
+// steer. A `//` comment ran to `\n` only, while JavaScript ends a line at `\r`,
+// U+2028 and U+2029 too; and a quote inside a regular expression literal opened
+// a "string" that blanked real code up to the next quote. Either loaded a module
+// the closure never saw, and neither shows in a diff.
+test("canary: a comment ends at every JS line terminator, and a regex literal cannot hide a load", () => {
+  const walk = (src, files = {}) =>
+    walkImports(["d/a.mjs"], (r) => (r === "d/a.mjs" ? src : Object.hasOwn(files, r) ? files[r] : null));
+  const cannot = (src) => walk(src).unfollowable;
+  for (const [name, eol] of [["CR", "\r"], ["U+2028", "\u2028"], ["U+2029", "\u2029"], ["LF", "\n"]]) {
+    assert.deepEqual(cannot(`// note${eol}await import(p);`), ["d/a.mjs line 2: import(p…)"], `a ${name} ends a // comment`);
+    const r = walk(`// note${eol}import "./x.mjs";`, { "d/x.mjs": "" });
+    assert.deepEqual(r.modules, ["d/a.mjs", "d/x.mjs"], `a static import after a ${name} is followed`);
+  }
+  // A quote inside a regex literal.
+  assert.deepEqual(cannot("const r=/'/; await import(p); const s=/'/;"), ["d/a.mjs line 1: import(p…)"]);
+  assert.deepEqual(cannot('const r=/"/; const x = require; const s=/"/;'), ["d/a.mjs line 1: require"]);
+  const followed = walk("const r = /'/; import \"./x.mjs\"; const s = /'/;", { "d/x.mjs": "" });
+  assert.deepEqual([followed.modules, followed.missing, followed.unfollowable], [["d/a.mjs", "d/x.mjs"], [], []]);
+  // The heuristic's own blind spot: a regex after `)` reads as a division, so
+  // both stripped readings lose what follows; the raw text still has it, with
+  // a comment between the keyword and its parenthesis.
+  assert.deepEqual(cannot("if (c) /'/.test(s); await import/**/(p); /'/;"), ["d/a.mjs line 1: import(p…)"]);
+  const paren = walk("if (c) /'/.test(s); await import/**/(\"./x.mjs\"); /'/;", { "d/x.mjs": "" });
+  assert.deepEqual(paren.modules, ["d/a.mjs", "d/x.mjs"]);
+  // Division is not a regex literal, and a load after it is seen.
+  assert.deepEqual(cannot("const q = a / b / c; await import(name); const z = (d) / e;"), ["d/a.mjs line 1: import(name…)"]);
+  // A template's substitution is code.
+  assert.deepEqual(cannot("const s = `x${await import(p)}y`;"), ["d/a.mjs line 1: import(p…)"]);
+  // Static imports the old pattern passed over: a string name in the list, a comment before the specifier.
+  const shapes = walk('import { "a b" as c } from "./x.mjs";\nimport y from /* why */ "./y.mjs";\nexport * as "z" from "./z.mjs";',
+    { "d/x.mjs": "", "d/y.mjs": "", "d/z.mjs": "" });
+  assert.deepEqual([shapes.modules, shapes.unfollowable], [["d/a.mjs", "d/x.mjs", "d/y.mjs", "d/z.mjs"], []]);
+  // A specifier written with an escape names a file only Node can read.
+  assert.deepEqual(cannot('import x from "\\u002e/x.mjs";\nawait import("\\x2e/y.mjs");'),
+    ['d/a.mjs line 1: import "\\u002e/x.mjs", an escaped specifier', 'd/a.mjs line 2: import("\\x2e/y.mjs"…)']);
+  // Each reading does its own job; the union above is not one reading covering for a broken other.
+  const by = (src) => Object.fromEntries(Object.entries(loadsByReading(src)).map(([k, v]) => [k, v.unfollowable]));
+  for (const eol of ["\r", "\u2028", "\u2029"]) {
+    assert.deepEqual(by(`// note${eol}await import(p);`),
+      { tokenised: ["line 2: import(p…)"], untokenised: ["line 2: import(p…)"], raw: ["line 2: import(p…)"] });
+  }
+  assert.deepEqual(by("const r=/'/; await import(p); const s=/'/;"),
+    { tokenised: ["line 1: import(p…)"], untokenised: [], raw: ["line 1: import(p…)"] });
+  assert.deepEqual(loadsByReading("const r = /'/; import \"./x.mjs\"; const s = /'/;").tokenised.specs, ["./x.mjs"]);
+  assert.deepEqual(by("const q = a / 'b'; await import(p); const z = c / 'd';"),
+    { tokenised: ["line 1: import(p…)"], untokenised: ["line 1: import(p…)"], raw: ["line 1: import(p…)"] });
+  assert.deepEqual(by("const s = `x${await import(p)}y`;").tokenised, ["line 1: import(p…)"]);
+  assert.deepEqual(by("// import(p) is how not to load\nexport {};"), { tokenised: [], untokenised: [], raw: ["line 1: import(p…)"] });
+  // A clean module with regexes, quotes in them, divisions and prose reports nothing.
+  const clean = [
+    "import path from \"node:path\";",
+    "const QUOTE = /['\"`]/g; const half = total / 2 / count;",
+    "// we require that a key is imported from the store, never written",
+    "export const tidy = (s) => s.replace(QUOTE, \"'\").split(\"/\").join(path.sep);",
+  ].join("\n");
+  assert.deepEqual([walk(clean).modules, walk(clean).unfollowable], [["d/a.mjs"], []]);
 });
