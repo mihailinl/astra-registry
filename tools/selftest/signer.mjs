@@ -801,6 +801,12 @@ export async function run() {
       "a".repeat(64), "the head's bytes were not put back");
     const unchanged = await catalogueGate({ root: t.dir, serial: 5, head: headFrom({ index: servedIndex("b".repeat(64)), revocations: servedRevocations }), limit: 1048576 });
     assertEqual(unchanged.alerts.length, 0, JSON.stringify(unchanged.alerts));
+    // A head that does not verify is anyone's: its records are never put back.
+    const forged = await catalogueGate({ root: t.dir, serial: 5, head: { ...headFrom({ index: servedIndex("a".repeat(64)), revocations: servedRevocations }), verified: false }, limit: 1048576 });
+    assertEqual(forged.alerts.length, 0, `a forged head's record was restored: ${JSON.stringify(forged.alerts)}`);
+    assertEqual(forged.candidate.signed.plugins.find((p) => p.id === "dice-roller").releases[0].artifacts["linux-x64"].sha256,
+      "b".repeat(64), "a forged head's bytes went into the catalogue");
+    assert(forged.notes.some((n) => n.includes("not verified, so TRUST-51's restore reads nothing")), JSON.stringify(forged.notes));
   });
 
   await test("an unchanged document is a no-op at 19 h and re-signed at 20 h", () => {
