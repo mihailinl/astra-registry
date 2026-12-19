@@ -49,7 +49,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { stableStringify } from "./lib/canonical.mjs";
-import { OUTPUT_FILE } from "./lib/revocations.mjs";
+import { REVOCATIONS_FILE as OUTPUT_FILE } from "./lib/signed-shape.mjs";
 import {
   REVOCATIONS_SCHEMA,
   REVOCATION_TTL_DAYS,
@@ -61,7 +61,7 @@ import {
   signerList,
   verifyEnvelope,
 } from "../bot/lib/sign.mjs";
-import { loadTestRoot } from "./testkeys/regenerate.mjs";
+import { loadTestRoot } from "./lib/test-keys.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..");

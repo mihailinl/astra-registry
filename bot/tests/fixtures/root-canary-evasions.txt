@@ -1,0 +1,33 @@
+// The ways the contract review found to load or run code past the TRUST-31
+// root canary's walk (#552, item 5). Read as text by bot/tests/code-paths.test.mjs,
+// one form per `== form` block, each asserted flagged: the first five must be
+// FOLLOWED into ./b.mjs, every later one must be NAMED as code the walk cannot read.
+// Never imported: it is a .txt so nothing loads it.
+== form 1: an import clause with no spaces
+import{a}from"./b.mjs";
+== form 2: a star re-export with no spaces
+export*from"./b.mjs";
+== form 3: a comment between from and the specifier
+import { a } from /*x*/ "./b.mjs";
+== form 4: a string import name in the clause
+import {"x" as a} from "./b.mjs";
+== form 5: a semicolon in a comment inside the clause
+import { a, /* ; */ b } from "./b.mjs";
+== form 6: a worker started from a URL
+const w = new Worker(new URL("./b.mjs", import.meta.url));
+== form 7: the CommonJS loader
+Module._load("./b.mjs");
+== form 8: a module loader hook
+module.register("./b.mjs", import.meta.url);
+== form 9: a launcher under another name
+import { execFileSync } from "node:child_process";
+const g = execFileSync; g("node", ["b.mjs"]);
+== form 10: a launcher through Function.prototype.call
+import { execFileSync } from "node:child_process";
+execFileSync.call(null, "node", ["b.mjs"]);
+== form 11: a builtin reached without an import
+const vm = process.getBuiltinModule("node:vm"); vm.runInThisContext("1");
+== form 12: a native addon
+process.dlopen({ exports: {} }, "./b.node");
+== form 13: an internal binding
+const spawnSync = process.binding("spawn_sync");

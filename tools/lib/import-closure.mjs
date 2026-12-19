@@ -493,17 +493,107 @@ export function unfollowableLoads(src) {
 
 const described = (src, cannot) => cannot.map(({ what, at }) => `line ${lineOf(src, at)}: ${what}`);
 
+// ── what root code alone may not do (contract 6.53.0's canary) ──────────────
+//
+// The walk above holds every closure it is asked about to BUILTINS and to the
+// loads it can follow. Root code is held to less (registry #552): relative
+// specifiers and five builtins, and no child process but `git`. Two more
+// questions, asked over the same readings and reported apart, so that a
+// caller walking a set entry's closure is not held to root's rule.
+
+/** The Node builtins a root module may import: what root code uses, and nothing that loads or runs other code. */
+export const ROOT_BUILTINS = Object.freeze(["child_process", "crypto", "fs", "path", "url"]);
+
+/**
+ * Every import specifier in `src` that is not a file of this repository or one
+ * of ROOT_BUILTINS as `node:<name>`: a bare package name, a bare builtin (`fs`
+ * for `node:fs`), a `#` imports-map name, a `file:` URL, or a builtin outside
+ * the list (`node:os`, `node:module`, `node:vm`, `node:worker_threads`). Found
+ * in any of the three readings, as the walk's own specifiers are.
+ */
+export function foreignSpecifiers(src) {
+  return readings(src).specs.map((s) => s.spec)
+    .filter((spec) => !/^\.{1,2}\//.test(spec) && !ROOT_BUILTINS.some((b) => spec === `node:${b}`))
+    .map((spec) => spec.slice(0, 60));
+}
+
+/** The child_process functions, each of which starts a process. */
+const LAUNCHERS = "execFileSync|execFile|spawnSync|spawn|execSync|exec|fork";
+
+/**
+ * `src` as one code reading takes it: comments blanked, and with `keepStrings`
+ * false, string and regular expression literals blanked too. Line breaks stay.
+ */
+function codeText(src, kinds, { keepStrings }) {
+  let out = "";
+  for (let i = 0; i < src.length; i++) {
+    const k = kinds[i];
+    const blank = k === COMMENT || (!keepStrings && (k === STRING || k === REGEX));
+    out += blank && !isLineEnd(src[i]) ? " " : src[i];
+  }
+  return out;
+}
+
+/**
+ * The ways `src` can run code the walk never reads, each as a short
+ * description, beyond what `unfollowableLoads` names. A root module may start
+ * `git` and nothing else: every mention of a launcher name (LAUNCHERS) must be
+ * a direct call with the literal `"git"` first, or a name in a `{ … } from
+ * "node:child_process"` import; any other mention is flagged, so an alias
+ * (`const g = execFileSync`), a `.call`/`.apply`, a variable command or
+ * `fork` cannot pass. Also flagged: a child_process import that is a
+ * namespace, a default or a rename, any reference to
+ * `process.execPath`/`process.argv0`, `process.getBuiltinModule`,
+ * `process.dlopen`, `process.binding` or `process._linkedBinding`, a `Worker`,
+ * a module loader hook (`_load`, `.register(`), and `Function(` and `eval(`.
+ * Read in both code readings (with and without regular expression literals)
+ * and reported once each; comments are not code, and a string's text is read
+ * only where it is the command or the module name.
+ */
+export function hiddenRuns(src) {
+  const out = new Set();
+  for (const regexLiterals of [true, false]) {
+    const kinds = kindsOf(src, regexLiterals);
+    const code = codeText(src, kinds, { keepStrings: true });
+    const bare = codeText(src, kinds, { keepStrings: false });
+    const importClause = /import\s*\{([^}]*)\}\s*from\s*(['"`])(?:node:)?child_process\2/g;
+    for (const m of code.matchAll(/import\s*([^'"`;]*?)\s*from\s*(['"`])(?:node:)?child_process\2/g)) {
+      if (!/^\{[^}]*\}$/.test(m[1].trim()) || /\bas\b/.test(m[1])) out.add(`child_process imported as ${m[1].trim().slice(0, 40)}`);
+    }
+    if (/import\s*\(\s*(['"`])(?:node:)?child_process\1/.test(code)) out.add("child_process imported dynamically");
+    const calls = code.replace(importClause, (m) => " ".repeat(m.length));
+    for (const m of calls.matchAll(new RegExp(`(?<![.\\w$])(${LAUNCHERS})(?![\\w$])`, "g"))) {
+      const after = calls.slice(m.index + m[1].length, m.index + m[1].length + 40);
+      if (!/^\s*\(\s*(['"`])git\1\s*[,)]/.test(after)) out.add(`${m[1]} ${after.trim().slice(0, 24)}…`);
+    }
+    if (/\bprocess\s*\.\s*(?:execPath|argv0)\b/.test(bare)) out.add("process.execPath");
+    // A builtin, a native addon or an internal binding reached without an import.
+    for (const m of bare.matchAll(/\bprocess\s*\.\s*(getBuiltinModule|dlopen|binding|_linkedBinding)\b/g)) out.add(`process.${m[1]}`);
+    if (/\bWorker\b/.test(bare)) out.add("Worker");
+    if (/\b_load\b/.test(bare)) out.add("_load");
+    if (/\.\s*register\s*\(/.test(bare)) out.add(".register(");
+    if (/\bFunction\s*\(/.test(bare)) out.add("Function(");
+    if (/\beval\s*\(/.test(bare)) out.add("eval(");
+  }
+  return [...out];
+}
+
 /**
  * @param {string[]} entries  repository-relative paths
  * @param {(rel: string) => string|null} read  a file's text, or null when it does not exist
- * @returns {{modules: string[], missing: string[], unfollowable: string[]}}  every
- *   file reached, entries included, sorted; those that could not be read; and
- *   every load in a reached module the walk cannot follow (`unfollowableLoads`)
+ * @returns {{modules: string[], missing: string[], unfollowable: string[], foreign: string[], runs: string[]}}
+ *   every file reached, entries included, sorted; those that could not be
+ *   read; every load in a reached module the walk cannot follow
+ *   (`unfollowableLoads`); and, for a caller holding the closure to root's
+ *   rule, every specifier outside ROOT_BUILTINS (`foreignSpecifiers`) and
+ *   every way a reached module runs code the walk does not read (`hiddenRuns`)
  */
 export function importClosure(entries, read) {
   const seen = new Set();
   const missing = [];
   const unfollowable = [];
+  const foreign = [];
+  const runs = [];
   const queue = [...entries];
   while (queue.length) {
     const rel = queue.shift();
@@ -520,6 +610,10 @@ export function importClosure(entries, read) {
     const { specs, cannot } = readings(src);
     queue.push(...localFiles(rel, specs));
     for (const what of described(src, cannot)) unfollowable.push(`${rel} ${what}`);
+    for (const what of foreignSpecifiers(src)) foreign.push(`${rel}: ${what}`);
+    for (const what of hiddenRuns(src)) runs.push(`${rel}: ${what}`);
   }
-  return { modules: [...seen].sort(), missing: missing.sort(), unfollowable: unfollowable.sort() };
+  return {
+    modules: [...seen].sort(), missing: missing.sort(), unfollowable: unfollowable.sort(), foreign: foreign.sort(), runs: runs.sort(),
+  };
 }

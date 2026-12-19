@@ -921,11 +921,24 @@ test("the file's membered entries are four buckets, none of which may empty", ()
   // author's CI (`author-ci`) sends it to the plugins service's
   // `games/author-wake`, the twin of `astra.plugins.author-wake/1`, and nothing
   // in this repository composes or reads it, so it belongs in this bucket.
+  //
+  // Moved at contract 6.52.0, from 130 over 38, by exactly the withheld
+  // record (B.4, MOD-60): 5 members over one entry,
+  // `astra.registry.withheld/1` (`plugin_id`, `episodes.at`,
+  // `episodes.versions`, `episodes.notice.en`, `episodes.notice.ru`, each
+  // required, none conditioned). Read on arrival: this repository writes and
+  // reads it, but through tools/lib/withheld.mjs, which is the record's shape
+  // (the contract names no committed schema for it) and takes nothing from
+  // this file; the plugins service reads the five members for MOD-60's
+  // notice. Nothing conditions a member, so nothing in this suite has a rule
+  // to run over it, and it belongs in this bucket.
   assert.deepEqual(
     { entries: unreadEntries.length, members: countMembers(unreadEntries) },
-    { entries: 38, members: 130 },
+    { entries: 39, members: 135 },
     `${countMembers(unreadEntries)} published members over ${unreadEntries.length} entries are outside every ` +
-    "comparison in this suite; there were 130 over 38 at contract 6.14.0, whose games author wake body " +
+    "comparison in this suite; there were 135 over 39 at contract 6.52.0, whose withheld record " +
+    "`astra.registry.withheld/1` (B.4, MOD-60; 5 required members, none conditioned; tools/lib/withheld.mjs is " +
+    "its shape and takes nothing from this file) added 5 over 1; 130 over 38 at contract 6.14.0, whose games author wake body " +
     "`astra.games.author-wake/1` (§4.6, BOT-102; `schema` only; an author's CI sends it to the plugins service, " +
     "and nothing here composes or reads it) added 1 over 1; " +
     "129 over 37 at contract 6.11.0, whose four games catalogue bodies " +

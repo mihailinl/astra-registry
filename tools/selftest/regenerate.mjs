@@ -796,7 +796,7 @@ export async function run() {
     const { servedBytesProblems } = await import("../signer/plan.mjs");
     const served = servedBytesProblems({
       root: dir, candidate: { signed: unrestored },
-      head: { present: true, ref: "refs/heads/signed", documents: { index: { signed: signedAt1 } } },
+      head: { present: true, verified: true, ref: "refs/heads/signed", documents: { index: { signed: signedAt1 } } },
     });
     assertEqual(served.failures.length, 0, JSON.stringify(served.failures));
     assert(served.alerts.some((a) => a.startsWith("RESTORED fixture-beta 1.4.2")), JSON.stringify(served.alerts));

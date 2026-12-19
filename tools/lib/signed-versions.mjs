@@ -34,7 +34,7 @@ import fs from "node:fs";
 
 import { cleanEnv } from "./git-env.mjs";
 import { compareSemver, parseSemver } from "./semver.mjs";
-import { artifactDigests, digestKey } from "./served-restore.mjs";
+import { artifactDigests, digestKey, servedRecordKey } from "./served-restore.mjs";
 
 /** The signer's branch, in the order it is looked for: the CI checkout's remote ref first. */
 export const SIGNED_REFS = Object.freeze(["refs/remotes/origin/signed", "refs/heads/signed"]);
@@ -51,7 +51,9 @@ export { digestKey };
  * the same parse the git reader uses, never from a second spelling of it.
  *
  * @param {object[]} docs signed catalogues (`{ signed: { plugins: [...] } }`)
- * @returns {{ok: true, versions: Map<string, Set<string>>, byId: Map<string, string[]>, catalogues: number}}
+ * @returns {{ok: true, versions: Map<string, Set<string>>, records: Map<string, Set<string>>, byId: Map<string, string[]>, catalogues: number}}
+ *   `versions` each signed version's digest keys (the bot's re-cut rule, `versionStanding`); `records` its
+ *   release records as TRUST-51 compares them (`servedRecordKey`: whole, but for `review`)
  */
 export function signedHistoryFrom(docs) {
   const history = emptyHistory();
@@ -60,7 +62,7 @@ export function signedHistoryFrom(docs) {
 }
 
 function emptyHistory() {
-  return { ok: true, versions: new Map(), byId: new Map(), catalogues: 0 };
+  return { ok: true, versions: new Map(), records: new Map(), byId: new Map(), catalogues: 0 };
 }
 
 /**
@@ -92,10 +94,12 @@ function foldCatalogue(history, doc) {
       const k = key(p.id, r.version);
       if (!history.versions.has(k)) {
         history.versions.set(k, new Set());
+        history.records.set(k, new Set());
         if (!history.byId.has(p.id)) history.byId.set(p.id, []);
         history.byId.get(p.id).push(r.version);
       }
       history.versions.get(k).add(digestKey(artifactDigests(r)));
+      history.records.get(k).add(servedRecordKey(r));
     }
   }
 }

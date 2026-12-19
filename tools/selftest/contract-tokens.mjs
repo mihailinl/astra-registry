@@ -71,6 +71,7 @@ import { AUTHOR_CODES } from "../../bot/lib/compile-decision.mjs";
 import { NOTICE_DIR, NOTICE_NAME } from "../validate.mjs";
 import { CUTOVER_FILE, DEADLINE_FILE } from "../../bot/lib/listing-state.mjs";
 import { holdEntryPath } from "../../bot/moderation-run.mjs";
+import { WITHHELD_BASENAME, readWithheld, withheldPath } from "../lib/withheld.mjs";
 import { test, assert, assertEqual, neverAsk, tmp } from "./harness.mjs";
 
 const TOKEN_FILE = "schema/contract-tokens-v1.json";
@@ -1818,6 +1819,17 @@ const RECORD_LOADERS = {
   "astra.registry.queue/1": (root, sources) => recordsOf(root, sources).queue,
   "astra.registry.deadline/1": (root) => oneFile(root, DEADLINE_FILE),
   "astra.registry.cutover/1": (root) => oneFile(root, CUTOVER_FILE),
+  // Contract 6.52.0: `plugins/<id>/withheld.json`, read as the generator
+  // reads it (tools/lib/withheld.mjs); one that does not read is a failure,
+  // never a record left out.
+  "astra.registry.withheld/1": (root) => {
+    const dir = path.join(root, "plugins");
+    return fs.readdirSync(dir).filter((d) => fs.existsSync(path.join(dir, d, WITHHELD_BASENAME))).sort().map((d) => {
+      const r = readWithheld(root, d);
+      if (r.error) throw new Error(`${withheldPath(d)} does not read: ${r.error}`);
+      return { file: withheldPath(d), doc: r.doc };
+    });
+  },
   "astra.registry.migration-notice/1": (root) => {
     const dir = path.join(root, NOTICE_DIR);
     if (!fs.existsSync(dir)) return [];
@@ -1841,11 +1853,14 @@ function oneFile(root, rel) {
  * Whether a record carries a member the token file names by path. `a.b` is a
  * member of a member; `<platform>` is every key of the object at that point
  * (`artifacts.<platform>.sha256`), and an object with no key carries none.
+ * Below a list, `a.b` is a member of every element (6.52.0's
+ * `episodes.at`); an empty list carries none.
  */
 function memberPresent(doc, name) {
   const walk = (node, parts) => {
     if (parts.length === 0) return true;
-    if (node === null || typeof node !== "object" || Array.isArray(node)) return false;
+    if (Array.isArray(node)) return node.length > 0 && node.every((el) => walk(el, parts));
+    if (node === null || typeof node !== "object") return false;
     const [head, ...rest] = parts;
     if (/^<[a-z_]+>$/.test(head)) {
       const keys = Object.keys(node);

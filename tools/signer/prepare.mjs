@@ -1,25 +1,29 @@
 #!/usr/bin/env node
-// The signer's work that holds no key: build the catalogue for the `publish`
-// job, and assemble what Pages serves (contract 6.48.0; the narrowing plan's
-// step 3 (a)). Not a trust-root file.
+// The signer's work that holds no key: build and check the catalogue and the
+// withdrawal list for the `publish` job, and assemble what Pages serves
+// (contract 6.48.0; the narrowing plan's step 3 (a)). Not a trust-root file.
 //
 //     node tools/signer/prepare.mjs --step prepare --source-commit <sha> --out <dir>
 //     node tools/signer/prepare.mjs --step pages   --out dist/pages --site dist/site --record pages.json
 //
 // `--step prepare` is `sign.yml`'s `prepare` job: no environment, `contents:
-// read`, no secret, no cache. It runs the validation, the catalogue build and
-// the early size gate (`catalogueGate`, tools/signer/plan.mjs) at the
-// Source-Commit, and writes into `<dir>` the unsigned catalogue, the asset
-// files it names and a plan of what it decided, which the job uploads as one
-// artifact. The `publish` job downloads that into $RUNNER_TEMP and its root
-// code reads it as data (`readPrepared`, tools/signer/signed.mjs): it builds
-// the withdrawal list itself, recounts the serials, stamps the times and
-// signs. So nothing here is trusted where the key is, and nothing here can
-// reach the key: this job never has it.
+// read`, no secret, no cache. At the Source-Commit it runs the validation, the
+// catalogue build and every check the key job no longer runs — the size, the
+// schema on the signed form, the asset files, the index budget
+// (`catalogueGate`) — and builds the withdrawal list from the advisories
+// (`listGate`, both tools/signer/plan.mjs). It writes into `<dir>` the
+// unsigned catalogue, the asset files it names, the unsigned list and a plan
+// with each document's verdict (`pass` or `fail`), which the job uploads as
+// one artifact. The `publish` job downloads that into $RUNNER_TEMP and its
+// root code reads it as data (`readPrepared`, tools/signer/signed.mjs): it
+// signs a document only on `pass`, holds the list to its shape, recounts the
+// serials, stamps the times and signs. So nothing here is trusted where the
+// key is, and nothing here can reach the key: this job never has it.
 //
-// A catalogue that fails its gates is not an error here. The plan says so,
+// A document that fails its checks is not an error here. The plan says so,
 // with the failures, and the job exits 0, because the `publish` job must still
-// run: the withdrawal list goes out whatever the catalogue does (D4).
+// run: the catalogue and the list are built apart, and each goes out whatever
+// the other does (D4).
 //
 // `--step pages` is the `pages` job's, unchanged from when it was run.mjs's:
 // it reads `signed`'s head and the site the job rendered, and holds no key.
@@ -28,17 +32,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { catalogueStringify } from "../lib/canonical.mjs";
+import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
 import { REPO_ROOT } from "../lib/sources.mjs";
-import { assetFilesFor } from "../lib/catalogue-assets.mjs";
 import { PAGES_BASE, fetchServed } from "../served-set/served-vs-signed.mjs";
 import { gitText } from "./git.mjs";
 import { armingState, pagesRegistryFiles, pagesTree } from "./pages.mjs";
-import { catalogueGate } from "./plan.mjs";
-import { CODES, signRun } from "./run.mjs";
+import { catalogueGate, listGate } from "./plan.mjs";
+import { CODES, signRun, testRootKeys } from "./run.mjs";
+import { compiledRootKeys } from "../../bot/lib/roots.mjs";
 import {
-  PREPARED_ASSETS, PREPARED_INDEX, PREPARED_PLAN, PREPARED_SCHEMA, SIGNED_BRANCH, SIGNED_FILES, fetchSignedHead,
-  maxIndexBytes, readTree, serialsAt,
+  PREPARED_ASSETS, PREPARED_FAIL, PREPARED_INDEX, PREPARED_LIST, PREPARED_PASS, PREPARED_PLAN, PREPARED_SCHEMA,
+  SIGNED_BRANCH, SIGNED_FILES, fetchSignedHead, maxIndexBytes, readTree, serialsAt, withHeadVerdict,
 } from "./signed.mjs";
 
 /**
@@ -51,52 +55,85 @@ export async function prepareCatalogue({ root, sourceCommit, head, limit }) {
   return catalogueGate({ root, serial, head, limit: limit ?? maxIndexBytes() });
 }
 
+/** The prepare job's withdrawal list: built from the advisories at D3's serial for the Source-Commit. */
+export function prepareList({ root, sourceCommit, head }) {
+  return listGate({ root, serial: serialsAt({ root, sha: sourceCommit }).revocations, head });
+}
+
 /**
- * Write a catalogue gate as the artifact `readPrepared` reads: `plan.json`,
- * and when the catalogue passed, `index.json` and the asset files the
- * catalogue names under `assets/`. Only the named files, from the build's own
- * read: a file the build made for a member the equal-serial rule withheld is
- * not the catalogue's, and the reader refuses an artifact carrying one.
+ * Both documents the prepare job builds, in the shape `signRun` takes: the
+ * catalogue gate, with the list's as its `list`. What the suites hand root
+ * code in one process; a signer run writes them (`writePrepared`) and root
+ * reads them back (`readPrepared`). With `rootKeys`, a head without a
+ * verdict is verified first; the gates compare only against a verified head.
  */
-export function writePrepared(dir, { sourceCommit, gate }) {
+export async function prepareDocuments({ root, sourceCommit, head, limit, rootKeys = null }) {
+  if (rootKeys) head = withHeadVerdict(head, { rootKeys });
+  const catalogue = await prepareCatalogue({ root, sourceCommit, head, limit });
+  return { ...catalogue, list: prepareList({ root, sourceCommit, head }) };
+}
+
+/** One document's section of the plan: its verdict, its serial, what was found. */
+function planSection(gate, built, what) {
+  const pass = gate?.ok === true && built;
+  return {
+    verdict: pass ? PREPARED_PASS : PREPARED_FAIL,
+    serial: gate?.serial ?? 0,
+    failures: pass ? [] : (gate?.failures?.length ? gate.failures : [`the ${what} was not built`]),
+    notes: gate?.notes ?? [],
+    largest: typeof gate?.largest === "string" ? gate.largest : null,
+  };
+}
+
+/**
+ * Write the two gates as the artifact `readPrepared` reads: `plan.json`, with
+ * each document's verdict; when the catalogue passed, `index.json` and the
+ * asset files the catalogue names under `assets/`; when the list passed,
+ * `revocations.json`. Only the named files, from the build's own read: a file
+ * the build made for a member the equal-serial rule withheld is not the
+ * catalogue's (`catalogueGate` keeps the named ones alone).
+ *
+ * @param {string} dir
+ * @param {{sourceCommit: string, gate: object, list?: object, headSha?: string|null}} o  `list` absent writes a
+ *   list that failed; `headSha` the `signed` head both gates were judged against, null when there was none
+ */
+export function writePrepared(dir, { sourceCommit, gate, list, headSha = null }) {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  const ok = gate.ok === true && gate.candidate !== null;
   const plan = {
     schema: PREPARED_SCHEMA,
     source_commit: sourceCommit,
-    serial: gate.serial,
-    ok,
-    failures: ok ? [] : (gate.failures.length ? gate.failures : ["the catalogue was not built"]),
-    notes: gate.notes,
-    alerts: gate.alerts ?? [],
+    head_sha: headSha ?? null,
+    catalogue: { ...planSection(gate, gate?.candidate != null, "catalogue"), alerts: gate?.alerts ?? [] },
+    list: planSection(list, list?.candidate != null, "withdrawal list"),
   };
   fs.writeFileSync(path.join(dir, PREPARED_PLAN), `${JSON.stringify(plan, null, 2)}\n`);
-  if (!ok) return plan;
-  fs.writeFileSync(path.join(dir, PREPARED_INDEX), catalogueStringify(gate.candidate));
-  const { files } = assetFilesFor(gate.candidate, (a) => gate.assets?.get(a.rel) ?? null);
-  for (const [rel, bytes] of Object.entries(files)) {
-    const file = path.join(dir, PREPARED_ASSETS, path.basename(rel));
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, bytes);
+  if (plan.catalogue.verdict === PREPARED_PASS) {
+    fs.writeFileSync(path.join(dir, PREPARED_INDEX), catalogueStringify(gate.candidate));
+    for (const [rel, bytes] of gate.assets ?? []) {
+      const file = path.join(dir, PREPARED_ASSETS, path.basename(rel));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, bytes);
+    }
   }
+  if (plan.list.verdict === PREPARED_PASS) fs.writeFileSync(path.join(dir, PREPARED_LIST), stableStringify(list.candidate));
   return plan;
 }
 
 /**
- * Both jobs in one process, for the suites: the prepare job's catalogue, then
- * root's `signRun` over it. A signer run never takes this path; it splits it
+ * Both jobs in one process, for the suites: the prepare job's documents, then
+ * root's `signRun` over them. A signer run never takes this path; it splits it
  * across `sign.yml`'s two jobs, with the artifact between them.
  *
  * @param {object} o  as `signRun` (run.mjs) takes them, less `prepared`
  */
 export async function prepareAndSign(o) {
-  const prepared = o.prepared ?? await prepareCatalogue({ root: o.root, sourceCommit: o.sourceCommit, head: o.head, limit: o.limit });
+  const prepared = o.prepared ?? await prepareDocuments({ root: o.root, sourceCommit: o.sourceCommit, head: o.head, limit: o.limit, rootKeys: o.rootKeys });
   return signRun({ ...o, prepared });
 }
 
 function parseArgs(argv) {
-  const args = { step: null, root: REPO_ROOT, out: null, record: null, site: null, sourceCommit: null };
+  const args = { step: null, root: REPO_ROOT, out: null, record: null, site: null, sourceCommit: null, testRoots: false };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     if (flag === "--step") args.step = argv[++i];
@@ -105,6 +142,8 @@ function parseArgs(argv) {
     else if (flag === "--record") args.record = argv[++i];
     else if (flag === "--site") args.site = argv[++i];
     else if (flag === "--source-commit") args.sourceCommit = argv[++i];
+    // A rehearsal's `signed` is anchored in the TEST roots, as `run.mjs --test-key` is.
+    else if (flag === "--test-roots") args.testRoots = true;
     else throw new Error(`unknown argument: ${flag}`);
   }
   return args;
@@ -127,15 +166,24 @@ async function stepPrepare(args) {
     return 2;
   }
   const sourceCommit = args.sourceCommit ?? gitText(["rev-parse", "HEAD"], { root });
-  const head = fetchSignedHead({ root });
-  const gate = await prepareCatalogue({ root, sourceCommit, head });
-  const plan = writePrepared(args.out, { sourceCommit, gate });
-  for (const note of plan.notes) console.log(`note  ${note}`);
-  for (const failure of plan.failures) console.log(`::warning::the catalogue failed a gate: ${failure}`);
+  const head = fetchSignedHead({ root, rootKeys: args.testRoots ? testRootKeys() : compiledRootKeys().keys });
+  if (head.present && !head.verified) {
+    console.log(`::warning::\`${SIGNED_BRANCH}\`'s head ${head.sha.slice(0, 12)} does not verify (${head.verify_problems.join("; ")}); nothing is compared against it`);
+  }
+  // Apart, so that a throw on one side is that document's failure and never the other's (D4).
+  let gate;
+  try { gate = await prepareCatalogue({ root, sourceCommit, head }); } catch (e) { gate = { ok: false, failures: [`the catalogue could not be built (${e.message})`], notes: [], serial: 0 }; }
+  let list;
+  try { list = prepareList({ root, sourceCommit, head }); } catch (e) { list = { ok: false, failures: [`the withdrawal list could not be built (${e.message})`], notes: [], serial: 0 }; }
+  const plan = writePrepared(args.out, { sourceCommit, gate, list, headSha: head.present ? head.sha : null });
+  for (const [name, what] of [["catalogue", "the catalogue"], ["list", "the withdrawal list"]]) {
+    for (const note of plan[name].notes) console.log(`note  ${note}`);
+    for (const failure of plan[name].failures) console.log(`::warning::${what} failed a check: ${failure}`);
+  }
   console.log(
-    `ok    ${args.out}: catalogue ${plan.serial} ${plan.ok ? "built" : "not built"} at ${sourceCommit}` +
-    `${head.present ? `, against ${SIGNED_BRANCH}@${head.sha.slice(0, 12)}` : ""}; the publish job signs it or carries ` +
-    `${SIGNED_FILES.index} at \`${SIGNED_BRANCH}\`'s head`,
+    `ok    ${args.out}: catalogue ${plan.catalogue.serial} ${plan.catalogue.verdict}, withdrawal list ${plan.list.serial} ` +
+    `${plan.list.verdict}, at ${sourceCommit}${head.present ? `, against ${SIGNED_BRANCH}@${head.sha.slice(0, 12)}` : ""}; ` +
+    `the publish job signs each on pass, or carries it at \`${SIGNED_BRANCH}\`'s head`,
   );
   return 0;
 }
