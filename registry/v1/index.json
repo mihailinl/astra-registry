@@ -12,7 +12,7 @@
 "ui_contributions"
 ],
 "description":"Add your own avatar animations (VRMA, Mixamo FBX, GLB) and choose when she plays them: when bored, to music, by time of day, or on a trigger.",
-"download_url":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.5.0/anim-studio-1.5.0-noarch.astraplugin",
+"download_url":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.5.1/anim-studio-1.5.1-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -20,15 +20,15 @@
 "name":"Anim Studio"
 }
 },
-"icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjOGI3Y2ZmIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjZmY3YWI2Ii8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTYiIGZpbGw9IiMxNTE5MjUiLz48ZyBmaWxsPSJub25lIiBzdHJva2U9InVybCgjZykiIHN0cm9rZS13aWR0aD0iNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48Y2lyY2xlIGN4PSIzMiIgY3k9IjE0IiByPSI1Ii8+PHBhdGggZD0iTTMyIDIwdjE2bC04IDE0TTMyIDM2bDggMTRNMjAgMjhsMTItNiAxMiA2Ii8+PC9nPjxwYXRoIGQ9Ik00OCA0NGwyIDQgNCAyLTQgMi0yIDQtMi00LTQtMiA0LTJ6IiBmaWxsPSIjZmY3YWI2Ii8+PC9zdmc+Cg==",
+"icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTcgMjQgTDExIDQgTDI2IDE0eiIgZmlsbD0iIzJiMjQ0MCIgc3Ryb2tlPSIjMmIyNDQwIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNNTcgMjQgTDUzIDQgTDM4IDE0eiIgZmlsbD0iIzJiMjQ0MCIgc3Ryb2tlPSIjMmIyNDQwIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMTIgMTggTDEzLjUgOSBMMjAuNSAxNHoiIGZpbGw9IiNmZjllYzkiIHN0cm9rZT0iI2ZmOWVjOSIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNNTIgMTggTDUwLjUgOSBMNDMuNSAxNHoiIGZpbGw9IiNmZjllYzkiIHN0cm9rZT0iI2ZmOWVjOSIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cmVjdCB4PSIzIiB5PSIxMiIgd2lkdGg9IjU4IiBoZWlnaHQ9IjUwIiByeD0iMTYiIGZpbGw9IiMyYjI0NDAiLz48ZyBmaWxsPSIjZmZmM2E4Ij48Y2lyY2xlIGN4PSIxMSIgY3k9IjU0IiByPSIxLjEiLz48Y2lyY2xlIGN4PSI1NCIgY3k9IjIyIiByPSIxIi8+PGNpcmNsZSBjeD0iNTIiIGN5PSI1NSIgcj0iMC44Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDMyIDM3LjUpIHNjYWxlKDAuNjQpIj48cG9seWdvbiBwb2ludHM9IjAsLTIyIDYsLTggMjEsLTcgMTAsMyAxMywxOCAwLDEwIC0xMywxOCAtMTAsMyAtMjEsLTcgLTYsLTgiIGZpbGw9IiNjZGJiZmYiIHN0cm9rZT0iI2NkYmJmZiIgc3Ryb2tlLXdpZHRoPSI2IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PGcgZmlsbD0iIzJiMjQ0MCI+PGNpcmNsZSBjeD0iLTUiIGN5PSIwIiByPSIyLjMiLz48Y2lyY2xlIGN4PSI1IiBjeT0iMCIgcj0iMi4zIi8+PC9nPjxnIGZpbGw9IiNmZjllYzkiPjxjaXJjbGUgY3g9IjIyIiBjeT0iLTIxIiByPSIzLjUiLz48Y2lyY2xlIGN4PSItMjQiIGN5PSIxOCIgcj0iMi41Ii8+PGNpcmNsZSBjeD0iMjUiIGN5PSIxMiIgcj0iMiIvPjwvZz48L2c+PC9zdmc+Cg==",
 "id":"anim-studio",
 "license":"MIT",
 "name":"Anim Studio",
 "owner_id":195410205,
 "platform_downloads":{
-"linux-x64":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.5.0/anim-studio-1.5.0-noarch.astraplugin",
-"noarch":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.5.0/anim-studio-1.5.0-noarch.astraplugin",
-"windows-x64":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.5.0/anim-studio-1.5.0-noarch.astraplugin"
+"linux-x64":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.5.1/anim-studio-1.5.1-noarch.astraplugin",
+"noarch":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.5.1/anim-studio-1.5.1-noarch.astraplugin",
+"windows-x64":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.5.1/anim-studio-1.5.1-noarch.astraplugin"
 },
 "readme":"# Anim Studio — плагин для Astra\n\nДобавляй аватару Astra свои анимации без ручной правки файлов и выбирай, когда она их играет.\n\n## Установка\n\n1. Скачай `anim-studio.astraplugin`.\n2. Astra → **Мастерская** → **Разработка** → **Импорт плагина** → **Выбрать файл…** → выбери файл → **Установить**.\n3. Страница плагина: меню **☰ (Навигация)** справа вверху → **Плагины** → **Anim Studio**.\n\n## Как пользоваться\n\n1. **＋ Добавить анимацию** → выбери файл:\n   - `.vrma` — VRM Animation (VRoid, BOOTH);\n   - `.fbx` — из [Mixamo](https://www.mixamo.com): Download → *FBX Binary, Without Skin, 30 fps*;\n   - `.glb` — паки вроде Quaternius Universal Animation Library (при добавлении выбери нужные анимации).\n2. У каждой анимации выбери, когда её играть:\n   - **Сама, от скуки** — иногда играет, когда стоит без дела (ползунок «редко — часто»);\n   - **Под музыку** — медленная / средняя / быстрая музыка;\n   - **Время** — утро (5–12) / день (12–18) / вечер (18–24) / ночь (0–5): «от скуки» и «под музыку» играют только\n     в отмеченные части суток. Выбирается и при добавлении. Когда наступает другая часть суток, плагин сам\n     перезаписывает набор и перезапускает аватар — как только ты минуту не трогаешь компьютер;\n   - **На месте** — убирает скольжение в сторону, чтобы она не уходила за край окна;\n   - **Скорость**;\n   - **Мимика** (FBX и VRMA) — радость, злость, грусть, спокойствие или удивление; **Значок** — что летит над\n     головой: сердечки, искорки, капля пота, Z z z, вопросики, слёзки, ноты, злость. Когда они видны — в разделе\n     [Лицо и значки](#лицо-и-значки-над-головой);\n   - **Пальцы** — насколько согнуть пальцы к ладони поверх анимации: у Mixamo они часто прямые, как доска.\n3. Нажми **Применить** — аватар перезапустится на пару секунд.\n\n### Танцы в такт музыке\n\nПереключатель в карточке «Танцы под музыку» (включён по умолчанию). Astra сообщает, какая музыка играет: медленная,\nсредняя или быстрая. Для каждой из этих полос танец из студии получает свою копию клипа со скоростью «обычный темп\nполосы (80 / 115 / 150 BPM) / темп танца» — в такт. Из темпа танца, его половины и двойного берётся ближайший к\nтемпу полосы (всё в такт): медленная музыка танцуется вдвое быстрее, а не в замедленной съёмке. Каждый танец\nпроигрывается целиком и сменяется следующим.\n\nТемп самого танца плагин определяет по движению бёдер в файле (`.fbx`, `.vrma`, `.glb`): где их движение повторяется\nсильнее всего, 80–160 BPM. Если не получилось или ошибся — у танца есть поле «Темп» (BPM).\n\nУскорять или замедлять танец больше чем в ×0,8–1,25 плагин не станет: так он перестаёт быть похож на себя (а темп,\nизмеренный чуть неточно, делает хуже) — за этими пределами танец играет со своей скоростью. И танцы не обрываются:\n`reroll_secs` у танцевальных состояний — не меньше, чем длится самый длинный танец из студии (до 100 с; её собственный\nинтервал остаётся в наборе комментарием). Её собственные танцы играются один раз и сами выбирают следующий.\n\nВ 1.1.5–1.2.0 танец подстраивался под точный темп трека (`blend` по `bpm`), но движок такой вариант никогда не\nзаканчивает — первый выбранный танец из студии шёл всё время, пока играла музыка. С 1.2.1 — копии по полосам.\n\n### Плавные танцы\n\nПереключатель в карточке «Танцы под музыку» (включён по умолчанию). Без него у многих наборов танец заканчивается,\nона встаёт в стойку ожидания и начинает снова: танцевальные состояния с «входом» и «выходом» (`start`/`end`, например\n`dance_in`/`dance_out`) проигрывают их между танцами, а танец под темп (`blend` по `bpm`) не заканчивается вовсе.\n\n- **Свой набор персонажа:** в `dance_slow`/`dance_mid`/`dance_fast` строки `start`, `end` и варианты с `blend`\n  становятся комментариями `# anim-studio smooth: …`, добавляются `reroll_secs` (интервал смены танца) и `fade = 0.9`,\n  если их не было. Выключишь — набор станет ровно таким, как был.\n- **Встроенный набор** править нельзя: для темпов, у которых есть танцы из студии, дополнение заменяет состояние\n  (`merge = \"replace\"`) — только эти танцы, с плавной сменой. Темпы без танцев из студии остаются как есть.\n\n### Прогулки\n\nКарточка **Прогулки**. Когда она стоит без дела (не сидит, не танцует, музыка не играет, ты не в игре), раз в\nнесколько минут она:\n- **проходит немного вбок** — окно аватара плавно едет вместе с ней (разгон и торможение; на торможении она\n  переходит в стойку), в ту сторону экрана, где больше места;\n- или **прячется за нижний край окна и выглядывает** — голова и плечи над краем, потом снова целиком.\n\nРаботает сразу после установки: в плагин встроена ходьба **Walk_Loop** из\n[Universal Animation Library](https://quaternius.itch.io/universal-animation-library) от Quaternius (CC0) — обычный шаг\nвперёд, движок поворачивает его в профиль по ходу движения.\n\nПоходок может быть несколько — каждая прогулка берёт случайную. Своя походка — любая анимация из студии (FBX или VRMA),\nиграется «на месте». Например, с Mixamo: *Female Walk*, *Catwalk Walk Forward*, *Sneak Walk* или *Left Strafe Walking*\n(шаг вбок) — Download → *FBX Binary, Without Skin, 30 fps*, галочка **In Place**. Куда она идёт, плагин определяет по ногам (стопа на полу скользит назад): шаг вбок остаётся\nшагом вбок, обычная ходьба вперёд разворачивается в профиль, вторая сторона делается зеркально. Если всё же идёт\nне туда — переключатель «наоборот». Для выглядывания выбери анимацию, где она оглядывается (например, Mixamo\n*Looking Around*). Схватишь её мышкой — прогулка останавливается.\n\n**Только когда она стоит свободно.** Если она стоит на панели задач или сидит на краю окна, окно держит сама Astra и\nсдвинуть его нельзя — прогулка пропускается, а на странице появляется подсказка: перетащи её повыше. Вдоль края её\nводит встроенная прогулка Astra (Модель → Окно).\n\nПод музыку она не гуляет: прогулка не начинается, пока музыка играет и ещё 2 минуты после танца, а если музыка\nначалась посреди прогулки — окно останавливается и она сразу танцует. Так же прогулку прерывают задача Astra и\nперетаскивание.\n\nСостояния пишутся в её собственный набор (`as_walk_<id>_right/left`, `as_peek`, клипы в `clips/anim-studio/`), окно\nдвигает маленький помощник PowerShell (`SetWindowPos`). Нужны свой набор персонажа и команды Astra (карточка\n«Время суток»); после выбора — **Применить**.\n\n### Работа\n\nКарточка **Работа** (включена по умолчанию). Пока Astra выполняет задачу, она не танцует и не играет случайные\nанимации, а работает — в руках голографическое окно под задачу, пальцы тыкают в его кнопки:\n\n| Что делает Astra | Что у неё в руках |\n|---|---|\n| поиск, ссылки (`open_url`, `web_search`…) | окно браузера |\n| ссылка на YouTube, Twitch, RuTube…, запуск плеера, открытие видеофайла | видеоплеер |\n| ссылка на GitHub, GitLab, Stack Overflow…, запуск VS Code / PyCharm…, файл с кодом | редактор кода |\n| файлы и папки (`file_search`, `list_directory`, `read_file`…) | папки |\n| программы, окна, клики, команды, скриншоты | окно программы |\n| музыка, музыкальный сайт или плеер | плеер |\n| всё остальное | её клавиатура (копия той, что в наборе) |\n\nЗадача закончилась — кивает (состояние `yes` её набора), если в ней что-то не получилось — пожимает плечами (`shrug`).\n\nКак это устроено: движок поднимает `action_start`, когда Astra начинает задачу, и `action_end`, когда заканчивает. Плагин\nдописывает в её набор состояния `as_work`, `as_work_browser` и т. д. (стоит в своей обычной стойке, на музыку не\nотвечает) и переходы в них из стойки, танцев и «слушает музыку». Какой инструмент запущен и с чем (адрес, программа,\nфайл), плагин читает в журнале Astra (`Executing tool: …`), ошибку — по строке `… failed` там же. Окна — 3D-модели\n(`tools/gen_work_props.py`), показываются эффектом `contacts`, как клавиатура. Кнопка ▶ у каждого окна показывает его на\nней на 8 секунд. Нужен свой набор персонажа с клавиатурой (`[interactions.none]` → `action_start`); после изменений —\n**Применить**. Если она сидит на краю окна или на панели задач, работает как раньше — движок сажает её печатать сидя.\n\n### Мышь и сон\n\nКарточка **Мышь и сон** (оба включены по умолчанию):\n- задержишь курсор на ней пару секунд — машет или играет одну из коротких анимаций её набора (до 6 с), каждый раз\n  другую (не чаще раза в 3–6 минут); потрясёшь мышью — оживляется\n  (`excited`, не чаще раза в минуту). Что играть — можно выбрать: состояние её набора или анимацию «в наборе персонажа»;\n- ночью (по умолчанию 23:00–6:00), если 5 минут ничего не трогать, зевает (`yawn` её набора) и засыпает стоя, над головой\n  летят «Z z z» (её значок `fx_zzz`); тронешь мышь или клавиатуру — потягивается (`stretch`) и просыпается. Музыка её не\n  будит, задача Astra — будит. Лицо «спит» (`relaxed`) видно только на моделях VRM 1.0.\n\nКурсор плагин смотрит тем же наблюдателем, что и время без дела: 20 раз за 2 секунды — где он и над её ли он окном.\n\n### Редактор\n\nКнопка **✎ Редактор** у анимации (FBX и VRMA) открывает её на модели персонажа, который сейчас надет: вращай камеру\nмышью, перематывай по шкале времени, сравнивай «С правками» и «Оригинал». Что можно поменять:\n- скорость, плавность входа и выхода, «на месте», зеркально (левое ↔ правое), пальцы к ладони;\n- обрезку — начало и конец (кнопка «сюда» ставит текущий момент);\n- мимику ключами — в эту секунду такое выражение с такой силой, между ключами плавно; «вспышка эмоции» ставит\n  сразу три ключа (появилась — держится — ушла);\n- позы костей — повернуть голову, руку, кисть и т. п. поверх анимации, тоже ключами по времени.\n\nВ превью играет ровно тот файл, который потом получит Astra. **Сохранить** пишет его в `clips/` (оригинал остаётся в\n`clips/orig`), дальше — **Применить**. Esc закрывает редактор.\n\n### Время суток\n\nКарточка **Время суток**: утром (первый раз за день) она потягивается и здоровается, после 20+ минут отсутствия\nмашет, вечером после 22:00 иногда зевает, после полуночи зевает и намекает, что пора спать. В играх молчит.\n\n---\n\n*This README was truncated. [Read the rest on GitHub](https://github.com/FluffyTaill/astra-anim-studio).*\n",
 "readme_file":{
@@ -37,6 +37,37 @@
 "size":16364
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"anim-studio-1.5.1-noarch.astraplugin",
+"sha256":"2b9f0eb74ffaad1c8cc5c2b6f511363e5167a391f31cb999fcd1878c4ba1e743",
+"size":673879,
+"url":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.5.1/anim-studio-1.5.1-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"triggers",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"fire_trigger":{
+"reason":"Plays her morning stretch, wave, yawn, walks and peeks and says her phrases through the two Astra commands the plugin page creates."
+}
+},
+"protocol":1,
+"published_at":"2026-12-19T09:42:57Z",
+"release":{
+"commit":"24a3349d23bc85c2071e37957ca9904ab550eac3",
+"kind":"github_release",
+"repo":"FluffyTaill/astra-anim-studio",
+"tag":"v1.5.1"
+},
+"review":"unreviewed",
+"version":"1.5.1"
+},
 {
 "artifacts":{
 "noarch":{
@@ -397,8 +428,8 @@
 "repo":"FluffyTaill/astra-anim-studio"
 },
 "stars":0,
-"updated_at":"2026-12-19T09:03:08Z",
-"version":"1.5.0"
+"updated_at":"2026-12-19T09:42:57Z",
+"version":"1.5.1"
 },
 {
 "added_at":"2026-08-22",
@@ -1137,7 +1168,7 @@
 "ui_contributions"
 ],
 "description":"Your avatar lives a life of her own: needs and a mood that change through the day, pastimes she picks herself, rare words.",
-"download_url":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.2/companion-life-1.8.2-noarch.astraplugin",
+"download_url":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.3/companion-life-1.8.3-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -1145,15 +1176,15 @@
 "name":"Companion Life"
 }
 },
-"icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjZmY4ZmM4Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjOWI3YmZmIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9InVybCgjZykiLz48cGF0aCBkPSJNMzIgNTBzLTE1LTktMTUtMjFhOC41IDguNSAwIDAgMSAxNS01LjVBOC41IDguNSAwIDAgMSA0NyAyOWMwIDEyLTE1IDIxLTE1IDIxeiIgZmlsbD0iI2ZmZiIvPjxwYXRoIGQ9Ik0yMiAzMWg1bDMtNSA0IDkgMy02aDUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmNmZhZSIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48L3N2Zz4K",
+"icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTcgMjQgTDExIDQgTDI2IDE0eiIgZmlsbD0iIzJiMjQ0MCIgc3Ryb2tlPSIjMmIyNDQwIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNNTcgMjQgTDUzIDQgTDM4IDE0eiIgZmlsbD0iIzJiMjQ0MCIgc3Ryb2tlPSIjMmIyNDQwIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMTIgMTggTDEzLjUgOSBMMjAuNSAxNHoiIGZpbGw9IiNmZjllYzkiIHN0cm9rZT0iI2ZmOWVjOSIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNNTIgMTggTDUwLjUgOSBMNDMuNSAxNHoiIGZpbGw9IiNmZjllYzkiIHN0cm9rZT0iI2ZmOWVjOSIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cmVjdCB4PSIzIiB5PSIxMiIgd2lkdGg9IjU4IiBoZWlnaHQ9IjUwIiByeD0iMTYiIGZpbGw9IiMyYjI0NDAiLz48ZyBmaWxsPSIjZmZmM2E4Ij48Y2lyY2xlIGN4PSIxMSIgY3k9IjU0IiByPSIxLjEiLz48Y2lyY2xlIGN4PSI1NCIgY3k9IjIyIiByPSIxIi8+PGNpcmNsZSBjeD0iNTIiIGN5PSI1NSIgcj0iMC44Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDMyIDM3LjUpIHNjYWxlKDAuNjQpIj48cGF0aCBkPSJNMCAyMiBDLTI2IDYgLTI2IC0xNCAtMTIgLTE4IEMtNiAtMjAgLTIgLTE2IDAgLTEyIEMyIC0xNiA2IC0yMCAxMiAtMTggQzI2IC0xNCAyNiA2IDAgMjJ6IiBmaWxsPSIjY2RiYmZmIi8+PGcgZmlsbD0iIzJiMjQ0MCI+PGNpcmNsZSBjeD0iLTciIGN5PSItMyIgcj0iMi42Ii8+PGNpcmNsZSBjeD0iNyIgY3k9Ii0zIiByPSIyLjYiLz48L2c+PHBhdGggZD0iTS01IDQgcTUgNSAxMCAwIiBmaWxsPSJub25lIiBzdHJva2U9IiMyYjI0NDAiIHN0cm9rZS13aWR0aD0iMi40IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48ZyBmaWxsPSIjZmY5ZWM5Ij48Y2lyY2xlIGN4PSItMTMiIGN5PSI0IiByPSIzIi8+PGNpcmNsZSBjeD0iMTMiIGN5PSI0IiByPSIzIi8+PC9nPjwvZz48L3N2Zz4K",
 "id":"companion-life",
 "license":"MIT",
 "name":"Companion Life",
 "owner_id":195410205,
 "platform_downloads":{
-"linux-x64":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.2/companion-life-1.8.2-noarch.astraplugin",
-"noarch":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.2/companion-life-1.8.2-noarch.astraplugin",
-"windows-x64":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.2/companion-life-1.8.2-noarch.astraplugin"
+"linux-x64":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.3/companion-life-1.8.3-noarch.astraplugin",
+"noarch":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.3/companion-life-1.8.3-noarch.astraplugin",
+"windows-x64":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.3/companion-life-1.8.3-noarch.astraplugin"
 },
 "readme":"# Companion Life — плагин для Astra\n\nЧтобы аватар жил своей жизнью между тем, что с ним происходит.\n\n## Как это работает\n\nУ неё четыре потребности — они меняются сами и от того, что происходит:\n\n| | падает | растёт |\n|---|---|---|\n| бодрость | днём медленно, после 22:00 быстрее | в дрёме; ночь без тебя — выспалась |\n| скука | музыка, курсор на ней, задачи Astra, её собственные занятия | пока ничего не происходит |\n| общительность | пока тебя нет | пока ты рядом, от поглаживаний, разговоров с Astra |\n| радость | от одиночества | от поглаживаний, музыки, твоего возвращения |\n\nИз них настроение — **сонная, одиноко, скучает, радостная** или **спокойная** — и раз в несколько минут (когда скучно —\nчаще, когда сонная — реже) она сама находит себе занятие под настроение и время: напевает, сидит в телефоне,\nзадумывается, выглядывает, кружится, смущается, перекусывает (12–14, 16–17, 20–21 — по разу), зевает и дремлет, пока\nтебя нет (просыпается, как только тронешь мышь или клавиатуру); когда одиноко — грустит и зовёт тебя. После\nпоглаживания иногда смущается или шлёт сердечко, в игре тихо болеет за тебя, через полтора часа работы без перерыва\nпотягивается и зовёт размяться. Изредка — не чаще раза в 15 минут, только пока ты рядом и не в игре — говорит пару слов\nголосом Astra (выключается отдельно). Потребности хранятся между перезапусками.\n\n### Характер\n\nВесёлая, застенчивая, ленивая, энергичная или цундэрэ — меняет, что она любит делать (застенчивая чаще смущается и\nреже зовёт, ленивая зевает и дремлет, энергичная кружится и быстро скучает), как быстро растут потребности, как часто\nона говорит и какими словами: у каждой ситуации общий набор фраз и фразы её характера. Можно задать, как ей тебя\nзвать — имя появится в её словах.\n\n### Привязанность и дневник\n\nПривязанность растёт день за днём, что вы вместе (около двух пунктов в час рядом, от поглаживаний, разговоров с Astra,\nмини-игр) и чуть падает, если не заходить больше двух дней. Сильно привязанная, она иногда говорит тёплые слова; после\nдолгой разлуки — «ты не заходил три дня». Дневник хранит две недели: сколько ты был за компьютером, сколько раз её\nгладили, сколько она дремала, сколько играла музыка, сколько было игр, задач Astra, мини-игр и часов после полуночи;\nвечером она подводит итог дня вслух.\n\n### Что она замечает\n\n- **Приход:** утром — «доброе утро», после перерыва — «с возвращением», после долгого отсутствия — «где ты пропадал».\n- **Игры:** в игре изредка тихо болеет; после игры дольше 10 минут спрашивает, как прошло, и радуется или подбадривает.\n- **Набор текста:** долго печатаешь — «ого, как быстро»; после долгого набора замер на пару минут — «застрял?».\n- **Поздняя работа:** после полуночи раз в 50 минут мягко зовёт спать, после двух ночи — настойчивее.\n- **Вопросы:** изредка спрашивает, как прошёл день, что слушаешь, о чём мечтаешь (ответить можно в чате Astra).\n- **Мини-игры:** прятки (выглядывает из-под края окна — наведи курсор, пока не спряталась) и «поймай сердечко»\n  (наведи курсор, пока не улетело). Сама предлагает, когда скучает, не чаще раза в час; можно начать с её страницы.\n\n### Помощь в дне (1.8.2)\n\nНовая группа плиток «Помощь в дне», каждую функцию можно выключить:\n\n- **Утренняя сводка.** После «доброе утро» она коротко рассказывает: погоду на день (с советом взять зонт или одеться\n  теплее), напоминания на сегодня, ближайшие даты и вышедшие серии. Погода берётся из места, выбранного в Astra.\n- **Пока тебя не было.** Если тебя не было полчаса и дольше, после приветствия она скажет, что случилось без тебя:\n  напоминание, которое прозвучало в пустой комнате, что докачалось в папку «Загрузки», какие вышли серии.\n- **Важные даты твоих людей.** Дни рождения, годовщины и свои даты: напомнит заранее (за день, 3 дня, неделю или 2\n  недели) и в сам день, скажет, сколько исполняется, и твою заметку («идея подарка…»).\n- **Новые серии.** Впиши ник на [Shikimori](https://shikimori.one) — раз в три часа она смотрит твой открытый список\n  «Смотрю» и говорит, когда выходит новая серия.\n- **Работаем вместе.** Скажи, чем займёшься и сколько, на странице или в чате Astra («давай поработаем час над\n  курсовой»). Она сидит рядом и молчит, спрашивает, как дела, в середине и за 5 минут до конца, в конце поздравляет.\n  Страница считает минуты за день и неделю и дни подряд.\n\n### Виджет и голос (1.8.1)\n\n- **Виджет на главном экране Astra**: лицо и настроение, шкалы, её последняя фраза, ближайшее напоминание, кнопки «Покормить» и «Порадовать». Есть карточка и маленький значок.\n- **Если голос Astra выключен**, страница и виджет об этом скажут: Astra в этом случае молча пропускает её фразы.\n\n### Её дела, жизнь рядом и целый год вместе (1.8.0)\n\n- **Дела на ПК** (всё выключено, пока не включишь): пауза музыки на время звонка, тише ночью, гасит экран, записка-уведомление, обои по времени суток, твой утренний список сайтов и программ.\n- **Поручения по кнопке или в чате Astra**: музыка, таймер, напоминания, погасить экран, выключить ПК через N минут.\n- **Распорядок дня и цепочки движений**: утром зарядка, днём книга, вечером танец; маленькие сцены без слов.\n- **Рядом с тобой**: первая неделя знакомства, анкета о тебе, карточки моментов, театр с выбором реплик, гости от друзей, любимая песня, игры на странице. Если ей не отвечают, она говорит реже.\n\n- **Год вместе**: декабрьский календарь с окошком на каждый день и отсчёт до Нового года, времена года и первый снег, общие цели с сериями дней, её сны по утрам, письма в будущее, занятие, которому она учится, её комната и открытка с итогами года.\n- **Новое оформление**: цветные значки на плитках. Иконки: [Phosphor Icons](https://phosphoricons.com), лицензия MIT.\n\n### Живее, и новая страница (1.8.0)\n\n- **Страница.** Самочувствие всегда наверху, всё остальное плитками: нажал, открылось окно.\n- **Заводит разговор сама** через ИИ Astra, в характере из «Личности»: о планах, игре, работе, погоде, своём. Говорит только о том, что было на самом деле, и не повторяется. По умолчанию выключено, тратит запросы к ИИ.\n- **Смотрит на экран** (по желанию). Кто смотрит, выбираешь на странице: программа на этом ПК без ключа (Ollama, LM Studio, KoboldCpp, llama.cpp, Jan, vLLM, свой адрес), облако по ключу из настроек плагина (Gemini, OpenRouter, Groq, Mistral, OpenAI, Claude) или никто: тогда Windows сама читает текст окна. На диск снимок не пишется. Мессенджеры, банки, пароли и приватные вкладки узнаёт по программе и названию окна и пропускает.\n- **Смотрите вместе** фильм или видео: сидит тихо, изредка говорит о происходящем, потом помнит, что вы смотрели.\n- **Болеет в CS2 и Dota 2** через официальный Game State Integration: файл в папке `cfg` игры сообщает события на адрес `127.0.0.1`.\n- **Жесты под слова, сон и ласка.** Движение подходит к фразе; без тебя она засыпает и просыпается не сразу; на поглаживания подряд отвечает всё иначе. Фразы не повторяются, пока есть другие.\n\n- **Настроение на день, привычки, мнение о тебе.** Каждый день она немного другая. Привычки появляются со временем, у каждой свои. Раз в несколько дней она делает вывод о тебе по дневнику, а ты отвечаешь, верно ли.\n- **Её дневник и открытки.** Каждый день записан её словами, любую запись можно сохранить картинкой в `Документы\\Companion Life\\cards`.\n- **Порадовать её и сценки.** Восемь вещей (щётка, плед, пузыри…) и шесть маленьких представлений.\n- **Знает, что играет.** Название и исполнитель берутся из управления мультимедиа Windows.\n- **Выключатели для всего** в окне «Что включено» и внизу каждого окна.\n- **Характер в самой Astra.** Менять личность ИИ Astra плагинам запрещает, поэтому страница показывает, совпадает ли он, и копирует готовый текст для вставки.\n\n### Ради чего возвращаться, и свои фразы (1.7.0)\n\n- **Один прогресс на все модельки.** При обновлении берётся самый близкий из прежних, остальные остаются на диске. Раздельный режим можно вернуть на странице.\n- **Сюрпризы, выбор и её история.** Раз в день она рассказывает что-то новое, иногда задаёт вопрос с двумя ответами и вспоминает твой выбор через пару дней. История в восьми главах открывается с привязанностью.\n- **Полка находок и общая мечта.** 17 вещиц (часть только ночью, в снег, под музыку) и шесть мечт с открытками: копятся сами, пока вы вместе.\n- **Помнит планы.** «Завтра экзамен» – пожелает удачи и спросит, как прошло. Через чат Astra всегда, из самих сообщений только по переключателю.\n- **Болезни, запасы, дух.** Если её не кормить днями при включённом ПК, она упадёт в обморок, а через двое суток станет духом. Вернуть её можно за три короткие встречи, теряется пятая часть привязанности. Режимы: «ничего не случится», «дух», «хардкор». При выключенном ПК и в отпуске ничего не падает.\n- **Привязанность медленнее.** До 1,5 за день, у каждого действия свой потолок. Падает после недели разлуки, с третьего дня без внимания, от болезни и грубости (если включён тон сообщений).\n- **Свои фразы.** Что сказать и когда: событие, настроение, часы, дни, программа, погода, дружба, дата, как часто и с какой вероятностью. И ещё больше её собственных фраз.\n\n### Прогресс зарабатывается, а не выставляется (1.6.0)\n\n- **Её память подписана.** Каждое сохранение несёт подпись (HMAC) ключом, который Windows хранит зашифрованным только\n  для твоей учётной записи (DPAPI). Правка в обход плагина — в файле, во время работы, снятая подпись, правленая\n  резервная копия — ставит пометку **«🔧 данные меняли вручную»** с датой и причиной.\n\n---\n\n*This README was truncated. [Read the rest on GitHub](https://github.com/FluffyTaill/astra-companion-life).*\n",
 "readme_file":{
@@ -1162,6 +1193,46 @@
 "size":16338
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"companion-life-1.8.3-noarch.astraplugin",
+"sha256":"6abd0181788c8221aa652e83fa8b279e14224f3c4575e9ff760c9a3dd57f4ce1",
+"size":553029,
+"url":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.3/companion-life-1.8.3-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"triggers",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"fire_trigger":{
+"reason":"Plays her pastimes and says her rare words through the Astra commands the plugin page creates."
+},
+"send_chat_message":{
+"reason":"Optional: she starts a conversation with you herself now and then (off unless turned on)."
+},
+"set_variable":{
+"reason":"Publishes her mood, hunger, health, friendship level and coins as Astra variables (companion_*) for your commands and other plugins.",
+"scopes":[
+"session"
+]
+}
+},
+"protocol":1,
+"published_at":"2026-12-19T09:42:55Z",
+"release":{
+"commit":"eb67060a6c193b3bb3343250e74e30287b278889",
+"kind":"github_release",
+"repo":"FluffyTaill/astra-companion-life",
+"tag":"v1.8.3"
+},
+"review":"unreviewed",
+"version":"1.8.3"
+},
 {
 "artifacts":{
 "noarch":{
@@ -1506,8 +1577,8 @@
 "repo":"FluffyTaill/astra-companion-life"
 },
 "stars":0,
-"updated_at":"2026-12-19T09:03:02Z",
-"version":"1.8.2"
+"updated_at":"2026-12-19T09:42:55Z",
+"version":"1.8.3"
 },
 {
 "added_at":"2026-09-07",
@@ -5467,7 +5538,7 @@
 "ui_contributions"
 ],
 "description":"Translate on-screen text and live speech: select a region with a hotkey, run live subtitles for games and videos, or translate what the PC plays — videos, streams, calls. Text and speech are…",
-"download_url":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.4/screen-translator-0.2.4-noarch.astraplugin",
+"download_url":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.5/screen-translator-0.2.5-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -5475,15 +5546,15 @@
 "name":"Перевод экрана и звука"
 }
 },
-"icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxNjE2MWUiLz48cGF0aCBkPSJNMTIgMjB2LTZoNk00NiAxNGg2djZNNTIgNDR2NmgtNk0xOCA1MGgtNnYtNiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZThiMDRhIiBzdHJva2Utd2lkdGg9IjMuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PHBhdGggZD0iTTIwIDI0aDE0TTI3IDI0djE2IiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMy41IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48cGF0aCBkPSJNMzUgNDJsNi0xNSA2IDE1TTM3IDM3aDgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2U4YjA0YSIgc3Ryb2tlLXdpZHRoPSIzLjUiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCIvPjwvc3ZnPgo=",
+"icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTcgMjQgTDExIDQgTDI2IDE0eiIgZmlsbD0iIzJiMjQ0MCIgc3Ryb2tlPSIjMmIyNDQwIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNNTcgMjQgTDUzIDQgTDM4IDE0eiIgZmlsbD0iIzJiMjQ0MCIgc3Ryb2tlPSIjMmIyNDQwIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMTIgMTggTDEzLjUgOSBMMjAuNSAxNHoiIGZpbGw9IiNmZjllYzkiIHN0cm9rZT0iI2ZmOWVjOSIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNNTIgMTggTDUwLjUgOSBMNDMuNSAxNHoiIGZpbGw9IiNmZjllYzkiIHN0cm9rZT0iI2ZmOWVjOSIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cmVjdCB4PSIzIiB5PSIxMiIgd2lkdGg9IjU4IiBoZWlnaHQ9IjUwIiByeD0iMTYiIGZpbGw9IiMyYjI0NDAiLz48ZyBmaWxsPSIjZmZmM2E4Ij48Y2lyY2xlIGN4PSIxMSIgY3k9IjU0IiByPSIxLjEiLz48Y2lyY2xlIGN4PSI1NCIgY3k9IjIyIiByPSIxIi8+PGNpcmNsZSBjeD0iNTIiIGN5PSI1NSIgcj0iMC44Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDMyIDM3LjUpIHNjYWxlKDAuNjQpIj48cGF0aCBkPSJNLTI2IC0xOCBoMjYgYTggOCAwIDAgMSA4IDggdjEyIGE4IDggMCAwIDEgLTggOCBoLTE0IGwtOCA3IHYtNyBoLTQgYTggOCAwIDAgMSAtOCAtOCB2LTEyIGE4IDggMCAwIDEgOCAtOHoiIGZpbGw9IiNjZGJiZmYiLz48cGF0aCBkPSJNMiAtMiBoMTggYTcgNyAwIDAgMSA3IDcgdjEwIGE3IDcgMCAwIDEgLTcgNyBoLTIgdjYgbC03IC02IGgtOSBhNyA3IDAgMCAxIC03IC03IHYtMTAgYTcgNyAwIDAgMSA3IC03eiIgZmlsbD0iI2ZmOWVjOSIvPjxnIGZpbGw9IiMyYjI0NDAiPjxjaXJjbGUgY3g9Ii0xOCIgY3k9Ii00IiByPSIyLjQiLz48Y2lyY2xlIGN4PSItMTEiIGN5PSItNCIgcj0iMi40Ii8+PGNpcmNsZSBjeD0iLTQiIGN5PSItNCIgcj0iMi40Ii8+PC9nPjwvZz48L3N2Zz4K",
 "id":"screen-translator",
 "license":"MIT",
 "name":"Screen & Sound Translator",
 "owner_id":195410205,
 "platform_downloads":{
-"linux-x64":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.4/screen-translator-0.2.4-noarch.astraplugin",
-"noarch":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.4/screen-translator-0.2.4-noarch.astraplugin",
-"windows-x64":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.4/screen-translator-0.2.4-noarch.astraplugin"
+"linux-x64":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.5/screen-translator-0.2.5-noarch.astraplugin",
+"noarch":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.5/screen-translator-0.2.5-noarch.astraplugin",
+"windows-x64":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.5/screen-translator-0.2.5-noarch.astraplugin"
 },
 "readme":"# Перевод экрана и звука — плагин для Astra\n\nПереводит любой текст на экране: выдели область горячей клавишей — перевод появится рядом. Или включи\nживые субтитры для диалогов в играх и видео. А **субтитры звука** переводят речь, которая звучит на\nкомпьютере: видео без субтитров, стрим, голос в игре, созвон. Текст и речь распознаются прямо на твоём\nкомпьютере; в переводчик уходит только распознанный текст.\n\nРаньше плагин назывался «Перевод с экрана» — это тот же плагин, настройки и история сохраняются.\n\n## Установка\n\n1. Скачай `screen-translator-*.astraplugin` из [последнего релиза](../../releases/latest).\n2. Astra → **Мастерская** → **Разработка** → **Импорт плагина** → **Выбрать файл…** → выбери файл → **Установить**.\n3. Страница плагина — вкладка **Перевод экрана и звука** в верхнем меню Astra.\n\nНужна Windows 10 (2004) или 11.\n\n## Как пользоваться\n\n| Клавиши (по умолчанию) | Что делает |\n|---|---|\n| `Ctrl+Alt+T` | Экран замирает — выдели мышкой текст. Перевод появится под ним, с кнопками «копировать», «озвучить», «закрыть». |\n| `Ctrl+Alt+Y` | Субтитры: выдели один раз область, где появляется текст. Каждая фраза переводится сразу, последние стоят друг под другом. Нажми ещё раз — выключить. |\n| `Ctrl+Alt+W` | Перевести всё активное окно. |\n| `Ctrl+Alt+D` | Слово под курсором: наведи мышь на слово — карточка с переводом, транскрипцией и значениями по частям речи. |\n| `Ctrl+Alt+O` | Активное окно, перевод поверх самого текста. Клик по переводу его убирает. |\n| `Ctrl+Alt+V` | Прочитать картинкой: рукописный и рисованный текст, мангу читает ИИ. |\n| `Ctrl+Alt+E` | Перевести то, что пишешь: текст в поле заменяется переводом, отправляешь сам. |\n| `Ctrl+Alt+R` | Повторить последнюю область: то же место ещё раз, без выделения. |\n| `Ctrl+Alt+Q` | Объяснить перевод: шутку, сленг, отсылку. Нужен ИИ. |\n| `Ctrl+Alt+S` | Озвучить последний перевод голосом Astra; ещё раз — остановить. |\n| `Ctrl+Alt+H` | Субтитры звука: перевод речи, которая звучит на ПК. Нажми ещё раз — выключить. |\n\nГолосом: «переведи, что на экране», «переведи вот это», «включи субтитры», «переводи, что говорят».\n\nОкно субтитров можно перетащить мышкой — место запомнится. Или выбери на странице плагина: поверх\nвыбранной области (перекрывает оригинальные субтитры), под ней, над ней, внизу экрана.\n\n## Субтитры звука\n\nПлагин слушает то, что играет на компьютере (или микрофон), режет речь на фразы по паузам, распознаёт\nеё локально моделью [Whisper](https://github.com/SYSTRAN/faster-whisper) и переводит тем же\nпереводчиком, что и текст. Фраза появляется примерно через полторы секунды после паузы, длинная видна\nчерновиком по ходу речи. Если речь уже на твоём языке, это просто субтитры.\n\n**Что нужно компьютеру.** Страница плагина проверяет всё сама и показывает, чего не хватает.\n\n| Что | Зачем | Если нет |\n|---|---|---|\n| Windows 10 или 11 | захват звука | — |\n| **Python 3.9 или новее** | на нём работает распознавание | скачай с [python.org](https://www.python.org/downloads/windows/), при установке отметь **Add python.exe to PATH** |\n| Место на диске: от 0,5 до 2 ГБ | библиотеки (~300 МБ) и модель | зависит от модели, см. ниже |\n| Интернет — один раз | скачать библиотеки и модель | потом распознавание работает без интернета |\n\n**Модели** — выбираются на странице плагина:\n\n| Модель | Размер | Компьютер | Для чего |\n|---|---|---|---|\n| Быстрая | 145 МБ | от 2 ядер, 2 ГБ памяти | слабые ПК и ноутбуки; в шумных сценах путает слова |\n| Точная | 480 МБ | от 4 ядер, 4 ГБ памяти | хороший выбор для большинства |\n| Максимальная | 1,5 ГБ | от 8 ядер, 8 ГБ памяти | мощные ПК; на слабом не успевает за речью |\n\n**Установка.** Страница плагина → **Субтитры звука** → **Установить**. Плагин сам создаст свою папку\nPython и скачает две библиотеки (faster-whisper и soundcard) и модель с huggingface.co. Если связь\nоборвётся, повторное нажатие продолжит с того же места. Если huggingface.co у тебя не открывается,\nнужен VPN на время скачивания. Всё лежит в `%APPDATA%\\astra\\screen-translator\\hear` — чтобы удалить,\nзакрой Astra и удали эту папку.\n\nСубтитры с экрана и субтитры звука делят одно окно, поэтому одновременно работает один режим.\n\n### Озвучка перевода\n\nСубтитры звука можно ещё и **озвучивать**, как закадровый перевод: страница плагина → **Субтитры звука** →\n**Озвучивать субтитры звука**. Пока звучит голос, браузер и плееры становятся тише (громкость\nпрограмм в Windows), потом звук возвращается. Если перевод не успевает за речью, плагин пропускает\nстарые фразы, чтобы не отставать.\n\nГолос выбирается в списке, у каждого есть кнопка **Прослушать**:\n\n| Голос | Что нужно |\n|---|---|\n| **Голос Astra** — тот, что выбран в Astra → Настройки → Голос | команда Astra «Перевод: озвучка»: кнопка на странице, потом перезапуск Astra |\n| **Silero** (Айдар, Евгений, Бая, Ксения, Ксения 2) — лучший русский голос на этом ПК | Python 3.9+; PyTorch (~200 МБ) и голоса (145 МБ) скачаются кнопкой. С плагином Clear Voice уже всё есть |\n| **Голоса Windows** языка перевода | ничего; другие голоса ставятся в разделе «Озвучка» → «Голос оригинала» |\n\nОзвучка отстаёт от речи на 2–3 секунды: фразу нужно дослушать, распознать и перевести.\n\n### Видео YouTube с озвучкой\n\nСтраница плагина → **Видео с озвучкой** → вставь ссылку → **Открыть с озвучкой**. Видео откроется в\nотдельном окне (официальный плеер YouTube). Нажми в окне **«▶ Смотреть с озвучкой»** — дальше всё само:\nфраза дослушана → видео на паузе → звучит перевод → видео идёт дальше ровно с конца фразы. Голос не\nнаговаривает поверх следующей реплики и не отстаёт; цена — короткие остановки после каждой фразы.\n\n- Видео не скачивается: играет плеер YouTube, плагин слушает звук и управляет паузой.\n- Своя пауза и перемотка работают как обычно. Нажал «играть» во время перевода — голос замолчит.\n- Некоторые авторы запрещают показывать видео вне YouTube. Такие открой на YouTube и включи субтитры\n  звука с озвучкой — будет без пауз.\n- Нужно всё то же, что для субтитров звука, и Microsoft Edge (есть в каждой Windows 10 и 11); без него\n  видео откроется в браузере по умолчанию.\n\n## Новое в 0.2.4\n\n- **Субтитры звука** (`Ctrl+Alt+H`): перевод речи, которая звучит на ПК. См. раздел выше.\n- **Озвучка перевода**: голос Astra, Silero или Windows на выбор, остальной звук на это время тише.\n- **Видео YouTube с озвучкой**: по ссылке, с умной паузой на время перевода.\n- Плагин переименован в «Перевод экрана и звука».\n\n## Новое в 0.2.3\n\n- **Перевод через ИИ.** Видит прошлые реплики, поэтому держит род, имена и тон. Программа на этом ПК без ключа (Ollama, LM Studio,\n  KoboldCpp, llama.cpp, Jan, vLLM, свой адрес) или облако по ключу (Gemini, OpenRouter, Groq, Mistral, OpenAI, Claude). Ключ хранит сама Astra.\n- **Запасной переводчик.** Выбранный не ответил, и плагин сам берёт следующий: DeepL (если есть ключ), Google, MyMemory.\n- **Профили игр.** Своя область субтитров, языки, словарь. Область двигается вместе с окном, субтитры могут включаться сами.\n- **История** с поиском и сохранением в файл и **слова**: те, что смотрел под курсором, возвращаются на повторение всё реже.\n- **Кнопки под переводом:** «Озвучить» голосом Astra, «Оригинал» голосом Windows на языке фразы, «Объяснить» через ИИ.\n- **Файлы субтитров:** .srt, .vtt, .ass и .ssa переводятся целиком, время и оформление остаются.\n- **Вид окон:** цвета, непрозрачность и шрифт.\n- **Виджет** на главном экране Astra: субтитры одной кнопкой, последняя фраза. Нужна Astra 0.2.7.\n- **Новая страница:** наверху главное, остальное плитками. Иконки: [Phosphor Icons](https://phosphoricons.com), лицензия MIT.\n\n## Настройки\n\nНа странице плагина:\n\n- **Горячие клавиши** — любые: нажми «Изменить» и зажми одну клавишу или до четырёх сразу (`F`, `A+S+D`, `Ctrl+Mouse4`), можно боковые\n  кнопки мыши. Обычные буквы и мышь плагин не перехватывает: нажатие доходит и до игры. Следит он только за выбранными клавишами.\n- **Язык текста на экране** — «Автоматически»: каждая строка читается всеми языками, что есть в\n  Windows, и берётся самое похожее на слова. Поэтому английские субтитры рядом с русской подсказкой\n  браузера читаются правильно, а мусор из картинки видео отбрасывается.\n- **Улучшать картинку для игровых шрифтов** — кроме снимка как есть, читаются его контрастная и чёрно-белая\n  копии: бледный, мелкий и обведённый текст, который Windows иначе не видит.\n- **Переводить на** — русский, английский, украинский и другие.\n- **Переводчик** — Google (бесплатно, без ключа), DeepL (нужен бесплатный ключ с deepl.com/pro-api) или ИИ.\n- **Как показывать** — размер шрифта, когда скрывать перевод, как часто читать субтитры и сколько\n  последних фраз показывать, показывать ли оригинал, копировать ли перевод в буфер.\n- **Кнопка «Озвучить»** есть у каждого перевода: на карточке, под переводом поверх текста, в истории; в субтитрах нажми на фразу.\n- **Astra читает перевод вслух** — переведённая область озвучивается голосом Astra целиком, частями\n  по предложениям. Плагин создаёт для этого команду Astra (кнопка на странице), она заработает после\n  перезапуска Astra.\n\n## Свой словарь\n\nКак переводить имена и термины: «Stamina → Выносливость», «HP → ОЗ», «Geralt → (пусто)» — пустой перевод\nоставляет слово как в оригинале. Термины заменяются целыми словами без учёта регистра, длинные раньше\nкоротких («Iron Sword» раньше «Sword»). Работает с Google и DeepL, во всех режимах.\n\n## Нет нужного языка?\n\nWindows распознаёт языки, которые у неё установлены. На странице плагина в разделе **Языки распознавания**\nвыбери язык (японский, китайский, корейский и другие) и нажми **Установить** — Windows попросит\nразрешение администратора, пакет скачается с серверов Microsoft. Вручную то же самое:\n\n```powershell\nAdd-WindowsCapability -Online -Name \"Language.OCR~~~ja-JP~0.0.1.0\"\n```\n\n## Что нужно знать\n\n---\n\n*This README was truncated. [Read the rest on GitHub](https://github.com/FluffyTaill/astra-screen-translator).*\n",
 "readme_file":{
@@ -5492,6 +5563,37 @@
 "size":16269
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"screen-translator-0.2.5-noarch.astraplugin",
+"sha256":"3c6edaac82ec827b8bcac35f83c3986d93b1ec4a216ac9ef82c4b653d321b8bf",
+"size":342311,
+"url":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.5/screen-translator-0.2.5-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"triggers",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"fire_trigger":{
+"reason":"Lets Astra read a translation aloud through the Astra command the plugin page creates, when you turn that on."
+}
+},
+"protocol":1,
+"published_at":"2026-12-19T09:42:51Z",
+"release":{
+"commit":"968c56886282d9c7fc29504a855f1f1696600397",
+"kind":"github_release",
+"repo":"FluffyTaill/astra-screen-translator",
+"tag":"v0.2.5"
+},
+"review":"unreviewed",
+"version":"0.2.5"
+},
 {
 "artifacts":{
 "noarch":{
@@ -5651,8 +5753,8 @@
 "repo":"FluffyTaill/astra-screen-translator"
 },
 "stars":0,
-"updated_at":"2026-12-19T09:22:38Z",
-"version":"0.2.4"
+"updated_at":"2026-12-19T09:42:51Z",
+"version":"0.2.5"
 },
 {
 "added_at":"2026-10-25",
@@ -7686,6 +7788,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":205
+"serial":206
 }
 }
