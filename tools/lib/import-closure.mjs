@@ -50,7 +50,7 @@
 // written with escapes (decoded, `\u{…}` at any length), a builtin outside
 // BUILTINS, a file type it does not read, and the computed access it can
 // spell: the global object indexed (`globalThis[…]`, `global[…]`, `self[…]`),
-// `.constructor.constructor` and `.constructor(…)`, `Reflect.apply/construct/
+// any `.constructor` or `["constructor"]` access, `Reflect.apply/construct/
 // get`, `process.binding/dlopen`, `module.require` and `import.meta.resolve`.
 //
 // Still beyond a lexical scan: access through an alias (`const g = globalThis;
@@ -214,9 +214,10 @@ const DOT = String.raw`(?:\?\.|\.)`;
 const computed = (source) => new RegExp(source.replaceAll("_", GAP), "g");
 const COMPUTED = [
   [computed(String.raw`\b(?:globalThis|global|self)\b_(?:\?\._)?\[`), "the global object indexed by a computed name"],
-  [computed(String.raw`\bconstructor\b(?:["'\x60]_\])?_(?:${DOT}_constructor\b|(?:\?\._)?\[_["'\x60]constructor["'\x60])`),
-    "a constructor's constructor, which is Function"],
-  [computed(String.raw`\.\s*constructor\b_\(`), "a constructor called by name, which for a function is Function"],
+  // Any `.constructor` or `["constructor"]` access, read or called: from a
+  // function it is Function (`(() => {}).constructor(s)`, `C = f.constructor`),
+  // and root code uses none. A class body's `constructor(` has no `.` or `[`.
+  [computed(String.raw`(?:${DOT}_constructor\b|\[_["'\x60]constructor["'\x60]_\])`), "a constructor read by name, which for a function is Function"],
   [computed(String.raw`\bReflect\b_${DOT}_(?:apply|construct|get)\b`), "Reflect calling, constructing or reading by a value"],
   [computed(String.raw`\bprocess\b_${DOT}_(?:binding|dlopen)\b`), "a native binding or addon"],
   [computed(String.raw`\bmodule\b_${DOT}_require\b`), "module.require"],
