@@ -93,8 +93,9 @@ export function mask(src) {
       const c = src[i];
       const d = src[i + 1];
       if (c === "/" && d === "/") {
-        const e = src.indexOf("\n", i);
-        const end = e < 0 ? n : e;
+        // JavaScript ends a line comment at `\r`, U+2028 and U+2029 as well as `\n`.
+        const e = src.slice(i).search(/[\n\r\u2028\u2029]/);
+        const end = e < 0 ? n : i + e;
         blank(i, end);
         i = end;
         continue;
@@ -108,7 +109,7 @@ export function mask(src) {
       }
       if (c === '"' || c === "'") {
         let j = i + 1;
-        while (j < n && src[j] !== c && src[j] !== "\n") j += src[j] === "\\" ? 2 : 1;
+        while (j < n && src[j] !== c && src[j] !== "\n" && src[j] !== "\r") j += src[j] === "\\" ? 2 : 1;
         blank(i + 1, j);
         i = j + 1;
         prev = c;
@@ -419,6 +420,9 @@ const CASES = [
   ["red", "cleanEnv with an argument", 'execFileSync("git", a, { env: cleanEnv(x) })', "not cleanEnv() or fixtureEnv()"],
   ["red", "options held in a variable", 'execFileSync("git", a, opts)', "not an object literal"],
   ["red", "a command-form execSync with no env", 'execSync("git log", { encoding: "utf8" })', "name no env"],
+  ["red", "a spawn after a comment that a CR ends", '// note\rexecFileSync("git", ["status"])', "passes no options"],
+  ["red", "a spawn after a comment that U+2028 ends", '// note\u2028execFileSync("git", ["status"])', "passes no options"],
+  ["red", "a spawn after a comment that U+2029 ends", '// note\u2029execFileSync("git", ["status"])', "passes no options"],
 ];
 
 // A committed spawn, broken in place: the sweep must say which line. This is

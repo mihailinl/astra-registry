@@ -111,6 +111,16 @@ test("the set's reader takes strings, comments and spreads, and refuses everythi
   }
 });
 
+test("a line comment in the set ends at every JavaScript line terminator, so an entry after one is read", () => {
+  // `\r`, U+2028 and U+2029 end a `//` comment for Node; a reader that ran to
+  // `\n` would drop the entry after one, and the digest would lack it.
+  for (const eol of ["\r", "\u2028", "\u2029"]) {
+    const source = `export const ENTRIES = [\n  "x/", // note${eol}"y.json",\n];`;
+    assert.deepEqual(parseEntries(source), ["x/", "y.json"], JSON.stringify(eol));
+    assert.throws(() => parseEntries(`export const ENTRIES = ["a${eol}b"];`), CannotRead, `a string holding ${JSON.stringify(eol)}`);
+  }
+});
+
 test("entries are sorted by bytes, not by a locale's order", () => {
   // A locale puts `_x` and `B` elsewhere and ignores the difference between
   // `.` and `/`; the service sorts bytes.
