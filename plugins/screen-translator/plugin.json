@@ -1,16 +1,16 @@
 {
-  "$comment": "Derived from FluffyTaill/astra-screen-translator@v0.2.3 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "$comment": "Derived from FluffyTaill/astra-screen-translator@v0.2.4 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
   "schema": "astra.registry.plugin/1",
   "id": "screen-translator",
-  "name": "Screen Translator",
-  "summary": "Translate any text on screen: select a region with a hotkey, or turn on live subtitles for game dialogs and videos. Text is recognized locally by Windows OCR",
+  "name": "Screen & Sound Translator",
+  "summary": "Translate on-screen text and live speech: select a region with a hotkey, run live subtitles for games and videos, or translate what the PC plays — videos, streams, calls. Text and speech are…",
   "license": "MIT",
   "source": {
     "kind": "github",
     "repo": "FluffyTaill/astra-screen-translator"
   },
   "added_at": "2026-10-27",
-  "description": "Translate any text on screen: select a region with a hotkey, or turn on live subtitles for game dialogs and videos. Text is recognized locally by Windows OCR",
+  "description": "Translate on-screen text and live speech: select a region with a hotkey, run live subtitles for games and videos, or translate what the PC plays — videos, streams, calls. Text and speech are recognized on your own PC",
   "author": {
     "name": "Taill"
   },
@@ -18,8 +18,8 @@
   "readme": "README.md",
   "i18n": {
     "ru": {
-      "name": "Перевод с экрана",
-      "summary": "Переводит любой текст на экране: выдели область горячей клавишей или включи живые субтитры для диалогов в играх и видео. Текст распознаёт сама Windows, локально"
+      "name": "Перевод экрана и звука",
+      "summary": "Переводит текст на экране и живую речь: выдели область горячей клавишей, включи субтитры для игр и видео или переводи то, что звучит на ПК — видео, стримы, созвоны. Текст и речь распознаются на…"
     }
   }
 }
