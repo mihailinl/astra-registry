@@ -1,0 +1,37 @@
+{
+  "$comment": "Derived from FluffyTaill/astra-stream-companion@v0.1.5. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "stream-companion",
+  "version": "0.1.5",
+  "published_at": "2026-12-19T09:43:08Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "FluffyTaill/astra-stream-companion",
+    "tag": "v0.1.5",
+    "commit": "b8d6b49fd0bb150e27610848c01146e3252b7b84"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/FluffyTaill/astra-stream-companion/releases/download/v0.1.5/stream-companion-0.1.5-noarch.astraplugin",
+      "filename": "stream-companion-0.1.5-noarch.astraplugin",
+      "sha256": "4ef984a49a4cf25c1c5c6c240a2f2c1a81c516a6f3a6ec0bcc901bde2ad86fc9",
+      "size": 264627
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "triggers",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "fire_trigger": {
+      "reason": "Says thanks for donations and subs and plays avatar reactions through two Astra commands the plugin page creates."
+    },
+    "send_chat_message": {
+      "reason": "Passes viewers' messages addressed to Astra to her AI so she can answer them aloud on stream."
+    }
+  }
+}

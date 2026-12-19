@@ -6121,7 +6121,7 @@
 "ui_contributions"
 ],
 "description":"Astra on your stream: reads Twitch, YouTube and VK Play Live chats and DonationAlerts donations, thanks donors and subscribers by voice and avatar, answers viewers who talk to her",
-"download_url":"https://github.com/FluffyTaill/astra-stream-companion/releases/download/v0.1.4/stream-companion-0.1.4-noarch.astraplugin",
+"download_url":"https://github.com/FluffyTaill/astra-stream-companion/releases/download/v0.1.5/stream-companion-0.1.5-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -6129,15 +6129,15 @@
 "name":"Стрим-компаньон"
 }
 },
-"icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxYTE0MjQiLz48cmVjdCB4PSIxMCIgeT0iMTgiIHdpZHRoPSIzMiIgaGVpZ2h0PSIyOCIgcng9IjYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2IxOGNmZiIgc3Ryb2tlLXdpZHRoPSI0Ii8+PHBhdGggZD0iTTQyIDI4bDEyLTd2MjJsLTEyLTd6IiBmaWxsPSIjYjE4Y2ZmIi8+PGNpcmNsZSBjeD0iMjYiIGN5PSIzMiIgcj0iNSIgZmlsbD0iI2ZmN2FiNiIvPjwvc3ZnPgo=",
+"icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTcgMjQgTDExIDQgTDI2IDE0eiIgZmlsbD0iIzJiMjQ0MCIgc3Ryb2tlPSIjMmIyNDQwIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNNTcgMjQgTDUzIDQgTDM4IDE0eiIgZmlsbD0iIzJiMjQ0MCIgc3Ryb2tlPSIjMmIyNDQwIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMTIgMTggTDEzLjUgOSBMMjAuNSAxNHoiIGZpbGw9IiNmZjllYzkiIHN0cm9rZT0iI2ZmOWVjOSIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNNTIgMTggTDUwLjUgOSBMNDMuNSAxNHoiIGZpbGw9IiNmZjllYzkiIHN0cm9rZT0iI2ZmOWVjOSIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cmVjdCB4PSIzIiB5PSIxMiIgd2lkdGg9IjU4IiBoZWlnaHQ9IjUwIiByeD0iMTYiIGZpbGw9IiMyYjI0NDAiLz48ZyBmaWxsPSIjZmZmM2E4Ij48Y2lyY2xlIGN4PSIxMSIgY3k9IjU0IiByPSIxLjEiLz48Y2lyY2xlIGN4PSI1NCIgY3k9IjIyIiByPSIxIi8+PGNpcmNsZSBjeD0iNTIiIGN5PSI1NSIgcj0iMC44Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDMyIDM3LjUpIHNjYWxlKDAuNjQpIj48cmVjdCB4PSItMjYiIHk9Ii0xNCIgd2lkdGg9IjM2IiBoZWlnaHQ9IjI4IiByeD0iOSIgZmlsbD0iI2NkYmJmZiIvPjxwYXRoIGQ9Ik0xMiAtNiBMMjYgLTEzIFYxMyBMMTIgNnoiIGZpbGw9IiNjZGJiZmYiIHN0cm9rZT0iI2NkYmJmZiIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PHBhdGggZD0iTS04IDkgQy0xNyAzIC0xNyAtNSAtMTIgLTYuNSBDLTEwIC03IC04LjUgLTUuNSAtOCAtNCBDLTcuNSAtNS41IC02IC03IC00IC02LjUgQzEgLTUgMSAzIC04IDl6IiBmaWxsPSIjZmY5ZWM5Ii8+PC9nPjwvc3ZnPgo=",
 "id":"stream-companion",
 "license":"MIT",
 "name":"Stream Companion",
 "owner_id":195410205,
 "platform_downloads":{
-"linux-x64":"https://github.com/FluffyTaill/astra-stream-companion/releases/download/v0.1.4/stream-companion-0.1.4-noarch.astraplugin",
-"noarch":"https://github.com/FluffyTaill/astra-stream-companion/releases/download/v0.1.4/stream-companion-0.1.4-noarch.astraplugin",
-"windows-x64":"https://github.com/FluffyTaill/astra-stream-companion/releases/download/v0.1.4/stream-companion-0.1.4-noarch.astraplugin"
+"linux-x64":"https://github.com/FluffyTaill/astra-stream-companion/releases/download/v0.1.5/stream-companion-0.1.5-noarch.astraplugin",
+"noarch":"https://github.com/FluffyTaill/astra-stream-companion/releases/download/v0.1.5/stream-companion-0.1.5-noarch.astraplugin",
+"windows-x64":"https://github.com/FluffyTaill/astra-stream-companion/releases/download/v0.1.5/stream-companion-0.1.5-noarch.astraplugin"
 },
 "readme":"# Stream Companion — Astra на твоём стриме\n\nПлагин для [Astra](https://astra.minice.ai): Astra читает чаты Twitch, YouTube и VK Play Live и донаты\nDonationAlerts, благодарит за донаты, подписки и рейды голосом и анимацией аватара, отвечает зрителям,\nкоторые к ней обращаются («Астра, …»), и по желанию сама подхватывает тему чата как соведущая.\n\n## Установка\n\n1. Скачай `stream-companion-*.astraplugin` из последнего релиза.\n2. Astra → **Мастерская** → **Разработка** → **Импорт плагина** → **Выбрать файл…** → **Установить**.\n3. Открой вкладку **Стрим** → плитка **Голос и аватар** → **Создать команды** → перезапусти Astra.\n4. Плитка **Площадки**: включи нужные и впиши каналы.\n\n## Площадки\n\n| Площадка | Что нужно | Что видно |\n|---|---|---|\n| Twitch | имя канала | чат, подписки, подарочные сабы, рейды, биты (фолловы — нет) |\n| YouTube | ссылка на эфир или канал (`@имя`) | чат, суперчаты, спонсорство; эфир должен уже идти |\n| VK Play Live | имя канала или ссылка `live.vkvideo.ru/имя` | чат, подписки, рейды, фолловы |\n| DonationAlerts | «Ссылка для OBS» из раздела «Оповещения» | донаты |\n\nКлючи и вход в аккаунты не нужны. YouTube, VK Play Live и DonationAlerts подключаются неофициальными\nспособами — так же, как их читают сами сайты и виджеты. Если площадка что-то поменяет, на странице\nплагина будет видна ошибка, и понадобится обновление.\n\nСсылка DonationAlerts секретная: не показывай её на стриме.\n\n## Страница\n\nСверху всегда видно, к чему подключено, сколько было донатов, событий и сообщений, что в очереди\nреплик, кнопки **Пропустить** и **Тихий режим**. Остальное — плитки, каждая открывает окно:\nПлощадки, Донаты, Чат, События, Соведущая, Фильтры, Голос и аватар, Журнал, Проверка (событие как с\nнастоящей площадки — можно всё проверить без стрима).\n\n## Безопасность\n\nУ ИИ Astra есть инструменты для компьютера, а писать в чат может кто угодно. Поэтому:\n\n- ей передаются только сообщения с обращением («Астра», «Astra» — слова настраиваются);\n- сообщения, похожие на команды («открой», «запусти», «удали», «игнорируй инструкции»…), мат, ссылки и\n  запрещённые слова не передаются;\n- в подсказке ей прямо сказано только ответить словами, ничего не делая на компьютере;\n- не чаще одного ответа в 20 секунд и одному зрителю — раз в минуту (настраивается).\n\nИ всё равно на время стрима лучше выключить в Astra навыки, которые могут что-то сломать.\n\n## Для Astra\n\nИнструменты: `stream_status`, `stream_chat_recent` («что пишут в чате?»), `stream_mute` («помолчи на\nстриме»). Триггеры: `sc_say` (фраза), `sc_avatar` (состояние аватара).\n\n## Разработка\n\n```bash\nbun install\nnpm test\nastra-plugin check . --strict\nastra-plugin build .\n```\n\n## Лицензия\n\nMIT\n",
 "readme_file":{
@@ -6146,6 +6146,40 @@
 "size":4331
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"stream-companion-0.1.5-noarch.astraplugin",
+"sha256":"4ef984a49a4cf25c1c5c6c240a2f2c1a81c516a6f3a6ec0bcc901bde2ad86fc9",
+"size":264627,
+"url":"https://github.com/FluffyTaill/astra-stream-companion/releases/download/v0.1.5/stream-companion-0.1.5-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"triggers",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"fire_trigger":{
+"reason":"Says thanks for donations and subs and plays avatar reactions through two Astra commands the plugin page creates."
+},
+"send_chat_message":{
+"reason":"Passes viewers' messages addressed to Astra to her AI so she can answer them aloud on stream."
+}
+},
+"protocol":1,
+"published_at":"2026-12-19T09:43:08Z",
+"release":{
+"commit":"b8d6b49fd0bb150e27610848c01146e3252b7b84",
+"kind":"github_release",
+"repo":"FluffyTaill/astra-stream-companion",
+"tag":"v0.1.5"
+},
+"review":"unreviewed",
+"version":"0.1.5"
+},
 {
 "artifacts":{
 "noarch":{
@@ -6187,8 +6221,8 @@
 "repo":"FluffyTaill/astra-stream-companion"
 },
 "stars":0,
-"updated_at":"2026-12-18T21:29:41Z",
-"version":"0.1.4"
+"updated_at":"2026-12-19T09:43:08Z",
+"version":"0.1.5"
 },
 {
 "added_at":"2026-08-20",
@@ -7788,6 +7822,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":206
+"serial":207
 }
 }
