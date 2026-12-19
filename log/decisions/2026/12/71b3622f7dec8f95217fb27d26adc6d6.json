@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:db18add553980dafdd1b11869418aa844eb292fc24eb9c5ee6efc1f33ae269a9"
+  ],
+  "commit": "31e425319ab5c743f1ffde927a8cb8d85e60ccfd",
+  "decided_at": "2026-12-18T21:17:11Z",
+  "decision_id": "71b3622f7dec8f95217fb27d26adc6d6",
+  "fingerprint": "df997459c59d5fce",
+  "plugin_id": "stream-companion",
+  "reasons": [
+    "E_HOST_RPC_UNDECLARED"
+  ],
+  "repo": "FluffyTaill/astra-stream-companion",
+  "repository_id": "1502550713",
+  "repository_owner_id": "195410205",
+  "run": "50389866007/1",
+  "schema": "astra.registry.decision/1",
+  "state": "refused",
+  "submission_id": "92abf821-8093-49af-a8bb-37f9043cb103",
+  "tag": "v0.1.3",
+  "trigger": "ci",
+  "version": "0.1.3"
+}

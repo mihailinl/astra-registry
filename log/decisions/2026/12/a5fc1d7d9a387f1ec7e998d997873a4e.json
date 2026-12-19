@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:d66be04efb0b769070904bbda44391a3b7af0004e18086e753df67fc2fd2115e"
+  ],
+  "commit": "b7f0c92783596a0d6198ed3bab5b5a4f5330d36d",
+  "decided_at": "2026-12-17T00:06:32Z",
+  "decision_id": "a5fc1d7d9a387f1ec7e998d997873a4e",
+  "fingerprint": "bc3f7a726809730b",
+  "plugin_id": "dwertyfa-prime-ai",
+  "reasons": [
+    "P_PUBLISHED"
+  ],
+  "repo": "SpherePrime/PrimeAi",
+  "repository_id": "1368572489",
+  "repository_owner_id": "332264680",
+  "run": "49937640911/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "ce13aa02-1a35-4fbc-b7f4-95472a1857e1",
+  "tag": "v0.2.28",
+  "trigger": "ci",
+  "version": "0.2.28"
+}

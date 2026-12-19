@@ -75,6 +75,16 @@
 // Nothing in the presentation path opens a socket either way, and leg (a)
 // proves it rather than restating it.
 //
+// TRUST-51'S RESTORE (contract 6.52.0). A signer that finds a version `signed`
+// listed with other bytes on `main` serves the head's release record instead
+// (tools/lib/served-restore.mjs). The regeneration applies the same function,
+// taken from the pinned generator like the rest of its code and held to the
+// same closure scan, against the `signed` head the catalogue follows: the
+// parent of the oldest `signed` commit whose `Index-Source-Commit:` is
+// `--source` (`--signed-head` names it instead, `--no-signed-head` turns it
+// off). The head and its history are read out of git objects with this
+// checkout's `tools/lib/signed-versions.mjs`; they are inputs, not code.
+//
 // EXIT CODES. 0 the regeneration succeeded, and agreed with `--candidate` if
 // one was given; 1 the candidate disagrees; 2 the command could not run — bad
 // arguments, a ref that is not a commit, a tree that does not assemble, or a
@@ -86,6 +96,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { cleanEnv } from "./lib/git-env.mjs";
+import { SIGNED_REFS, readSignedHistory } from "./lib/signed-versions.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** The clone this file lives in, used when `--repo` is not given. */
@@ -437,14 +448,52 @@ export function serialFor(repo, source) {
   return n;
 }
 
-export async function regenerate({ repo, generator, source, work }) {
+/** The module TRUST-51's restore lives in, taken from the pinned generator like the rest of its code. */
+export const RESTORE_ENTRY = "tools/lib/served-restore.mjs";
+const INDEX_PATH = "registry/v1/index.json";
+const INDEX_SOURCE_TRAILER = /^Index-Source-Commit:\s*([0-9a-f]{40})\s*$/m;
+
+/**
+ * The `signed` commit a catalogue generated from `source` FOLLOWS (TRUST-4 since
+ * 6.52.0): the first parent of the oldest commit on `signed` whose
+ * `Index-Source-Commit:` names `source` — the commit that generated it; later
+ * ones carrying the same trailer re-signed or carried that catalogue. Null when
+ * the clone has no `signed`, `source` was never signed, or it was the first.
+ */
+export function signedHeadFollowed(repo, source) {
+  for (const ref of SIGNED_REFS) {
+    let log;
+    try {
+      log = git(repo, ["log", "--format=%H%x1f%P%x1f%B%x1e", ref]);
+    } catch {
+      continue;
+    }
+    const generated = log.split("\x1e").map((r) => r.trim()).filter(Boolean).map((r) => r.split("\x1f"))
+      .filter(([, , body]) => INDEX_SOURCE_TRAILER.exec(body ?? "")?.[1] === source);
+    if (!generated.length) return null;
+    return generated.at(-1)[1].split(" ")[0] || null;
+  }
+  return null;
+}
+
+export async function regenerate({ repo, generator, source, work, signedHead = undefined }) {
   const commits = {
     generator: resolveCommit(repo, generator, "generator"),
     source: resolveCommit(repo, source, "source"),
   };
   const assembled = assemble({ repo, generator: commits.generator, source: commits.source, work });
 
-  const { closure, findings } = scanClosure(work);
+  // TRUST-51's restore, when the pinned generator has one: its closure is held
+  // to the same no-network rule as the generator's.
+  const hasRestore = fs.existsSync(path.join(work, RESTORE_ENTRY));
+  const scanned = scanClosure(work);
+  const closure = scanned.closure;
+  const findings = [...scanned.findings];
+  if (hasRestore) {
+    const more = scanClosure(work, RESTORE_ENTRY);
+    for (const f of more.closure) if (!closure.includes(f)) closure.push(f);
+    findings.push(...more.findings);
+  }
   if (findings.length) {
     throw new Refused(
       `the pinned generator can reach the network, so this regeneration proves nothing:\n  ${findings.join("\n  ")}`,
@@ -463,12 +512,48 @@ export async function regenerate({ repo, generator, source, work }) {
   const built = typeof gen.buildCatalogue === "function"
     ? gen.buildCatalogue({ root: work, serial })
     : { doc: gen.buildIndex({ root: work, serial }), assets: new Map() };
-  const doc = built.doc;
+  let doc = built.doc;
+  let assets = built.assets;
   if (doc?.signed?.serial !== serial) {
     throw new Refused(
       `the pinned generator wrote serial ${doc?.signed?.serial} where ${serial} was passed in; the serial in ` +
       "the output is no longer the one this command computed",
     );
+  }
+  // TRUST-4 since 6.52.0: the restore the signer applied (TRUST-51), against
+  // the `signed` head this catalogue follows and that head's whole history,
+  // out of git objects, so a catalogue the signer restored regenerates byte for
+  // byte and a mismatch the head cannot explain still disagrees.
+  const head = signedHead === undefined ? signedHeadFollowed(repo, commits.source)
+    : signedHead === null ? null : resolveCommit(repo, signedHead, "signed-head");
+  let restore = { head, restored: [], notes: [], failures: [] };
+  if (head && hasRestore) {
+    const pinned = await import(pathToFileURL(path.join(work, RESTORE_ENTRY)).href);
+    let headDoc = null;
+    try {
+      headDoc = JSON.parse(git(repo, ["show", `${head}:${INDEX_PATH}`]));
+    } catch {
+      headDoc = null;
+    }
+    const history = readSignedHistory(repo, { refs: [head] });
+    const r = pinned.restoreServedBytes({ candidate: doc, headDoc, history });
+    restore = { head, restored: r.restored, notes: r.notes, failures: r.failures };
+    if (r.candidate !== doc) {
+      doc = r.candidate;
+      const made = pinned.restoredAssets({
+        candidate: doc,
+        known: assets,
+        fromHead: (rel) => {
+          try {
+            return git(repo, ["show", `${head}:${rel}`], { buffer: true });
+          } catch {
+            return null;
+          }
+        },
+      });
+      if (made.problems.length) throw new Refused(made.problems.join("; "));
+      assets = made.assets;
+    }
   }
   const content = gen.indexContent(doc);
   if (content.issued_at !== undefined || content.expires_at !== undefined) {
@@ -478,7 +563,10 @@ export async function regenerate({ repo, generator, source, work }) {
     ...commits, serial, closure, assembled, content,
     text: canonical.stableStringify(content),
     // `registry/v1/assets/<sha256>.<ext>` → bytes: the set TRUST-49 compares.
-    assets: built.assets,
+    assets,
+    // TRUST-51's restore as applied: the head followed, the records put back,
+    // and, where the head could not explain a mismatch, why (the signer carried).
+    restore,
     // Handed back rather than re-imported by the caller. A `--candidate` is
     // compared through the PINNED `indexContent` and the PINNED
     // `stableStringify` — the same two functions that produced the other side
@@ -496,6 +584,7 @@ function parseArgs(argv) {
   const opts = {
     repo: DEFAULT_REPO, generator: null, source: null,
     candidate: null, candidateAssets: null, out: null, outAssets: null, work: null, keep: false, quiet: false,
+    signedHead: undefined,
   };
   const need = (i, name) => {
     if (i >= argv.length) throw new Refused(`${name} needs a value`);
@@ -511,6 +600,8 @@ function parseArgs(argv) {
     else if (a === "--out-assets") opts.outAssets = path.resolve(need(++i, a));
     else if (a === "--out") opts.out = path.resolve(need(++i, a));
     else if (a === "--work") opts.work = path.resolve(need(++i, a));
+    else if (a === "--signed-head") opts.signedHead = need(++i, a);
+    else if (a === "--no-signed-head") opts.signedHead = null;
     else if (a === "--keep") opts.keep = true;
     else if (a === "--quiet") opts.quiet = true;
     else if (a === "--help" || a === "-h") opts.help = true;
@@ -521,7 +612,7 @@ function parseArgs(argv) {
 
 const USAGE = `usage: node tools/regenerate-signed.mjs --generator <sha> --source <sha>
                                      [--repo DIR] [--candidate FILE] [--candidate-assets DIR] [--out FILE]
-                                     [--out-assets DIR]
+                                     [--out-assets DIR] [--signed-head REF | --no-signed-head]
                                      [--work DIR] [--keep] [--quiet]
 
   --generator <ref>   the reviewed commit the generator code is taken from
@@ -534,6 +625,10 @@ const USAGE = `usage: node tools/regenerate-signed.mjs --generator <sha> --sourc
   --out <file>        write the document here instead of to stdout
   --out-assets <dir>  write the asset files the members name into this
                       directory, as <sha256>.<ext> (TRUST-49's set)
+  --signed-head <ref> the \`signed\` commit the candidate follows, for TRUST-51's
+                      restore (default: the parent of the oldest \`signed\`
+                      commit whose Index-Source-Commit is --source)
+  --no-signed-head    apply no restore
   --work <dir>        assemble into this directory instead of a fresh temp one
   --keep              leave the assembled tree behind, to be looked at
   --quiet             the document and nothing else
@@ -608,12 +703,19 @@ async function main(argv) {
 }
 
 async function run(opts, work, note) {
-  const result = await regenerate({ repo: opts.repo, generator: opts.generator, source: opts.source, work });
+  const result = await regenerate({
+    repo: opts.repo, generator: opts.generator, source: opts.source, work, signedHead: opts.signedHead,
+  });
 
   note(`gen   ${result.generator}  (${result.assembled.code.length} file(s) of code)`);
   note(`src   ${result.source}  (${result.assembled.inputs.length} file(s) of input)`);
   note(`net   ${result.closure.length} module(s) in the closure, none of them a network client`);
   note(`ser   ${result.serial}, counted from the history behind --source`);
+  note(result.restore.head
+    ? `head  ${result.restore.head} (\`signed\` as this catalogue followed it): ` +
+      `${result.restore.restored.length ? `restored ${result.restore.restored.join(", ")}` : "nothing to restore"}`
+    : "head  none: no `signed` commit generated from --source in this clone, so no restore");
+  for (const n of result.restore.failures) note(`      the signer carried here: ${n}`);
 
   if (opts.out) {
     fs.mkdirSync(path.dirname(opts.out), { recursive: true });

@@ -1,0 +1,13 @@
+{
+  "actor": "bot",
+  "decided_at": "2026-12-18T18:25:18Z",
+  "decision_id": "150547e1be51154eed38e0fef0034cd0",
+  "reasons": [
+    "E_ATTESTATION_INVALID"
+  ],
+  "run": "50359836897/1",
+  "schema": "astra.registry.decision/1",
+  "state": "refused",
+  "submission_id": "6d160fe4-4d3e-4cf8-8f14-4da7e3c99034",
+  "trigger": "panel"
+}

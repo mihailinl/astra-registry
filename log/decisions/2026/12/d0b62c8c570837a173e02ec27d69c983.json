@@ -1,0 +1,16 @@
+{
+  "actor": "author",
+  "decided_at": "2026-12-17T06:10:25Z",
+  "decision_id": "d0b62c8c570837a173e02ec27d69c983",
+  "fingerprint": "bf033346a133919d",
+  "reasons": [
+    "A_STOP"
+  ],
+  "repo": "YaniChap/astra-telegram-assistant",
+  "repository_id": "1454306391",
+  "schema": "astra.registry.decision/1",
+  "state": "stopped",
+  "submission_id": "259d3b9d-64fa-4dc9-ab4c-b0ab73d126d0",
+  "tag": "v0.1.13",
+  "trigger": "stop"
+}

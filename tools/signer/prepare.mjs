@@ -102,7 +102,7 @@ export function writePrepared(dir, { sourceCommit, gate, list }) {
   const plan = {
     schema: PREPARED_SCHEMA,
     source_commit: sourceCommit,
-    catalogue: planSection(gate, gate?.candidate != null, "catalogue"),
+    catalogue: { ...planSection(gate, gate?.candidate != null, "catalogue"), alerts: gate?.alerts ?? [] },
     list: planSection(list, list?.candidate != null, "withdrawal list"),
   };
   fs.writeFileSync(path.join(dir, PREPARED_PLAN), `${JSON.stringify(plan, null, 2)}\n`);

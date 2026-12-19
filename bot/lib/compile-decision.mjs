@@ -139,6 +139,7 @@ import {
   suffixOf,
 } from "./moderation.mjs";
 import { git } from "../../tools/coverage/git.mjs";
+import { artifactDigests } from "./policy/release.mjs";
 import { isTimeWithFraction } from "../../tools/lib/time.mjs";
 import { ID_PATTERN, UUID_V47_PATTERN } from "../../tools/lib/ids.mjs";
 import {
@@ -1358,6 +1359,7 @@ function compileReview(root, d, listing, { decidedAt, date, reason, batch = null
   const movable = [];
   const stuck = [];
   const unnamed = [];
+  const recut = [];
   const lowTools = {};
   for (const version of named) {
     const record = listing.versions.find((v) => v.version === version);
@@ -1365,6 +1367,15 @@ function compileReview(root, d, listing, { decidedAt, date, reason, batch = null
     const gone = batch?.unlisted.has(listing.id) || batch?.yanked.has(key) || batch?.reviewed.has(key);
     if (!record || !listing.listed || record.doc?.yanked === true || record.doc?.[REVIEW_MEMBER] === REVIEWED || gone) {
       stuck.push(version);
+      continue;
+    }
+    // Since 2026-12-17 a version no signed catalogue has listed may be re-cut,
+    // and the re-cut replaces its record on main. A review decided before that
+    // replacement read the OTHER bytes, and marking these would let Astra run
+    // their Low tools unasked on a moderator's reading of a different build.
+    const replacedBy = replacedAfter(root, `plugins/${listing.id}/versions/${version}.json`, decidedAt);
+    if (replacedBy) {
+      recut.push(`${version} (re-cut in ${replacedBy.slice(0, 12)}, after this review was decided)`);
       continue;
     }
     // Absent (never probed) and `[]` (probed, none) both read as no Low tool
@@ -1392,6 +1403,10 @@ function compileReview(root, d, listing, { decidedAt, date, reason, batch = null
     if (unnamed.length) {
       parts.push(`of ${listing.id}, ${unnamed.join("; ")}. Astra runs a reviewed release's Low tools without asking, ` +
         "so a review moves such a version only when its decision's `low_tools` names exactly that set");
+    }
+    if (recut.length) {
+      parts.push(`of ${listing.id}, ${recut.join("; ")}: the bytes on main are not the bytes this review read, so it ` +
+        "must be made again on them");
     }
     return refuse(d, "target_changed",
       `${parts.join("; and ")}, so this review can move no version (MOD-56). The service refuses the same at the ` +
@@ -1430,6 +1445,36 @@ function compileReview(root, d, listing, { decidedAt, date, reason, batch = null
     // entry naming the version is the other half.
     trailers: { "Service-Decision": d.service_decision_id, "Decided-At": decidedAt },
   };
+}
+
+/**
+ * The commit that replaced a version record's artifacts after `decidedAt`, or
+ * null (owner, 2026-12-17: a never-signed version can be re-cut, and the
+ * re-cut REPLACES its record). Only a change of digests counts: a review mark
+ * or a yank edits the file without changing what was reviewed, and the commit
+ * that ADDED the file is not a replacement. Read from git, which the compile
+ * job checks out whole (`plugins-moderation.yml`, fetch-depth 0); a file git
+ * cannot show is no replacement this can name.
+ */
+export function replacedAfter(root, file, decidedAt) {
+  const since = Date.parse(decidedAt);
+  const out = git(["log", "--format=%H %cI", "--", file], { cwd: root, allowFailure: true });
+  const digestsAt = (rev) => {
+    const text = git(["show", `${rev}:${file}`], { cwd: root, allowFailure: true });
+    if (!text) return null;
+    try {
+      return JSON.stringify(artifactDigests(JSON.parse(text)));
+    } catch {
+      return null;
+    }
+  };
+  for (const line of out.split("\n").filter(Boolean)) {
+    const [sha, at] = line.split(" ");
+    if (!(Date.parse(at) > since)) continue;
+    const before = digestsAt(`${sha}^`);
+    if (before !== null && before !== digestsAt(sha)) return sha;
+  }
+  return null;
 }
 
 /**

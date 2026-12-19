@@ -732,6 +732,10 @@ export const PREPARED_PASS = "pass";
 export const PREPARED_FAIL = "fail";
 const PREPARED_MEMBERS = ["catalogue", "list", "schema", "source_commit"];
 const PREPARED_DOCUMENT_MEMBERS = ["failures", "largest", "notes", "serial", "verdict"];
+// The catalogue's `alerts`: the prepare job's pages that are not carries
+// (TRUST-51's RESTORED, contract 6.52.0); the publish job pages them as it
+// pages its own.
+const PREPARED_CATALOGUE_MEMBERS = ["alerts", ...PREPARED_DOCUMENT_MEMBERS];
 /** Bounds on what is read at all. The catalogue's own cap is policy/limits.json's, checked on the signed bytes. */
 export const PREPARED_PLAN_MAX_BYTES = 1024 * 1024;
 export const PREPARED_INDEX_MAX_BYTES = 4 * 1024 * 1024;
@@ -812,10 +816,10 @@ export function readTree(dir, { limit = Infinity } = {}) {
 
 /**
  * The prepare job's artifact, read as data: a catalogue gate in the shape
- * `planSigning` takes (`ok`, `failures`, `notes`, `candidate`, `assets`,
- * `serial`, and `largest`, the prepare job's line naming the heaviest
- * listings), with the list's gate as its `list` member (`ok`, `failures`,
- * `notes`, `candidate`, `serial`).
+ * `planSigning` takes (`ok`, `failures`, `notes`, `alerts`, `candidate`,
+ * `assets`, `serial`, and `largest`, the prepare job's line naming the
+ * heaviest listings), with the list's gate as its `list` member (`ok`,
+ * `failures`, `notes`, `candidate`, `serial`).
  *
  * Every way the artifact can be wrong is a failed gate, never a thrown error
  * and never a refused run. Wrong as a whole — absent (the prepare job failed,
@@ -835,7 +839,7 @@ export function readPrepared(dir, { sourceCommit }) {
   const failed = (why, serial = null, notes = []) => ({ ok: false, failures: [why], notes, candidate: null, serial });
   const refusedWhole = (why) => {
     const said = `the prepare job's artifact is refused: ${why}`;
-    return { ...failed(said), assets: new Map(), largest: null, list: failed(said) };
+    return { ...failed(said), alerts: [], assets: new Map(), largest: null, list: failed(said) };
   };
   if (!dir || !fs.existsSync(dir)) return refusedWhole(`there is none at ${dir} (the prepare job failed or uploaded nothing)`);
   let files;
@@ -857,12 +861,13 @@ export function readPrepared(dir, { sourceCommit }) {
   const lines = (v) => Array.isArray(v) && v.length <= PREPARED_LINES_MAX && v.every((x) => typeof x === "string");
   const isObject = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
   const exactly = (o, members) => isObject(o) && JSON.stringify(Object.keys(o).sort()) === JSON.stringify(members);
-  const documentShaped = (d) => exactly(d, PREPARED_DOCUMENT_MEMBERS) && lines(d.failures) && lines(d.notes) &&
+  const documentShaped = (d, members) => exactly(d, members) && lines(d.failures) && lines(d.notes) &&
     Number.isSafeInteger(d.serial) && d.serial >= 0 && (d.largest === null || typeof d.largest === "string");
   if (!exactly(plan, PREPARED_MEMBERS) || plan.schema !== PREPARED_SCHEMA || !/^[0-9a-f]{40}$/.test(String(plan.source_commit)) ||
-      !documentShaped(plan.catalogue) || !documentShaped(plan.list)) {
-    return refusedWhole(`${PREPARED_PLAN} is not ${PREPARED_SCHEMA}: exactly {${PREPARED_MEMBERS.join(", ")}}, each document ` +
-      `exactly {${PREPARED_DOCUMENT_MEMBERS.join(", ")}}`);
+      !documentShaped(plan.catalogue, PREPARED_CATALOGUE_MEMBERS) || !lines(plan.catalogue.alerts) ||
+      !documentShaped(plan.list, PREPARED_DOCUMENT_MEMBERS)) {
+    return refusedWhole(`${PREPARED_PLAN} is not ${PREPARED_SCHEMA}: exactly {${PREPARED_MEMBERS.join(", ")}}, the catalogue ` +
+      `exactly {${PREPARED_CATALOGUE_MEMBERS.join(", ")}}, the list exactly {${PREPARED_DOCUMENT_MEMBERS.join(", ")}}`);
   }
   if (plan.source_commit !== sourceCommit) {
     return refusedWhole(`it was prepared at ${plan.source_commit}, and this run signs ${sourceCommit} (a document's ` +
@@ -903,13 +908,14 @@ function verdictOf(doc, what) {
 function readPreparedCatalogue({ plan, index, assets, failed }) {
   const notes = plan.notes.map(inertLine);
   const largest = typeof plan.largest === "string" ? inertLine(plan.largest) : null;
-  const refused = (why) => ({ ...failed(`the prepare job's artifact is refused: ${why}`, plan.serial, notes), assets: new Map(), largest });
+  const alerts = plan.alerts.map(inertLine);
+  const refused = (why) => ({ ...failed(`the prepare job's artifact is refused: ${why}`, plan.serial, notes), alerts: [], assets: new Map(), largest });
   const failures = verdictOf(plan, "catalogue");
   if (failures) {
     if (plan.verdict === PREPARED_FAIL && (index || assets.length)) {
       return refused("its plan says the catalogue failed its checks, and it carries a catalogue anyway");
     }
-    return { ok: false, failures, notes, candidate: null, assets: new Map(), serial: plan.serial, largest };
+    return { ok: false, failures, notes, alerts, candidate: null, assets: new Map(), serial: plan.serial, largest };
   }
   if (!index) return refused(`its plan says the catalogue passed, and it has no ${PREPARED_INDEX}`);
   if (index.length > PREPARED_INDEX_MAX_BYTES) return refused(`${PREPARED_INDEX} passes ${PREPARED_INDEX_MAX_BYTES} bytes`);
@@ -942,7 +948,7 @@ function readPreparedCatalogue({ plan, index, assets, failed }) {
     if (why) return refused(`it carries ${inertLine(rel)}, and ${why}`);
     out.set(at, bytes);
   }
-  return { ok: true, failures: [], notes, candidate, assets: out, serial: plan.serial, largest };
+  return { ok: true, failures: [], notes, alerts, candidate, assets: out, serial: plan.serial, largest };
 }
 
 function readPreparedList({ plan, bytes, failed }) {
@@ -1115,6 +1121,7 @@ export function rootCatalogueGate({ prepared, serial, head }) {
   return { ...prepared, serial };
 }
 
+
 /**
  * The withdrawal-only run's second check (contract 6.48.0): the list root
  * is about to sign keeps every entry of the list at `signed`'s head, or it is
@@ -1235,7 +1242,8 @@ export function planSigning({
   } catch (e) {
     gates.index = {
       ok: false, failures: [`the prepared catalogue could not be judged (${inertLine(e?.message ?? e)})`],
-      notes: (catalogue?.notes ?? []).map(inertLine), candidate: null, assets: new Map(), serial: serials.index,
+      notes: (catalogue?.notes ?? []).map(inertLine), alerts: Array.isArray(catalogue?.alerts) ? catalogue.alerts : [],
+      candidate: null, assets: new Map(), serial: serials.index,
     };
     indexDecision = decideIndex(gates.index);
   }
@@ -1253,7 +1261,9 @@ export function planSigning({
     }),
   };
 
-  const alerts = [];
+  // The catalogue gate's own pages first (TRUST-51's RESTORED: the run
+  // publishes, and somebody has to look), then one per carry.
+  const alerts = (gates.index.alerts ?? []).map(inertLine);
   const refusals = [];
   for (const result of Object.values(documents)) {
     if (result.fallback) alerts.push(fallbackAlert(result));

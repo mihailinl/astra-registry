@@ -80,7 +80,8 @@ test("the prepare job's artifact reads back as the catalogue it wrote, and only 
   assert.deepEqual(fs.readdirSync(dir).sort(), ["assets", "index.json", "plan.json", "revocations.json"]);
   const plan = JSON.parse(fs.readFileSync(path.join(dir, "plan.json"), "utf8"));
   assert.deepEqual(Object.keys(plan).sort(), ["catalogue", "list", "schema", "source_commit"]);
-  assert.deepEqual(Object.keys(plan.catalogue).sort(), ["failures", "largest", "notes", "serial", "verdict"]);
+  assert.deepEqual(Object.keys(plan.catalogue).sort(), ["alerts", "failures", "largest", "notes", "serial", "verdict"]);
+  assert.deepEqual(Object.keys(plan.list).sort(), ["failures", "largest", "notes", "serial", "verdict"]);
   assert.deepEqual([plan.catalogue.verdict, plan.list.verdict], ["pass", "pass"]);
   assert.equal(plan.schema, PREPARED_SCHEMA);
   const read = readPrepared(dir, { sourceCommit: SHA });
@@ -104,6 +105,17 @@ test("the prepare job's artifact reads back as the catalogue it wrote, and only 
   assert.deepEqual(fs.readdirSync(failed).sort(), ["plan.json", "revocations.json"]);
   const r = readPrepared(failed, { sourceCommit: SHA });
   assert.deepEqual([r.ok, r.failures, r.list.ok], [false, ["the catalogue does not generate: boom"], true]);
+});
+
+test("the prepare job's pages cross the artifact, inert, whether the catalogue passed or failed (TRUST-51's RESTORED)", () => {
+  const page = "RESTORED dice-roller 1.0.0: main lists other bytes\n::error::x";
+  const passed = readPrepared(artifact({ alerts: [page] }), { sourceCommit: SHA });
+  assert.equal(passed.ok, true, passed.failures.join("; "));
+  assert.deepEqual(passed.alerts, ["RESTORED dice-roller 1.0.0: main lists other bytes : :error: :x"]);
+  const failed = readPrepared(artifact({ ok: false, failures: ["x"], candidate: null, assets: new Map(), alerts: [page] }), { sourceCommit: SHA });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.alerts.length, 1);
+  assert.deepEqual(readPrepared(artifact(), { sourceCommit: SHA }).alerts, []);
 });
 
 test("every way an artifact can be wrong is a refused catalogue, never a thrown error", () => {
@@ -143,8 +155,11 @@ test("every way an artifact can be wrong is a refused catalogue, never a thrown 
   assert.match(refusedFor((d) => plan(d, (p) => { p.schema = "astra.registry.signer-prepared/1"; })), /is not astra\.registry\.signer-prepared\/2/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.serial = -1; })), /is not astra/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.notes = [5]; })), /is not astra/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.alerts = [5]; })), /is not astra/);
+  assert.match(refusedFor((d) => plan(d, (p) => { delete p.catalogue.alerts; })), /the catalogue exactly \{alerts, failures/);
+  assert.match(refusedFor((d) => plan(d, (p) => { p.list.alerts = []; })), /the list exactly \{failures, largest/);
   // The checks' verdict: missing, or anything but "pass", signs nothing.
-  assert.match(refusedFor((d) => plan(d, (p) => { delete p.catalogue.verdict; })), /each document exactly \{failures, largest, notes, serial, verdict\}/);
+  assert.match(refusedFor((d) => plan(d, (p) => { delete p.catalogue.verdict; })), /the catalogue exactly \{alerts, failures, largest, notes, serial, verdict\}/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.verdict = "passed"; })), /check verdict for the catalogue is "passed", not "pass"/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.verdict = null; })), /check verdict for the catalogue is null, not "pass"/);
   assert.match(refusedFor((d) => plan(d, (p) => { p.catalogue.verdict = true; })), /check verdict for the catalogue is true, not "pass"/);

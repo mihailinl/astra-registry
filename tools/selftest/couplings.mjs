@@ -1607,6 +1607,10 @@ export async function run() {
     // first-parent line with no pathspec, and `touching`, the commits that
     // changed a version record — lists of commits A11 judges one by one, never
     // counted into a serial.
+    // Owner, 2026-12-17: which versions a signed catalogue ever listed. The
+    // `signed` branch's commits, walked only to see whether any is a shallow
+    // cut; nothing is counted.
+    "tools/lib/signed-versions.mjs › readSignedHistory": [1, "the `signed` branch's commits, checked against the shallow file, never counted"],
     "bot/detectors.mjs › gitReader": [2, "detector A11's commit lists: HEAD's first-parent line, and the commits that changed a version record"],
     "tools/coverage/git.mjs › historyCount": [1, "the depth of the whole history, no pathspec"],
     "tools/coverage/git.mjs › commitsAfter": [1, "the commits after one, no pathspec"],

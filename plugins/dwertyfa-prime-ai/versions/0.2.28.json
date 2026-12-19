@@ -1,0 +1,41 @@
+{
+  "$comment": "Derived from SpherePrime/PrimeAi@v0.2.28. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "dwertyfa-prime-ai",
+  "version": "0.2.28",
+  "published_at": "2026-12-17T00:03:40Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "SpherePrime/PrimeAi",
+    "tag": "v0.2.28",
+    "commit": "b7f0c92783596a0d6198ed3bab5b5a4f5330d36d"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.28/dwertyfa-prime-ai-0.2.28-noarch.astraplugin",
+      "filename": "dwertyfa-prime-ai-0.2.28-noarch.astraplugin",
+      "sha256": "d66be04efb0b769070904bbda44391a3b7af0004e18086e753df67fc2fd2115e",
+      "size": 329566
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "ai_provider",
+    "image_provider",
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "push_to_ui": {
+      "reason": "Opens the PrimeAI subscription page in Astra automatically when usage limits are exhausted"
+    },
+    "read_user_identity": {
+      "reason": "Counts generation limits using Astra's per-plugin anonymous identity instead of device identifiers"
+    },
+    "request_settings_change": {
+      "reason": "Switches Astra's chat and image providers to PrimeAI after your confirmation"
+    }
+  }
+}

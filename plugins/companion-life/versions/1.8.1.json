@@ -1,0 +1,43 @@
+{
+  "$comment": "Derived from FluffyTaill/astra-companion-life@v1.8.1. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "companion-life",
+  "version": "1.8.1",
+  "published_at": "2026-12-15T21:31:47Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "FluffyTaill/astra-companion-life",
+    "tag": "v1.8.1",
+    "commit": "2875256cd2a3bedd32d451dec09227790f22b354"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.1/companion-life-1.8.1-noarch.astraplugin",
+      "filename": "companion-life-1.8.1-noarch.astraplugin",
+      "sha256": "f8c65f170c6585f2949947b7ae1f38a7001c274127e6fd9fa6a890ef603aab28",
+      "size": 541363
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "triggers",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "fire_trigger": {
+      "reason": "Plays her pastimes and says her rare words through the Astra commands the plugin page creates."
+    },
+    "send_chat_message": {
+      "reason": "Optional: she starts a conversation with you herself now and then (off unless turned on)."
+    },
+    "set_variable": {
+      "reason": "Publishes her mood, hunger, health, friendship level and coins as Astra variables (companion_*) for your commands and other plugins.",
+      "scopes": [
+        "session"
+      ]
+    }
+  }
+}

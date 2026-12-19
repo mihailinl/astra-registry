@@ -692,6 +692,30 @@ test("the alert-state action holds no secret and sends nothing", () => {
   }
 });
 
+test("the alert-state action's save is looked up under its own key, and a save the cache refused is red (2026-12-15)", () => {
+  const src = fs.readFileSync(path.join(REPO, ".github", "actions", "alert-state", "action.yml"), "utf8");
+  const block = (name) => {
+    const i = src.indexOf(`    - name: ${name}\n`);
+    assert.ok(i >= 0, `the alert-state action has no step ${JSON.stringify(name)}`);
+    const rest = src.slice(i + 1);
+    const j = rest.search(/\n\n {4}(#|- name:)/);
+    return j < 0 ? rest : rest.slice(0, j);
+  };
+  const save = block("Save it under a new key");
+  const look = block("Was it saved?");
+  const red = block("A save the cache refused is red");
+  const keyOf = (b) => /\n\s+key: (.+)\n/.exec(`${b}\n`)?.[1];
+  assert.ok(keyOf(save), "the save names its key");
+  assert.equal(keyOf(look), keyOf(save), "the lookup asks for the key the save wrote");
+  assert.match(look, /uses: actions\/cache\/restore@[0-9a-f]{40} /);
+  assert.match(look, /lookup-only: true/, "a lookup, not a restore that would overwrite the file just saved");
+  assert.match(look, /if: inputs\.mode == 'save' && steps\.write\.outputs\.saved == 'true'/);
+  assert.doesNotMatch(look, /continue-on-error/);
+  assert.match(red, /if: inputs\.mode == 'save' && steps\.write\.outputs\.saved == 'true' && steps\.saved\.outputs\.cache-hit != 'true'/);
+  assert.match(red, /::error::[^\n]*\n\s+exit 1/);
+  assert.ok(src.indexOf("    - name: Save it under a new key") < src.indexOf("    - name: Was it saved?") && src.indexOf("    - name: Was it saved?") < src.indexOf("    - name: A save the cache refused is red"), "save, then look, then judge");
+});
+
 // ── Which ping URLs an alert job may map ────────────────────────────────────
 //
 // **Its own, and the table says whose each one is (sprint lane S19,
@@ -1271,10 +1295,12 @@ test("the unconfigured state is derived from every channel secret bot/alert.mjs 
   const inputs = src.slice(src.indexOf("\ninputs:"), src.indexOf("\noutputs:"));
   assert.equal(
     [...inputs.matchAll(/^ {2}([a-z0-9-]+):$/gm)].map((m) => m[1]).sort().join(" "),
-    "ack-check check no-heartbeat-because state verdict",
+    "ack-check check no-heartbeat-because state state-saves verdict",
     "an input was added to the alert action; if it can turn the alarm off, the unconfigured state stopped being " +
     "derived and became declared. (`state`, R4's memory, quiets only a red state paged in the last 24 hours, and " +
-    "bot/tests/alert.test.mjs holds it to that; it says nothing about whether the channel exists.)",
+    "`state-saves: false` quiets only the repeat and the \"resolved\" of a run that cannot save that memory, never " +
+    "a first red or a new code or id; bot/tests/alert.test.mjs holds both to that, and neither says anything about " +
+    "whether the channel exists.)",
   );
 });
 

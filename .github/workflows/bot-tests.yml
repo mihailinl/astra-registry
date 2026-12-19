@@ -165,6 +165,13 @@ jobs:
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node --test bot/tests/publish-apply.test.mjs
 
+      # Which versions are taken: the ones a signed catalogue ever listed
+      # (owner, 2026-12-17). The judge, and the reader of `signed`'s history
+      # over a real git repository. Only git, ~200 ms.
+      - name: A version is taken once it is signed
+        if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
+        run: node --test bot/tests/signed-versions.test.mjs
+
       # These four ran nowhere on the path to `main` until now. Each is cheap,
       # each asserts agreement between code and something a human reads, and
       # each was already written: `presentation.test.mjs` holds the card's text
@@ -530,6 +537,15 @@ jobs:
       - name: The moderation run, the member that must reach no file, and MOD-47's round trip
         if: ${{ !cancelled() && steps.probe.conclusion == 'success' }}
         run: node --test bot/tests/moderation-run.test.mjs
+
+      # A listed release whose archive is gone (bot/lib/asset-gone.mjs): two
+      # gone reads half an hour apart withhold it, a 5xx or a timeout never
+      # does, the previous version becomes latest, the same bytes back lift it,
+      # and the author's notice is written once. Replays dwertyfa-prime-ai and
+      # game-buddy as they stood on 2026-12-17, against a fake network.
+      - name: A release whose archive is gone, withheld and lifted
+        if: ${{ !cancelled() }}
+        run: node --test bot/tests/asset-gone.test.mjs
 
       # B-T3.11. BOT-90's conformance harness, against a stub service on
       # 127.0.0.1 that answers each way the real one could be wrong. It ran
