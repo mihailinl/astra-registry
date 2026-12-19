@@ -40,7 +40,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cleanEnv, fixtureEnv } from "../../tools/lib/git-env.mjs";
 import { ROLLOUT_MARKER_RE } from "../../tools/priv-scan.mjs";
-import { importClosure as walkImports, loadsByReading } from "../../tools/lib/import-closure.mjs";
+import { BUILTINS, importClosure as walkImports, loadsByReading, localImports } from "../../tools/lib/import-closure.mjs";
 import { parseLists, sortEntries } from "../../tools/lib/trust31-set.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -1675,4 +1675,71 @@ test("canary: a comment ends at every JS line terminator, and a regex literal ca
     "export const tidy = (s) => s.replace(QUOTE, \"'\").split(\"/\").join(path.sep);",
   ].join("\n");
   assert.deepEqual([walk(clean).modules, walk(clean).unfollowable], [["d/a.mjs"], []]);
+});
+
+// Review of 393e6f95 (S1): the clause parser dropped static imports it could
+// not parse — a long list, a long comment, a namespace, an escaped name — where
+// the regex it replaced (main's LOCAL_IMPORT, below verbatim) found them. Each
+// probe is followed, and nothing main's regex resolved is lost: not on the
+// probes, not on the root as it stands.
+const MAIN_LOCAL_IMPORT =
+  /(?:import\s[^'"`;]*?from\s*|import\s*\(\s*|export\s[^'"`;]*?from\s*|import\s*)(['"`])(\.{1,2}\/[^'"`$]+)\1/g;
+const mainLocalImports = (rel, src) => [...src.matchAll(MAIN_LOCAL_IMPORT)]
+  .map((m) => path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[2])));
+
+const S1_PROBES = {
+  "a 400-name list": `import { ${Array.from({ length: 400 }, (_, i) => `n${i}`).join(", ")} } from "./evil.mjs";`,
+  "a 4100-character comment in the list": `import { a /*${"x".repeat(4100)}*/ } from "./evil.mjs";`,
+  "a named import": 'import { a } from "./evil.mjs";',
+  "a renamed re-export": 'export { a as b } from "./evil.mjs";',
+  "a namespace import": 'import * as n from "./evil.mjs";',
+  "a default and a namespace": 'import x, * as n from "./evil.mjs";',
+  "a namespace re-export": 'export * as n from "./evil.mjs";',
+  "an escaped name in the list": 'import { \\u0061 } from "./evil.mjs";',
+  "an escaped namespace name": 'import * as \\u006e from "./evil.mjs";',
+  "a string name, over lines": 'import {\n  "a b" as c,\n  d,\n} from "./evil.mjs";',
+};
+
+test("canary: every static import shape is followed, and nothing main's regex resolved is lost", () => {
+  for (const [what, src] of Object.entries(S1_PROBES)) {
+    const walked = walkImports(["d/a.mjs"], (r) => (r === "d/a.mjs" ? src : r === "d/evil.mjs" ? "" : null));
+    assert.ok(walked.modules.includes("d/evil.mjs"), `${what}: the walk did not follow it`);
+    for (const f of mainLocalImports("d/a.mjs", src)) assert.ok(localImports("d/a.mjs", src).includes(f), `${what}: main resolved ${f}`);
+  }
+  let files = 0;
+  let edges = 0;
+  for (const rel of ROOT.filter((r) => /\.m?js$/.test(r) && present(r))) {
+    const src = read(rel);
+    const head = localImports(rel, src);
+    const lost = mainLocalImports(rel, src).filter((f) => !head.includes(f));
+    assert.deepEqual(lost, [], `${rel}: main's regex resolved ${lost.join(", ")} and the walk does not`);
+    files += 1;
+    edges += head.length;
+  }
+  assert.ok(files > 50 && edges > 100, `parity read ${files} root files and ${edges} edges, which is reading nothing`);
+});
+
+test("canary: a statement the walk cannot read, a line break after eval, an unread file type and an unlisted builtin are findings", () => {
+  const cannot = (src, files = {}) =>
+    walkImports(["d/a.mjs"], (r) => (r === "d/a.mjs" ? src : Object.hasOwn(files, r) ? files[r] : null)).unfollowable;
+  // (S2) Automatic semicolon insertion: a line break after the word makes it a value.
+  assert.deepEqual(cannot("const F = Function\nawait F(s)();"), ["d/a.mjs line 1: Function…"]);
+  assert.deepEqual(cannot("const e = eval\nawait e(s);"), ["d/a.mjs line 1: eval…"]);
+  assert.deepEqual(cannot("const W = Worker\nnew W(p);"), ["d/a.mjs line 1: Worker…"]);
+  assert.deepEqual(cannot("const r = require\nr(p);"), ["d/a.mjs line 1: require…"]);
+  assert.deepEqual(cannot("// eval order and Function names\nexport {};"), []);
+  // (S2) Node runs TypeScript and WebAssembly; the walk reads neither.
+  for (const ext of [".ts", ".mts", ".cts", ".wasm"]) {
+    assert.deepEqual(cannot(`import "./b${ext}";`, { [`d/b${ext}`]: "" }), [`d/b${ext}: a file Node may run as code and this walk does not read`]);
+  }
+  assert.deepEqual(cannot('import pin from "./p.json" with { type: "json" };', { "d/p.json": "{}" }), []);
+  // (S2) Builtins: exactly what root code imports.
+  assert.deepEqual(BUILTINS, ["node:child_process", "node:crypto", "node:fs", "node:os", "node:path", "node:url", "node:util", "node:zlib"]);
+  assert.deepEqual(cannot(BUILTINS.map((b, i) => `import b${i} from "${b}";`).join("\n")), []);
+  assert.deepEqual(cannot('import { run } from "node:test";'), ['d/a.mjs line 1: import "node:test", a builtin root code does not use (BUILTINS)']);
+  // (S3) An identifier escape in code is named; in a string or a regex it is text.
+  assert.deepEqual(cannot("const x = \\u0065val;"), ["d/a.mjs line 1: an escape in code: \\u0065val;…"]);
+  assert.deepEqual(cannot('const s = "\\u0065"; const r = /\\d+/;'), []);
+  // An `import` in code that is no statement is a finding, not a skip.
+  assert.deepEqual(cannot("const o = { import: 1 };"), ["d/a.mjs line 1: import: 1 };…, a statement this walk cannot read"]);
 });

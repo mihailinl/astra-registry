@@ -42,6 +42,15 @@
 // Its cost is that a comment or string MENTIONING `import(name)`, `require(`
 // or "no import." is reported too: reword the text ("imports nothing"). A
 // raw-text hit is a finding even when both other readings drop it.
+//
+// WHAT A LEXICAL SCAN CANNOT SEE
+//
+// This walk reads spelling. It names `eval`, `Function`, `Worker`, `require`,
+// `createRequire`, `getBuiltinModule`, an escape in code, a builtin outside
+// BUILTINS and a file type it does not read; it cannot name a load reached by
+// computed access — `globalThis["ev" + "al"]`, `"".constructor.constructor`,
+// a builtin's method picked by a string. Those are beyond any lexical scan and
+// are left to the review of root diffs, which the owner acknowledges.
 
 import path from "node:path";
 
@@ -166,7 +175,9 @@ function kindsOf(src, regexLiterals) {
   return kinds;
 }
 
-const WORD = /[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*/uy;
+// A name, identifier escapes included (`\u0061`, `\u{61}`): a name the walk
+// cannot spell is still a name, so a clause never ends early at one.
+const WORD = /(?:[\p{ID_Start}$_]|\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\})(?:[\p{ID_Continue}$\u200c\u200d]|\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\})*/uy;
 const QUOTES = new Set(["'", '"', "`"]);
 
 /**
@@ -203,27 +214,37 @@ function loadsIn(src, kinds) {
     const value = src.slice(j + 1, k);
     return { value, end: k + 1, plain: !value.includes("\\") && !(q === "`" && value.includes("${")) };
   };
-  // The `{…}` of an import or export list at `j`: the index after its `}`, or -1 when it is not one.
-  const listEnd = (j) => {
-    for (let k = skip(j + 1); k < n && k < j + 4000; k = skip(k)) {
-      const c = src[k];
-      if (c === "}") return k + 1;
-      if (QUOTES.has(c)) { const lit = literalAt(k); if (!lit) return -1; k = lit.end; continue; }
-      if (c === ",") { k += 1; continue; }
-      const w = wordAt(k);
-      if (!w) return -1;
-      k += w.length;
-    }
-    return -1;
-  };
-  // After `from` at `j`: record its specifier.
-  const fromClause = (j, at) => {
-    if (wordAt(j) !== "from") return;
-    const lit = literalAt(skip(j + 4));
-    if (!lit) return;
+  // A specifier literal at `s`: a spec when Node reads it as written, else a finding.
+  const record = (lit, s, at) => {
     if (lit.plain) specs.push({ spec: lit.value, at });
-    else cannot.push({ what: `import ${src.slice(skip(j + 4), lit.end)}, an escaped specifier`, at });
+    else cannot.push({ what: `import ${src.slice(s, lit.end)}, an escaped specifier`, at });
   };
+  // The clause of an import or export statement from `j`: names, `{ } , *`
+  // and string names, in any number and any layout, up to `from` and its
+  // literal. True when it recorded the specifier; false when the tokens stop
+  // being a clause first (prose, or `export const …`). Bounded by the input.
+  const clause = (j, at) => {
+    for (j = skip(j); j < n; j = skip(j)) {
+      const c = src[j];
+      if (c === "{" || c === "}" || c === "," || c === "*") { j += 1; continue; }
+      if (QUOTES.has(c)) {
+        const lit = literalAt(j);
+        if (!lit) return false;
+        j = lit.end;
+        continue;
+      }
+      const w = wordAt(j);
+      if (!w) return false;
+      j += w.length;
+      if (w === "from") {
+        const s = skip(j);
+        const lit = literalAt(s);
+        if (lit) { record(lit, s, at); return true; }
+      }
+    }
+    return false;
+  };
+  const snippet = (from, len) => src.slice(from).match(new RegExp(`^[^\\n\\r\\u2028\\u2029]{0,${len}}`))[0].trimEnd();
 
   for (const m of src.matchAll(/\b(?:import|export|require|createRequire|getBuiltinModule|eval|Function|Worker)\b/g)) {
     const at = m.index;
@@ -234,13 +255,13 @@ function loadsIn(src, kinds) {
     if (word === "eval" || word === "Function" || word === "Worker") {
       // Code built at run time (`eval(s)`, `new Function(s)`, `Function(s)`) or
       // run in a thread (`new Worker(path)`) loads whatever it names, and the
-      // walk cannot read it. The gate is the raw reading's: a name or the end
-      // after the word is prose; anything else (`(`, `.call`, `;`) is code.
+      // walk cannot read it. A name after the word, on the same line, is
+      // prose; anything else is code — `(`, `.call`, `;`, and a line break,
+      // where automatic semicolon insertion makes `Function\nawait F(s)` two
+      // statements and the word a value.
       let w = at + word.length;
-      while (w < n && /\s/.test(src[w])) w += 1;
-      if (w < n && !/[\p{ID_Start}$_]/u.test(src[w])) {
-        cannot.push({ what: `${word}${src.slice(at + word.length).match(/^[^\n\r\u2028\u2029]{0,20}/)[0].trimEnd()}…`, at });
-      }
+      while (w < n && (src[w] === " " || src[w] === "\t")) w += 1;
+      if (w < n && !/[\p{ID_Start}$_]/u.test(src[w])) cannot.push({ what: `${word}${snippet(at + word.length, 20)}…`, at });
       continue;
     }
     if (!kinds && (word === "import" || word === "require")) {
@@ -251,7 +272,7 @@ function loadsIn(src, kinds) {
       // (`if (c) /'/.test(s); await import/**/(p); /'/`), and `require` that is
       // not prose is a value or a call this walk does not follow.
       let w = at + word.length;
-      while (w < n && /\s/.test(src[w])) w += 1;
+      while (w < n && /\s/.test(src[w]) && (word === "import" || !isLineEnd(src[w]))) w += 1;
       const c = src[w];
       if (word === "import" && c === "(") {
         let a = w + 1;
@@ -266,7 +287,7 @@ function loadsIn(src, kinds) {
       const statementOrProse = c === undefined || c === "{" || c === "*" || QUOTES.has(c) || /[\p{ID_Start}$_]/u.test(c) ||
         (word === "import" && /^\.\s*meta\b/.test(src.slice(w, w + 12)));
       if (!statementOrProse) {
-        cannot.push({ what: `${word}${src.slice(at + word.length).match(/^[^\n\r\u2028\u2029]{0,30}/)[0].trimEnd()}…`, at });
+        cannot.push({ what: `${word}${snippet(at + word.length, 30)}…`, at });
         continue;
       }
       if (word === "require") continue;
@@ -288,48 +309,37 @@ function loadsIn(src, kinds) {
     }
     if (word === "import" && QUOTES.has(src[j])) {
       const lit = literalAt(j);
-      if (lit?.plain) specs.push({ spec: lit.value, at });
-      else if (lit) cannot.push({ what: `import ${src.slice(j, lit.end)}, an escaped specifier`, at });
+      if (lit) record(lit, j, at);
+      else if (kinds) cannot.push({ what: `import${snippet(at + 6, 30)}…, a statement this walk cannot read`, at });
       continue;
     }
-    if (src[j] === "*") {
-      // `import * as ns from` / `export * from` / `export * as ns from` / `export * as "name" from`
-      j = skip(j + 1);
-      if (wordAt(j) === "as") {
-        j = skip(j + 2);
-        const lit = literalAt(j);
-        const w = lit ? null : wordAt(j);
-        if (!lit && !w) continue;
-        j = skip(lit ? lit.end : j + w.length);
-      }
-      fromClause(j, at);
-      continue;
-    }
+    if (word === "import" && src[j] === "." && wordAt(skip(j + 1)) === "meta") continue;
     if (word === "import") {
-      // `import x from`, `import x, {…} from`, `import x, * as ns from`
-      const w = wordAt(j);
-      if (w) {
-        j = skip(j + w.length);
-        if (src[j] !== ",") { fromClause(j, at); continue; }
-        j = skip(j + 1);
-        if (src[j] === "*") {
-          j = skip(j + 1);
-          if (wordAt(j) !== "as") continue;
-          j = skip(j + 2);
-          const ns = wordAt(j);
-          if (!ns) continue;
-          fromClause(skip(j + ns.length), at);
-          continue;
-        }
-      }
+      // Every other `import` in code is a statement, and every statement ends
+      // in a specifier: one this walk cannot read is a finding, never a skip.
+      // In the raw reading the word may be prose, and a clause that stops is.
+      if (!clause(j, at) && kinds) cannot.push({ what: `import${snippet(at + 6, 30)}…, a statement this walk cannot read`, at });
+      continue;
     }
-    if (src[j] === "{") {
-      const end = listEnd(j);
-      if (end > 0) fromClause(skip(end), at);
+    // `export * from`, `export * as n from`, `export {…} from`; `export {…}`
+    // alone and `export const …` load nothing.
+    if (src[j] === "*") {
+      if (!clause(j, at) && kinds) cannot.push({ what: `export${snippet(at + 6, 30)}…, a statement this walk cannot read`, at });
+    } else if (src[j] === "{") {
+      clause(j, at);
     }
   }
   return { specs, cannot };
 }
+
+/**
+ * The `node:` builtins root code imports, and so the walk accepts: what the
+ * root's closure imported on 2026-12-18. Any other builtin is a finding — some
+ * load modules by name (`node:test`'s `run({ files })`, `node:module`), and a
+ * new one is a reviewed edit here rather than a silent pass.
+ */
+export const BUILTINS = Object.freeze(["node:child_process", "node:crypto", "node:fs", "node:os", "node:path", "node:url",
+  "node:util", "node:zlib"]);
 
 /** The three readings, by name: what each takes for code. */
 const READINGS = {
@@ -356,8 +366,16 @@ export function loadsByReading(src) {
 function readings(src) {
   const specs = new Map();
   const cannot = new Map();
-  for (const kindsFor of Object.values(READINGS)) {
-    const found = loadsIn(src, kindsFor(src));
+  for (const [name, kindsFor] of Object.entries(READINGS)) {
+    const kinds = kindsFor(src);
+    const found = loadsIn(src, kinds);
+    // A backslash in code is an identifier escape (`\u0065val`): a name this
+    // scan would have to decode to recognise. None is needed; each is named.
+    if (name === "tokenised") {
+      for (let k = src.indexOf("\\"); k >= 0; k = src.indexOf("\\", k + 1)) {
+        if (kinds[k] === CODE) found.cannot.push({ what: `an escape in code: ${src.slice(k, k + 12).trimEnd()}…`, at: k });
+      }
+    }
     for (const s of found.specs) if (!specs.has(`${s.at} ${s.spec}`)) specs.set(`${s.at} ${s.spec}`, s);
     // One finding per place: the first reading to describe it names it.
     for (const c of found.cannot) if (!cannot.has(c.at)) cannot.set(c.at, c);
@@ -374,6 +392,8 @@ function readings(src) {
       cannot.set(s.at, { what: `import "${s.spec}", whose createRequire and register load what this walk cannot see`, at: s.at });
     } else if (/^(?:node:)?(?:vm|worker_threads)$/.test(s.spec)) {
       cannot.set(s.at, { what: `import "${s.spec}", which runs code this walk cannot see`, at: s.at });
+    } else if (s.spec.startsWith("node:") && !BUILTINS.includes(s.spec)) {
+      cannot.set(s.at, { what: `import "${s.spec}", a builtin root code does not use (BUILTINS)`, at: s.at });
     } else if (!/^(?:\.\.?\/|node:)/.test(s.spec)) {
       cannot.set(s.at, { what: `import "${s.spec}", not a file of this repository or a node: builtin`, at: s.at });
     }
@@ -401,14 +421,14 @@ function localFiles(rel, specs) {
 
 /**
  * The loads in `src` this walk cannot follow, each as `line N: <what>`: an
- * `import(` whose argument is not one literal string, a specifier written with
- * an escape, `require` used as code, `createRequire`, `getBuiltinModule`
- * (which hands out `node:module` by a string), and a specifier that is not
- * relative or a `node:` builtin, or is `node:module`, `node:vm` or
- * `node:worker_threads`; and `eval`, `Function` and `Worker` used as code.
- * A closure that
- * passed over one of them would call a module outside the root rooted, so a
- * caller that holds a closure to a list fails on any (contract 6.48.0's
+ * `import(` whose argument is not one literal string, an `import` statement
+ * it cannot read, a specifier written with an escape, `require` used as code,
+ * `createRequire`, `getBuiltinModule`, a specifier that is not relative or one
+ * of BUILTINS (so `node:module`, `node:vm`, `node:worker_threads` and
+ * `node:test` among them), `eval`, `Function` and `Worker` used as code, and
+ * an identifier escape in code. A closure that passed over one of them would
+ * call a module outside the root rooted, so a caller that holds a closure to
+ * a list fails on any (contract 6.48.0's
  * review, F3). Found in any of the three readings, raw text included.
  */
 export function unfollowableLoads(src) {
@@ -435,7 +455,12 @@ export function importClosure(entries, read) {
     seen.add(rel);
     const src = read(rel);
     if (src === null || src === undefined) { missing.push(rel); continue; }
-    if (!/\.(?:mjs|js|cjs)$/.test(rel)) continue;
+    if (/\.json$/.test(rel)) continue;
+    if (!/\.(?:mjs|js|cjs)$/.test(rel)) {
+      // Node runs `.ts`, `.mts`, `.cts` and `.wasm` too, and this walk reads none of them.
+      unfollowable.push(`${rel}: a file Node may run as code and this walk does not read`);
+      continue;
+    }
     const { specs, cannot } = readings(src);
     queue.push(...localFiles(rel, specs));
     for (const what of described(src, cannot)) unfollowable.push(`${rel} ${what}`);
