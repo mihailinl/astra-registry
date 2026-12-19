@@ -46,11 +46,20 @@
 // WHAT A LEXICAL SCAN CANNOT SEE
 //
 // This walk reads spelling. It names `eval`, `Function`, `Worker`, `require`,
-// `createRequire`, `getBuiltinModule`, an escape in code, a builtin outside
-// BUILTINS and a file type it does not read; it cannot name a load reached by
-// computed access — `globalThis["ev" + "al"]`, `"".constructor.constructor`,
-// a builtin's method picked by a string. Those are beyond any lexical scan and
-// are left to the review of root diffs, which the owner acknowledges.
+// `createRequire`, `getBuiltinModule`, an escape in code, any of those names
+// written with escapes (decoded, `\u{…}` at any length), a builtin outside
+// BUILTINS, a file type it does not read, and the computed access it can
+// spell: the global object indexed (`globalThis[…]`, `global[…]`, `self[…]`),
+// `.constructor.constructor` and `.constructor(…)`, `Reflect.apply/construct/
+// get`, `process.binding/dlopen`, `module.require` and `import.meta.resolve`.
+//
+// Still beyond a lexical scan: access through an alias (`const g = globalThis;
+// g[k]`, `const R = Reflect; R.apply(…)`), a constructor reached without the
+// word (`Object.getPrototypeOf(f)` then a property read by a computed key), a
+// builtin's method picked by a string from an allowed module (`fs[k]`), and a
+// child process started with a computed command. Since contract 6.54.0 a root
+// diff without key files can be acknowledged on an agent stamp, so these rest
+// on that review; the walk narrows what it must catch, it does not replace it.
 
 import path from "node:path";
 
@@ -179,6 +188,40 @@ function kindsOf(src, regexLiterals) {
 // cannot spell is still a name, so a clause never ends early at one.
 const WORD = /(?:[\p{ID_Start}$_]|\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\})(?:[\p{ID_Continue}$\u200c\u200d]|\\u[0-9a-fA-F]{4}|\\u\{[0-9a-fA-F]+\})*/uy;
 const QUOTES = new Set(["'", '"', "`"]);
+const WORD_ANYWHERE = new RegExp(WORD.source, "gu");
+
+/**
+ * A name with its escapes decoded: `\uXXXX`, and `\u{…}` with ANY number of
+ * hex digits, since JavaScript allows leading zeros without limit
+ * (`ev\u{0000000061}l` is `eval`). A code point past U+10FFFF is not a name
+ * and decodes to U+FFFD.
+ */
+export function decodeName(word) {
+  return word.replace(/\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})/g, (_, braced, four) => {
+    const hex = (braced ?? four).replace(/^0+(?=[0-9a-fA-F])/, "");
+    return hex.length > 6 || parseInt(hex, 16) > 0x10ffff ? "\uFFFD" : String.fromCodePoint(parseInt(hex, 16));
+  });
+}
+
+/** Names the walk refuses to see written with an escape, in any reading, raw text included. */
+const WATCHED = new Set(["import", "export", "require", "createRequire", "getBuiltinModule", "eval", "Function", "Worker",
+  "globalThis", "global", "self", "constructor", "Reflect", "process", "module"]);
+
+// Computed access a lexical scan can still name, in the raw reading, with
+// whitespace and comments allowed between the tokens (`_` below is that gap).
+const GAP = String.raw`(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n\r\u2028\u2029]*)*`;
+const DOT = String.raw`(?:\?\.|\.)`;
+const computed = (source) => new RegExp(source.replaceAll("_", GAP), "g");
+const COMPUTED = [
+  [computed(String.raw`\b(?:globalThis|global|self)\b_(?:\?\._)?\[`), "the global object indexed by a computed name"],
+  [computed(String.raw`\bconstructor\b(?:["'\x60]_\])?_(?:${DOT}_constructor\b|(?:\?\._)?\[_["'\x60]constructor["'\x60])`),
+    "a constructor's constructor, which is Function"],
+  [computed(String.raw`\.\s*constructor\b_\(`), "a constructor called by name, which for a function is Function"],
+  [computed(String.raw`\bReflect\b_${DOT}_(?:apply|construct|get)\b`), "Reflect calling, constructing or reading by a value"],
+  [computed(String.raw`\bprocess\b_${DOT}_(?:binding|dlopen)\b`), "a native binding or addon"],
+  [computed(String.raw`\bmodule\b_${DOT}_require\b`), "module.require"],
+  [computed(String.raw`\bimport\b_\._meta\b_${DOT}_resolve\b`), "import.meta.resolve, a specifier made at run time"],
+];
 
 /**
  * The loads one reading of `src` finds. `kinds` is null for the raw reading,
@@ -327,6 +370,18 @@ function loadsIn(src, kinds) {
       if (!clause(j, at) && kinds) cannot.push({ what: `export${snippet(at + 6, 30)}…, a statement this walk cannot read`, at });
     } else if (src[j] === "{") {
       clause(j, at);
+    }
+  }
+  if (!kinds) {
+    // Escaped names: the raw text decoded, so `ev\u{0000000061}l(c)` on a line
+    // whose `/'/` blanks it for both code readings is still `eval`.
+    for (const m of src.matchAll(WORD_ANYWHERE)) {
+      if (!m[0].includes("\\")) continue;
+      const name = decodeName(m[0]);
+      if (WATCHED.has(name)) cannot.push({ what: `${name}, written ${m[0].slice(0, 40)}`, at: m.index });
+    }
+    for (const [re, what] of COMPUTED) {
+      for (const m of src.matchAll(re)) cannot.push({ what: `${what}: ${snippet(m.index, 30)}…`, at: m.index });
     }
   }
   return { specs, cannot };

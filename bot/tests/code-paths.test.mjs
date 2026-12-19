@@ -1743,3 +1743,36 @@ test("canary: a statement the walk cannot read, a line break after eval, an unre
   // An `import` in code that is no statement is a finding, not a skip.
   assert.deepEqual(cannot("const o = { import: 1 };"), ["d/a.mjs line 1: import: 1 };…, a statement this walk cannot read"]);
 });
+
+// The plugins service's review: a `\u{…}` escape takes any number of leading
+// zeros, so a cap on its length let `ev\u{0000000061}l` through on a line whose
+// `/'/` blanks it for both code readings; and computed access the raw text can
+// still spell is named rather than left wholly to the review of root diffs.
+test("canary: escaped names decode at any length, and spelled computed access is a finding", () => {
+  const cannot = (src) => walkImports(["d/a.mjs"], (r) => (r === "d/a.mjs" ? src : null)).unfollowable;
+  assert.deepEqual(cannot("if (x) /'/.test(s); ev\\u{0000000061}l(c); const z = /'/;"),
+    ["d/a.mjs line 1: eval, written ev\\u{0000000061}l"]);
+  assert.deepEqual(loadsByReading("if (x) /'/.test(s); ev\\u{0000000061}l(c); const z = /'/;").tokenised.unfollowable, []);
+  assert.deepEqual(cannot("const q = 1; if (x) /'/.test(s); r\\u0065quire; /'/;"), ["d/a.mjs line 1: require, written r\\u0065quire"]);
+  const spelled = {
+    "globalThis /*x*/ [k]": "the global object indexed by a computed name",
+    "global?.[k]": "the global object indexed by a computed name",
+    "self['ev' + 'al']": "the global object indexed by a computed name",
+    '""["constructor"]["constructor"]': "a constructor's constructor, which is Function",
+    "x.constructor // why\n  .constructor": "a constructor's constructor, which is Function",
+    "(async () => {}).constructor(code)": "a constructor called by name, which for a function is Function",
+    "Reflect.apply(f, t, a)": "Reflect calling, constructing or reading by a value",
+    "Reflect /**/ . construct(C, a)": "Reflect calling, constructing or reading by a value",
+    "Reflect.get(o, k)": "Reflect calling, constructing or reading by a value",
+    "process.binding('fs')": "a native binding or addon",
+    "process?.dlopen(m, f)": "a native binding or addon",
+    "module.require('x')": "module.require",
+    "const u = import.meta.resolve('./x.mjs')": "import.meta.resolve, a specifier made at run time",
+  };
+  for (const [src, what] of Object.entries(spelled)) {
+    assert.ok(cannot(src).some((f) => f.includes(what)), `${src}: ${JSON.stringify(cannot(src))}`);
+  }
+  // What root code writes today stays clean: a class constructor, a global
+  // read by name, prose about self-hosted runners.
+  assert.deepEqual(cannot("class A { constructor(m) { this.f = globalThis.fetch; } }\n// a self-hosted runner, a global setting\nexport {};"), []);
+});
