@@ -34,10 +34,14 @@
 // raw, every character code. Each reading scans the same grammar — `import`,
 // `export … from`, `require`, `createRequire` — and the walk takes the union:
 // a load hidden from one reading is found by another. The raw reading is the
-// one nothing hides from (a keyword cannot be escaped, and comments between a
-// keyword and its parenthesis are skipped), and its cost is that a comment or
-// string MENTIONING `import(name)` or `require(` is reported too: reword the
-// text. A raw-text hit is a finding even when both other readings drop it.
+// one nothing hides from: a keyword cannot be escaped, and after `import` or
+// `require` and whitespace it accepts only a name, `{`, `*`, a quote, `.meta`
+// or exactly `(` one plain literal `)` — the plugins service's rule, so the two
+// agree. A comment right after the keyword is a finding, because that is how
+// `if (c) /'/.test(s); await import/**/(p); /'/` beats the other two readings.
+// Its cost is that a comment or string MENTIONING `import(name)`, `require(`
+// or "no import." is reported too: reword the text ("imports nothing"). A
+// raw-text hit is a finding even when both other readings drop it.
 
 import path from "node:path";
 
@@ -227,6 +231,34 @@ function loadsIn(src, kinds) {
     const word = m[0];
     let j = skip(at + word.length);
     if (word === "createRequire") { cannot.push({ what: "createRequire", at }); continue; }
+    if (!kinds && (word === "import" || word === "require")) {
+      // The raw reading's gate, the plugins service's own: after the keyword and
+      // its whitespace comes a name, `{`, `*`, a quote or `.meta` (a statement,
+      // or prose), or exactly `(` one plain literal `)`. Anything else is a
+      // finding: a comment there is how a load hides from the other readings
+      // (`if (c) /'/.test(s); await import/**/(p); /'/`), and `require` that is
+      // not prose is a value or a call this walk does not follow.
+      let w = at + word.length;
+      while (w < n && /\s/.test(src[w])) w += 1;
+      const c = src[w];
+      if (word === "import" && c === "(") {
+        let a = w + 1;
+        while (a < n && /\s/.test(src[a])) a += 1;
+        const lit = literalAt(a);
+        let e = lit ? lit.end : n;
+        while (e < n && /\s/.test(src[e])) e += 1;
+        if (lit?.plain && src[e] === ")") specs.push({ spec: lit.value, at });
+        else cannot.push({ what: `import(${src.slice(a).match(/^[^)\n\r\u2028\u2029]{0,30}/)[0].trim()}…)`, at });
+        continue;
+      }
+      const statementOrProse = c === undefined || c === "{" || c === "*" || QUOTES.has(c) || /[\p{ID_Start}$_]/u.test(c) ||
+        (word === "import" && /^\.\s*meta\b/.test(src.slice(w, w + 12)));
+      if (!statementOrProse) {
+        cannot.push({ what: `${word}${src.slice(at + word.length).match(/^[^\n\r\u2028\u2029]{0,30}/)[0].trimEnd()}…`, at });
+        continue;
+      }
+      if (word === "require") continue;
+    }
     if (word === "require") {
       // `require(`, `require?.(`, `(require)`, `r = require;` — anything but prose ("require that …").
       if (j < n && !isWordChar(src[j]) && !QUOTES.has(src[j])) cannot.push({ what: "require", at });
@@ -315,7 +347,8 @@ function readings(src) {
   for (const kindsFor of Object.values(READINGS)) {
     const found = loadsIn(src, kindsFor(src));
     for (const s of found.specs) if (!specs.has(`${s.at} ${s.spec}`)) specs.set(`${s.at} ${s.spec}`, s);
-    for (const c of found.cannot) if (!cannot.has(`${c.at} ${c.what}`)) cannot.set(`${c.at} ${c.what}`, c);
+    // One finding per place: the first reading to describe it names it.
+    for (const c of found.cannot) if (!cannot.has(c.at)) cannot.set(c.at, c);
   }
   const byAt = (a, b) => a.at - b.at;
   return { specs: [...specs.values()].sort(byAt), cannot: [...cannot.values()].sort(byAt) };

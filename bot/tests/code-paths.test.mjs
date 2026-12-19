@@ -1563,7 +1563,7 @@ test("canary: a new import into the signer is red until it is rooted", () => {
   // The raw text is one of the readings, so a comment or a string that names a
   // load is reported as one: the text is reworded, the rule is not weakened.
   assert.deepEqual(cannot('// import(name) and require( in a comment\nconst s = "import(x) require(";'),
-    ["a.mjs line 1: import(name…)", "a.mjs line 1: require", "a.mjs line 2: import(x…)", "a.mjs line 2: require"]);
+    ["a.mjs line 1: import(name…)", "a.mjs line 1: require( in a comment…", "a.mjs line 2: import(x…)", 'a.mjs line 2: require(";…']);
 });
 
 // minice #1301: the walk read code through a stripper that an author could
@@ -1588,9 +1588,20 @@ test("canary: a comment ends at every JS line terminator, and a regex literal ca
   // The heuristic's own blind spot: a regex after `)` reads as a division, so
   // both stripped readings lose what follows; the raw text still has it, with
   // a comment between the keyword and its parenthesis.
-  assert.deepEqual(cannot("if (c) /'/.test(s); await import/**/(p); /'/;"), ["d/a.mjs line 1: import(p…)"]);
+  assert.deepEqual(cannot("if (c) /'/.test(s); await import/**/(p); /'/;"), ["d/a.mjs line 1: import/**/(p); /'/;…"]);
   const paren = walk("if (c) /'/.test(s); await import/**/(\"./x.mjs\"); /'/;", { "d/x.mjs": "" });
-  assert.deepEqual(paren.modules, ["d/a.mjs", "d/x.mjs"]);
+  assert.deepEqual(paren.unfollowable, ["d/a.mjs line 1: import/**/(\"./x.mjs\"); /'/;…"]);
+  // The plugins service's probe against the union: each reading alone is
+  // beaten (raw by the comment, the tokenised one by the regex after `)`, the
+  // other by the quote in it), so the raw reading refuses what follows a
+  // keyword unless it is a statement, prose, or exactly `(` one literal `)`.
+  const probe = 'const p = "./evil.mjs";\nif (true) /\'/.test("a");\nawait import/**/(p);\nconst z = /\'/;\n';
+  assert.deepEqual(loadsByReading(probe).raw.unfollowable, ["line 3: import/**/(p);…"]);
+  assert.equal(cannot(probe).length, 1);
+  assert.deepEqual(loadsByReading('if (true) /\'/.test("a"); await import/**/(p); const z = /\'/;').tokenised.unfollowable, []);
+  assert.deepEqual(cannot('await import /*x*/ ("./a.mjs");'), ['d/a.mjs line 1: import /*x*/ ("./a.mjs");…']);
+  assert.deepEqual(cannot("const r = require;\nconst s = require?.(name);"), ["d/a.mjs line 1: require", "d/a.mjs line 2: require"]);
+  assert.deepEqual(cannot("const u = import.meta.url;\n// we import the key, and require that it holds\nexport {};"), []);
   // Division is not a regex literal, and a load after it is seen.
   assert.deepEqual(cannot("const q = a / b / c; await import(name); const z = (d) / e;"), ["d/a.mjs line 1: import(name…)"]);
   // A template's substitution is code.
