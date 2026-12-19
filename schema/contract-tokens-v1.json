@@ -1,6 +1,6 @@
 {
-  "contract_version": "6.48.0",
-  "source_commit": "ebfd100351ea5fcd97a9ceb2e65da0eec7e4983d",
+  "contract_version": "6.54.0",
+  "source_commit": "9f94d9673e9e982900aff7ae9c80c9fbb9192092",
   "source_file": "astra-plugins-ops dev/server-registry-contract.md",
   "generated_by": "astra-plugins-ops tools/contract-tokens.mjs (registry plan RC-R2-1)",
   "readme": [
@@ -835,7 +835,8 @@
         "notice.moderated",
         "notice.binding",
         "notice.sign_in",
-        "notice.sanction"
+        "notice.sanction",
+        "notice.withheld"
       ],
       "rows": [
         {
@@ -882,6 +883,11 @@
           "kind": "notice.sanction",
           "on": "a repeat-infringer block takes effect, or is lifted (MOD-17; since 6.31.0)",
           "to": "the blocked account"
+        },
+        {
+          "kind": "notice.withheld",
+          "on": "a `main` commit adds an episode to a listing's withheld record (B.4; MOD-60; since 6.52.0)",
+          "to": "bound account; MOD-37 for a listing with none"
         }
       ],
       "emitter": [
@@ -5599,6 +5605,47 @@
       ],
       "members_recorded": true,
       "schema_path": "schema/version-v1.json",
+      "emitter": [
+        "registry"
+      ],
+      "acceptor": [
+        "service"
+      ],
+      "source": "B.4, the members other parties read",
+      "requirements": [
+        "SCOPE-3",
+        "SCOPE-7",
+        "SCOPE-8"
+      ]
+    },
+    {
+      "id": "schema:astra.registry.withheld/1",
+      "kind": "schema",
+      "name": "astra.registry.withheld/1",
+      "state": "live",
+      "members": [
+        {
+          "name": "plugin_id",
+          "required": true
+        },
+        {
+          "name": "episodes.at",
+          "required": true
+        },
+        {
+          "name": "episodes.versions",
+          "required": true
+        },
+        {
+          "name": "episodes.notice.en",
+          "required": true
+        },
+        {
+          "name": "episodes.notice.ru",
+          "required": true
+        }
+      ],
+      "members_recorded": true,
       "emitter": [
         "registry"
       ],
