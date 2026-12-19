@@ -1,0 +1,34 @@
+{
+  "$comment": "Derived from FluffyTaill/astra-anim-studio@v1.5.0. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "anim-studio",
+  "version": "1.5.0",
+  "published_at": "2026-12-19T09:03:08Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "FluffyTaill/astra-anim-studio",
+    "tag": "v1.5.0",
+    "commit": "48add6f850b43ec0b72fccf1f196e4f42f74e8e3"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.5.0/anim-studio-1.5.0-noarch.astraplugin",
+      "filename": "anim-studio-1.5.0-noarch.astraplugin",
+      "sha256": "0e63bf5b9a37775d03cf6de4a1b5520c2a8840d65e94162b33e2b8a8a33067a2",
+      "size": 673765
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "triggers",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "fire_trigger": {
+      "reason": "Plays her morning stretch, wave, yawn, walks and peeks and says her phrases through the two Astra commands the plugin page creates."
+    }
+  }
+}

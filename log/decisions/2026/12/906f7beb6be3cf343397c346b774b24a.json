@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:0e63bf5b9a37775d03cf6de4a1b5520c2a8840d65e94162b33e2b8a8a33067a2"
+  ],
+  "commit": "48add6f850b43ec0b72fccf1f196e4f42f74e8e3",
+  "decided_at": "2026-12-19T09:05:54Z",
+  "decision_id": "906f7beb6be3cf343397c346b774b24a",
+  "fingerprint": "e72881405f0438ff",
+  "plugin_id": "anim-studio",
+  "reasons": [
+    "P_PUBLISHED"
+  ],
+  "repo": "FluffyTaill/astra-anim-studio",
+  "repository_id": "1432942738",
+  "repository_owner_id": "195410205",
+  "run": "50468488348/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "c6c29711-b017-4e94-b2e9-fdf48fced641",
+  "tag": "v1.5.0",
+  "trigger": "ci",
+  "version": "1.5.0"
+}
