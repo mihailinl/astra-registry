@@ -68,7 +68,7 @@ import { INDEX_SCHEMA } from "../bot/lib/sign.mjs";
 import { ICON_FORMATS, MAX_README_BYTES, iconDataUri } from "../bot/lib/assets.mjs";
 import { FLOOR_READS_README_FILE, applyReadmeRule } from "./lib/index-budget.mjs";
 import { iconAsset, readmeAsset } from "./lib/catalogue-assets.mjs";
-import { FLAT_PROJECTION_KEYS } from "./lib/platform.mjs";
+import { flatDownloads } from "./lib/signed-shape.mjs";
 import { readWithheld, withheldPath, withheldVersions } from "./lib/withheld.mjs";
 
 const BANNER =
@@ -79,14 +79,16 @@ const BANNER =
   "Only the `signed` member is covered by the signatures below; nothing outside it is " +
   "authenticated and nothing may be read out of it.";
 
-// The keys `flatDownloads` writes a `noarch` artifact under "so no client has
-// to learn the word": FLAT_PROJECTION_KEYS (tools/lib/platform.mjs), the hosts
-// a flat-field daemon runs on. Not every supported key: a host added since
-// (`macos-arm64`) has only daemons that read `releases[]` and fall back to
-// `noarch` themselves, so writing it here would only move the catalogue at an
-// unchanged serial (TRUST-28). `tools/selftest/validation.mjs` asks the built
-// index which keys it wrote.
-const PLATFORM_KEYS_FOR_NOARCH = FLAT_PROJECTION_KEYS;
+// `flatDownloads`, the flat compatibility projection, lives in
+// tools/lib/signed-shape.mjs since registry #552: root's TRUST-51 re-check
+// derives an entry's newest-release members with it too, so the generator,
+// the restore and root spell it once. A `noarch` artifact goes under
+// NOARCH_FLAT_KEYS there, which a suite holds equal to FLAT_PROJECTION_KEYS
+// (tools/lib/platform.mjs): the hosts a flat-field daemon runs on, not every
+// supported key, so adding a host does not move the catalogue at an unchanged
+// serial (TRUST-28). `tools/selftest/validation.mjs` asks the built index which
+// keys it wrote.
+export { flatDownloads };
 
 /**
  * The pathspec the catalogue's serial is counted over — `git rev-list --count
@@ -235,34 +237,6 @@ function releaseRecord(doc) {
     },
     artifacts,
   };
-}
-
-/**
- * The compatibility projection. Deliberately refuses to emit a download URL for
- * anything it cannot pin by digest: a client that only understands the flat
- * fields has no way to verify what it downloads, so the only safe thing to hand
- * it is nothing at all.
- */
-export function flatDownloads(latest) {
-  const installable =
-    latest.staging !== true &&
-    Object.values(latest.artifacts).every((a) => typeof a.sha256 === "string" && typeof a.size === "number");
-  if (!installable) return { download_url: "", platform_downloads: {} };
-
-  const platform_downloads = {};
-  let download_url = "";
-  for (const [key, art] of Object.entries(latest.artifacts)) {
-    if (key === "noarch") {
-      // §5.2: one artifact for every host. Write it under every supported key
-      // so no client has to learn the word "noarch".
-      download_url = art.url;
-      platform_downloads.noarch = art.url;
-      for (const k of PLATFORM_KEYS_FOR_NOARCH) platform_downloads[k] = art.url;
-    } else {
-      platform_downloads[key] = art.url;
-    }
-  }
-  return { download_url, platform_downloads };
 }
 
 /**

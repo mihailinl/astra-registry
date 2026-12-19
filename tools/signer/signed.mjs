@@ -57,7 +57,7 @@ import { ijsonProblems, stableStringify } from "../lib/canonical.mjs";
 import {
   ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, ASSET_PATH_RE, ICON_ASSET_MAX_BYTES, ICON_MEDIA_OF_EXTENSION, README_ASSET_MAX_BYTES,
   REVOCATIONS_BANNER, REVOCATIONS_SOURCE_DIR, SERIAL_FLAGS,
-  SERIAL_PATHSPEC, revocationsShapeProblem,
+  SERIAL_PATHSPEC, mayServeInPlace, newestMembersProblem, revocationsShapeProblem,
 } from "../lib/signed-shape.mjs";
 import { INDEX_SCHEMA, REVOCATIONS_SCHEMA, TRUST_SCHEMA, verifyEnvelope } from "../../bot/lib/sign.mjs";
 import { blobAt, blobRawAt, gitMaybe, revCount } from "./git.mjs";
@@ -1116,7 +1116,9 @@ export function catalogueAssetProblem(candidate, assets) {
  * (a serial the artifact chose could lock clients out of later catalogues);
  * SERVE-36's floor; and TRUST-28's equal-serial rule. The prepare job asked
  * the last two already (`catalogueGate`, plan.mjs); they are asked again here
- * because the answer that counts is the one made where the key is.
+ * because the answer that counts is the one made where the key is. Then
+ * TRUST-51 (`servedRecordProblem`). `head` is the head as fetched, with its
+ * verdict (`withHeadVerdict`); the floors read only a verified one.
  */
 export function rootCatalogueGate({ prepared, serial, head }) {
   if (!prepared.ok) return { ...prepared, serial };
@@ -1141,54 +1143,61 @@ export function rootCatalogueGate({ prepared, serial, head }) {
       stableStringify(pluginsWithoutPublisher(prepared.candidate)) !== stableStringify(pluginsWithoutPublisher(headDoc))) {
     return fail(`the prepared catalogue differs from \`signed\`'s head at the same serial ${serial} (TRUST-28)`);
   }
-  const redigested = servedDigestProblem(prepared.candidate, headDoc);
-  if (redigested) return fail(redigested);
+  const reserved = servedRecordProblem(prepared.candidate, head);
+  if (reserved) return fail(reserved);
   return { ...prepared, serial };
 }
 
 /**
- * A release record's digests as one comparable string: its `artifacts`'
- * `<platform>:<sha256>`, sorted. The spelling tools/lib/served-restore.mjs's
- * `digestKey(artifactDigests(r))` uses, written again here because that module
- * is not root code; bot/tests/signer-split.test.mjs holds the two equal.
+ * TRUST-51 asked again where the key is (#555's review, and #552's): for
+ * every (id, version) both `signed`'s head and the prepared catalogue list,
+ * the prepared release record may stand in the served one's place
+ * (`mayServeInPlace`, tools/lib/signed-shape.mjs: the whole record but its
+ * `review` mark), and an entry whose newest release is one of them carries
+ * the members that release derives (`newestMembersProblem`), or the
+ * catalogue is refused and carried. The prepare job restores the head's
+ * record where `main` re-cut a listed version (`servedBytesProblems`,
+ * plan.mjs) by the same predicate; this is the check that a prepare job which
+ * did not, or could not, never gets another record signed under a served
+ * version. A head that is present and does not verify refuses the catalogue:
+ * there is nothing this job could compare against, and anyone can
+ * fast-forward `signed`. Null when every shared version agrees, or when there
+ * is no head at all.
  */
-export function releaseDigestKey(release) {
-  const artifacts = release?.artifacts ?? {};
-  const isObj = artifacts !== null && typeof artifacts === "object" && !Array.isArray(artifacts);
-  return JSON.stringify(Object.keys(isObj ? artifacts : {}).sort().map((k) => `${k}:${artifacts[k]?.sha256 ?? ""}`));
-}
-
-/**
- * TRUST-51 asked again where the key is (#555's review): for every (id,
- * version) both `signed`'s verified head and the prepared catalogue list, the
- * prepared release record carries the head's digests, or the catalogue is
- * refused and carried. The prepare job restores the head's record where
- * `main` re-cut a listed version (`servedBytesProblems`, plan.mjs); this is
- * the check that a prepare job which did not, or could not, never gets other
- * bytes signed under a served version. Digests, not whole records, as
- * TRUST-51 says: a listed version's `review` mark moves from `unreviewed` to
- * `reviewed` with the same bytes, and that catalogue is signed. Null when
- * every shared version agrees, or when there is no verified head.
- */
-export function servedDigestProblem(candidate, headDoc) {
+export function servedRecordProblem(candidate, head) {
+  if (!head?.present) return null;
+  if (head.verified !== true) {
+    return "`signed`'s head does not verify, so no served version can be compared; the catalogue is carried rather " +
+      "than signed past it (TRUST-51)";
+  }
   const pluginsOf = (doc) => { const at = (doc?.signed ?? doc)?.plugins; return Array.isArray(at) ? at : []; };
-  const headPlugins = pluginsOf(headDoc);
   const served = new Map();
-  for (const p of headPlugins) {
+  for (const p of pluginsOf(head.documents?.index)) {
     if (typeof p?.id !== "string" || !Array.isArray(p.releases)) continue;
-    for (const r of p.releases) if (typeof r?.version === "string") served.set(`${p.id}@${r.version}`, releaseDigestKey(r));
+    for (const r of p.releases) if (typeof r?.version === "string") served.set(`${p.id}@${r.version}`, r);
   }
   const changed = [];
+  const derived = [];
   for (const p of pluginsOf(candidate)) {
     if (typeof p?.id !== "string" || !Array.isArray(p.releases)) continue;
     for (const r of p.releases) {
       const at = `${p.id}@${r?.version}`;
-      if (served.has(at) && served.get(at) !== releaseDigestKey(r)) changed.push(at);
+      if (served.has(at) && !mayServeInPlace(r, served.get(at))) changed.push(at);
+    }
+    if (served.has(`${p.id}@${p.releases[0]?.version}`)) {
+      const why = newestMembersProblem(p);
+      if (why) derived.push(`${p.id}: ${why}`);
     }
   }
-  if (!changed.length) return null;
-  return `the prepared catalogue lists ${changed.length} version(s) \`signed\`'s head serves with other digests ` +
-    `(${changed.slice(0, 5).map(inertLine).join(", ")}); a signed version never changes its bytes (TRUST-51)`;
+  if (changed.length) {
+    return `the prepared catalogue lists ${changed.length} version(s) \`signed\`'s head serves with another release record ` +
+      `(${changed.slice(0, 5).map(inertLine).join(", ")}); a signed version never changes (TRUST-51)`;
+  }
+  if (derived.length) {
+    return `the prepared catalogue's download members are not what a served newest release derives ` +
+      `(${derived.slice(0, 3).map(inertLine).join("; ")}) (TRUST-51)`;
+  }
+  return null;
 }
 
 /**
@@ -1306,7 +1315,9 @@ export function planSigning({
   });
   let indexDecision;
   try {
-    gates.index = rootCatalogueGate({ prepared: catalogue, serial: serials.index, head });
+    // The head as fetched, with its verdict: every comparison in the gate reads
+    // only a verified one, and TRUST-51's re-check refuses past one that is not.
+    gates.index = rootCatalogueGate({ prepared: catalogue, serial: serials.index, head: fetched });
     indexDecision = decideIndex(gates.index);
   } catch (e) {
     gates.index = {

@@ -21,9 +21,11 @@ import test from "node:test";
 import { CATALOGUE_PATHSPEC as BUILD_PATHSPEC } from "../../tools/build-index.mjs";
 import { cleanEnv, fixtureEnv } from "../../tools/lib/git-env.mjs";
 import { stableStringify } from "../../tools/lib/canonical.mjs";
-import { artifactDigests, digestKey } from "../../tools/lib/served-restore.mjs";
+import { FLAT_PROJECTION_KEYS } from "../../tools/lib/platform.mjs";
+import { restoreServedBytes } from "../../tools/lib/served-restore.mjs";
+import { NOARCH_FLAT_KEYS, mayServeInPlace, newestReleaseMembers, servedRecordKey } from "../../tools/lib/signed-shape.mjs";
 import {
-  CATALOGUE_PATHSPEC, PREPARED_SCHEMA, inertLine, readPrepared, releaseDigestKey, rootCatalogueGate, rootListGate,
+  CATALOGUE_PATHSPEC, PREPARED_SCHEMA, inertLine, readPrepared, rootCatalogueGate, rootListGate, servedRecordProblem,
   supersetProblem,
 } from "../../tools/signer/signed.mjs";
 import { writePrepared } from "../../tools/signer/prepare.mjs";
@@ -416,35 +418,69 @@ test("#555's review: the prepare job's only page is TRUST-51's RESTORED; any oth
   assert.deepEqual(readPrepared(artifact({ alerts: ["RESTORED x 1.0.0: y"] }), { sourceCommit: SHA }).alerts, ["RESTORED x 1.0.0: y"]);
 });
 
-test("#555's review: TRUST-51 is asked again where the key is: a served version with other digests refuses the catalogue, a review mark does not", () => {
-  const rel = (sha256, more = {}) => ({ version: "1.0.0", published_at: "2026-09-19T00:00:00Z", artifacts: { "linux-x64": { sha256, size: 1, url: "https://example.invalid/a" } }, ...more });
-  const withReleases = (releases) => {
+test("TRUST-51 is asked again where the key is: a served version with another record, or download members its newest record does not derive, refuses the catalogue; a review mark does not", () => {
+  const rel = (sha256, more = {}) => ({
+    version: "1.0.0", published_at: "2026-09-19T00:00:00Z", capabilities: ["tools"], permissions: ["storage"],
+    release: { repo: "o/hello", tag: "v1.0.0" }, artifacts: { "linux-x64": { sha256, size: 1, url: "https://example.invalid/a" } }, ...more,
+  });
+  const withReleases = (releases, over = {}) => {
     const doc = catalogue();
-    doc.signed.plugins[0] = { ...doc.signed.plugins[0], releases };
+    doc.signed.plugins[0] = { ...doc.signed.plugins[0], ...newestReleaseMembers(releases[0]), releases, ...over };
     return doc;
   };
   const head = (releases, verified = true) => ({ present: true, verified, documents: { index: { signed: { serial: 6, plugins: withReleases(releases).signed.plugins } } } });
-  const prepared = (releases) => readPrepared(artifact({ candidate: withReleases(releases) }), { sourceCommit: SHA });
+  const prepared = (releases, over) => readPrepared(artifact({ candidate: withReleases(releases, over) }), { sourceCommit: SHA });
+  const gate = (releases, headReleases, { over, verified } = {}) =>
+    rootCatalogueGate({ prepared: prepared(releases, over), serial: 7, head: head(headReleases, verified) });
   const A = "a".repeat(64);
   const B = "b".repeat(64);
-  assert.equal(rootCatalogueGate({ prepared: prepared([rel(A)]), serial: 7, head: head([rel(A)]) }).ok, true);
-  const raced = rootCatalogueGate({ prepared: prepared([rel(B)]), serial: 7, head: head([rel(A)]) });
+  assert.equal(gate([rel(A)], [rel(A)]).ok, true, gate([rel(A)], [rel(A)]).failures.join("; "));
+  const raced = gate([rel(B)], [rel(A)]);
   assert.deepEqual([raced.ok, raced.candidate], [false, null]);
-  assert.match(raced.failures[0], /lists 1 version\(s\) `signed`'s head serves with other digests \(hello@1\.0\.0\).*TRUST-51/);
-  // A platform added under a served version is other digests too.
-  assert.equal(rootCatalogueGate({ prepared: prepared([{ ...rel(A), artifacts: { "linux-x64": { sha256: A }, "win-x64": { sha256: A } } }]), serial: 7, head: head([rel(A)]) }).ok, false);
-  // Same bytes, a moderator's mark moved, another URL: signed.
-  assert.equal(rootCatalogueGate({ prepared: prepared([rel(A, { review: "reviewed" })]), serial: 7, head: head([rel(A, { review: "unreviewed" })]) }).ok, true);
-  // A version the head does not list, and an unverified head, decide nothing here.
-  assert.equal(rootCatalogueGate({ prepared: prepared([{ ...rel(B), version: "1.0.1" }]), serial: 7, head: head([rel(A)]) }).ok, true);
-  assert.equal(rootCatalogueGate({ prepared: prepared([rel(B)]), serial: 7, head: head([rel(A)], false) }).ok, true);
+  assert.match(raced.failures[0], /lists 1 version\(s\) `signed`'s head serves with another release record \(hello@1\.0\.0\).*TRUST-51/);
+  // The same digests with anything else of the record changed is another record (the review of #552).
+  for (const more of [{ permissions: ["storage", "network"] }, { low_tools: true }, { staging: true },
+    { artifacts: { "linux-x64": { sha256: A, size: 1, url: "https://evil.invalid/a" } } }, { protocol: 2 }]) {
+    assert.equal(gate([rel(A, more)], [rel(A)]).ok, false, JSON.stringify(more));
+  }
+  // Same record, a moderator's mark moved: signed.
+  assert.equal(gate([rel(A, { review: "reviewed" })], [rel(A, { review: "unreviewed" })]).ok, true);
+  // The record kept and the flat download moved beside it.
+  const flat = gate([rel(A)], [rel(A)], { over: { download_url: "https://evil.invalid/x", platform_downloads: { "linux-x64": "https://evil.invalid/x" } } });
+  assert.match(flat.failures[0], /download members are not what a served newest release derives \(hello: its `download_url`/);
+  assert.equal(gate([rel(A)], [rel(A)], { over: { capabilities: ["tools", "ui"] } }).ok, false);
+  // A version the head does not list decides nothing here; a head that does not verify refuses.
+  assert.equal(gate([{ ...rel(B), version: "1.0.1" }], [rel(A)]).ok, true);
+  const unverified = gate([rel(A)], [rel(A)], { verified: false });
+  assert.match(unverified.failures[0], /`signed`'s head does not verify.*carried rather than signed past it/);
+  assert.equal(rootCatalogueGate({ prepared: prepared([rel(B)]), serial: 7, head: { present: false } }).ok, true);
 });
 
-test("root's digest spelling is served-restore.mjs's, held equal", () => {
-  for (const r of [
-    {}, { artifacts: {} }, { artifacts: { "linux-x64": { sha256: "a".repeat(64) } } },
-    { artifacts: { "win-x64": { sha256: "b".repeat(64) }, "linux-x64": { sha256: "a".repeat(64) }, noarch: {} } },
-  ]) assert.equal(releaseDigestKey(r), digestKey(artifactDigests(r)), JSON.stringify(r));
+test("one predicate: root's TRUST-51 and the prepare job's restore answer alike, and the restore holds the head's record first", () => {
+  const rel = (sha256, more = {}) => ({ version: "1.0.0", published_at: "2026-09-19T00:00:00Z", artifacts: { "linux-x64": { sha256, size: 1, url: "https://example.invalid/a" } }, ...more });
+  const entry = (releases) => ({ id: "hello", ...newestReleaseMembers(releases[0]), releases });
+  const A = "a".repeat(64);
+  const headDoc = { signed: { plugins: [entry([rel(A)])] } };
+  for (const r of [rel(A), rel(A, { review: "reviewed" }), rel(A, { permissions: ["network"] }), rel("b".repeat(64))]) {
+    const restored = restoreServedBytes({ candidate: { signed: { plugins: [entry([r])] } }, headDoc, history: { ok: false, why: "test" } });
+    assert.equal(restored.restored.length === 0, mayServeInPlace(r, rel(A)), JSON.stringify(r));
+    // Whatever the restore hands on, root accepts.
+    assert.equal(servedRecordProblem(restored.candidate, { present: true, verified: true, documents: { index: headDoc } }), null, JSON.stringify(r));
+  }
+  // The head lists it: its record decides, even where an older signed record in the history matches main's.
+  const older = rel(A, { permissions: ["network"] });
+  const history = { ok: true, records: new Map([["hello@1.0.0", new Set([servedRecordKey(older), servedRecordKey(rel(A))])]]) };
+  const r = restoreServedBytes({ candidate: { signed: { plugins: [entry([older])] } }, headDoc, history });
+  assert.deepEqual(r.restored, ["hello@1.0.0"]);
+  // No head (it did not verify): nothing is put back, and the history refuses another record.
+  const unverified = restoreServedBytes({ candidate: { signed: { plugins: [entry([rel(A, { low_tools: true })])] } }, headDoc: null, history });
+  assert.deepEqual([unverified.restored, unverified.failures.length], [[], 1]);
+  assert.match(unverified.failures[0], /signed with another release record.*`signed`'s head does not verify, so nothing is put back/);
+  assert.equal(restoreServedBytes({ candidate: { signed: { plugins: [entry([rel(A)])] } }, headDoc: null, history }).failures.length, 0);
+});
+
+test("root's flat keys for a noarch artifact are tools/lib/platform.mjs's, held equal", () => {
+  assert.deepEqual([...NOARCH_FLAT_KEYS], [...FLAT_PROJECTION_KEYS]);
 });
 
 test("the withdrawal-only run signs a list that keeps every entry at `signed`'s head", () => {

@@ -15,11 +15,20 @@
 // back from here, so every number and every grammar keeps one spelling, and
 // an edit to one of them waits for an operator, as an edit to signing does.
 //
-// A leaf: it imports the id grammars (tools/lib/ids.mjs) and the list's
-// schema constant (bot/lib/sign.mjs), both root already, and nothing else.
+// It also holds the one answer to "may this release record stand where a
+// signed catalogue served one?" (TRUST-51), which the prepare job's restore
+// (tools/lib/served-restore.mjs), TRUST-4's regeneration and root's re-check
+// (tools/signer/signed.mjs) all ask, and the derivation of an entry's
+// newest-release members that the generator (tools/build-index.mjs) and both
+// of those use.
+//
+// A leaf: it imports the id grammars (tools/lib/ids.mjs), the list's schema
+// constant (bot/lib/sign.mjs) and the canonical form (tools/lib/canonical.mjs),
+// all root already, and nothing else.
 
 import { ADVISORY_ID_PATTERN, ID_PATTERN, unsafeDisplayText } from "./ids.mjs";
 import { REVOCATIONS_SCHEMA } from "../../bot/lib/sign.mjs";
+import { stableStringify } from "./canonical.mjs";
 
 // ── the catalogue ───────────────────────────────────────────────────────────
 
@@ -87,6 +96,99 @@ export const ASSETS_TOTAL_MAX_BYTES = 33_554_432;
 export const ASSETS_DIR = "registry/v1/assets";
 /** TRUST-49's grammar for a member's `path`: a file is named by its own SHA-256. */
 export const ASSET_PATH_RE = /^assets\/([0-9a-f]{64})\.(png|webp|jpg|md)$/;
+
+// ── a served release (TRUST-51) ─────────────────────────────────────────────
+
+/**
+ * The keys a `noarch` artifact is also written under in an entry's flat
+ * `platform_downloads`: tools/lib/platform.mjs's FLAT_PROJECTION_KEYS, spelt
+ * again here because that module is not root; bot/tests/signer-split.test.mjs
+ * holds the two equal.
+ */
+export const NOARCH_FLAT_KEYS = Object.freeze(["linux-x64", "windows-x64"]);
+
+/**
+ * The compatibility projection. Deliberately refuses to emit a download URL for
+ * anything it cannot pin by digest: a client that only understands the flat
+ * fields has no way to verify what it downloads, so the only safe thing to hand
+ * it is nothing at all. A `noarch` artifact is written under every
+ * NOARCH_FLAT_KEYS key too, so no flat-field client has to learn the word.
+ */
+export function flatDownloads(latest) {
+  const installable =
+    latest.staging !== true &&
+    Object.values(latest.artifacts).every((a) => typeof a.sha256 === "string" && typeof a.size === "number");
+  if (!installable) return { download_url: "", platform_downloads: {} };
+
+  const platform_downloads = {};
+  let download_url = "";
+  for (const [key, art] of Object.entries(latest.artifacts)) {
+    if (key === "noarch") {
+      download_url = art.url;
+      platform_downloads.noarch = art.url;
+      for (const k of NOARCH_FLAT_KEYS) platform_downloads[k] = art.url;
+    } else {
+      platform_downloads[key] = art.url;
+    }
+  }
+  return { download_url, platform_downloads };
+}
+
+/**
+ * The members of a catalogue entry derived from its newest release
+ * (`releases[0]`), and nothing else of the entry.
+ */
+export const NEWEST_RELEASE_MEMBERS = Object.freeze(["version", "download_url", "platform_downloads", "capabilities", "updated_at", "staging"]);
+
+/** Those members as the generator derives them from `latest`; `staging` only when true. */
+export function newestReleaseMembers(latest) {
+  const { download_url, platform_downloads } = flatDownloads(latest);
+  return {
+    version: latest.version,
+    capabilities: latest.capabilities ?? [],
+    updated_at: latest.published_at,
+    ...(latest.staging === true ? { staging: true } : {}),
+    download_url,
+    platform_downloads,
+  };
+}
+
+/**
+ * A release record as TRUST-51 compares it: the whole record but its `review`
+ * mark, canonical. A moderator's mark moves from `unreviewed` to `reviewed`
+ * on a version clients already hold; nothing else of a signed record ever
+ * does (203 `signed` commits to 2026-12-18), so the permissions, tools,
+ * protocol, URLs and staging of a served version are held as fast as its
+ * digests.
+ */
+export function servedRecordKey(release) {
+  if (release === null || typeof release !== "object" || Array.isArray(release)) return stableStringify(release ?? null);
+  const { review: _review, ...rest } = release;
+  return stableStringify(rest);
+}
+
+/** Whether `candidate` may stand where a signed catalogue served `served`, for one (id, version). */
+export const mayServeInPlace = (candidate, served) => servedRecordKey(candidate) === servedRecordKey(served);
+
+/**
+ * Why an entry's newest-release members are not the ones its `releases[0]`
+ * derives, or null: a release record held to the served one is worth nothing
+ * if the flat `download_url` beside it names other bytes.
+ */
+export function newestMembersProblem(entry) {
+  const latest = Array.isArray(entry?.releases) ? entry.releases[0] : null;
+  if (!latest || typeof latest !== "object" || !latest.artifacts || typeof latest.artifacts !== "object") {
+    return "its newest release cannot be read";
+  }
+  const want = newestReleaseMembers(latest);
+  for (const k of NEWEST_RELEASE_MEMBERS) {
+    const has = Object.hasOwn(entry, k);
+    if (has !== Object.hasOwn(want, k) || (has && stableStringify(entry[k]) !== stableStringify(want[k]))) {
+      return `its \`${k}\` is not what its newest release ${JSON.stringify(String(latest.version)).slice(0, 80)} derives`;
+    }
+  }
+  return null;
+}
 
 // ── versions ────────────────────────────────────────────────────────────────
 

@@ -426,19 +426,20 @@ export async function catalogueGate({ root, serial, head, limit }) {
  */
 export function servedBytesProblems({ root, candidate, head, readHistory = readSignedHistory }) {
   if (!head?.present || !candidate) return { failures: [], notes: [], alerts: [], candidate };
-  // Only from a verified head (signed.mjs, `withHeadVerdict`), as every other
-  // comparison here: any writer can fast-forward `signed`, and a forged head
-  // listing a served version with its own digests would have its release
-  // record put into the catalogue root signs. Root re-asks TRUST-51 only
-  // against a verified head (`servedDigestProblem`), so this is the one place
-  // that stops it.
+  const history = head.ref ? readHistory(root, { refs: [head.ref] }) : { ok: false, why: "the head names no ref to read history from" };
+  // A record is put back only from a verified head (signed.mjs,
+  // `withHeadVerdict`): any writer can fast-forward `signed`, and a forged
+  // head would have its own record signed under a served version. A head that
+  // does not verify still has the history beneath it, which fails any version
+  // it lists with another record, and nothing is restored; root refuses the
+  // catalogue past such a head anyway (`servedRecordProblem`).
   if (head.verified !== true) {
+    const r = restoreServedBytes({ candidate, headDoc: null, history });
     return {
-      failures: [], alerts: [], candidate,
-      notes: ["`signed`'s head is not verified, so TRUST-51's restore reads nothing from it or its history"],
+      ...r,
+      notes: ["`signed`'s head is not verified, so TRUST-51 restores nothing from it; its history only refuses", ...r.notes],
     };
   }
-  const history = head.ref ? readHistory(root, { refs: [head.ref] }) : { ok: false, why: "the head names no ref to read history from" };
   return restoreServedBytes({ candidate, headDoc: head.documents?.index ?? null, history });
 }
 
