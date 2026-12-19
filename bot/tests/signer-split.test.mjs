@@ -449,10 +449,11 @@ test("TRUST-51 is asked again where the key is: a served version with another re
   const flat = gate([rel(A)], [rel(A)], { over: { download_url: "https://evil.invalid/x", platform_downloads: { "linux-x64": "https://evil.invalid/x" } } });
   assert.match(flat.failures[0], /download members are not what a served newest release derives \(hello: its `download_url`/);
   assert.equal(gate([rel(A)], [rel(A)], { over: { capabilities: ["tools", "ui"] } }).ok, false);
-  // A version the head does not list decides nothing here; a head that does not verify refuses.
+  // A version the head does not list, and a head that does not verify, decide nothing here: the
+  // prepare job's history refuses past an unverified head, and a refusal here would carry its bytes.
   assert.equal(gate([{ ...rel(B), version: "1.0.1" }], [rel(A)]).ok, true);
-  const unverified = gate([rel(A)], [rel(A)], { verified: false });
-  assert.match(unverified.failures[0], /`signed`'s head does not verify.*carried rather than signed past it/);
+  const unverified = gate([rel(B)], [rel(A)], { verified: false });
+  assert.equal(unverified.ok, true, unverified.failures.join("; "));
   assert.equal(rootCatalogueGate({ prepared: prepared([rel(B)]), serial: 7, head: { present: false } }).ok, true);
 });
 

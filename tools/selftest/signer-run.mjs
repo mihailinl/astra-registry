@@ -2025,6 +2025,10 @@ export async function run() {
     assertEqual(`${r.documents.revocations.decision} ${r.documents.revocations.serial}`, `changed ${recount}`, `root's own list was not signed: ${r.refusals.join(" | ")}`);
     assertEqual(JSON.parse(r.files[SIGNED_FILES.revocations]).signed.revocations.length, 1, "the advisory is not in the signed list");
     assert(r.alerts.some((a) => a.startsWith("UNVERIFIED `signed` HEAD")), `no alert names the unverified head: ${r.alerts.join(" | ")}`);
+    // And the catalogue publishes past it (review of f4b49453, S2): a refusal
+    // would carry the forgery's bytes for as long as it stands.
+    assertEqual(r.documents.index.decision, "changed", `one bad push to \`signed\` stopped the catalogue: ${r.alerts.join(" | ")}`);
+    assert(r.files[SIGNED_FILES.index] !== forged.bytes.index, "the forged head's catalogue bytes were committed");
 
     // With no list from the prepare job: the forgery is carried as it is, never re-signed.
     const missing = readPrepared(path.join(tmp, "forged-head-none"), { sourceCommit: first });

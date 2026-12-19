@@ -431,8 +431,10 @@ export function servedBytesProblems({ root, candidate, head, readHistory = readS
   // `withHeadVerdict`): any writer can fast-forward `signed`, and a forged
   // head would have its own record signed under a served version. A head that
   // does not verify still has the history beneath it, which fails any version
-  // it lists with another record, and nothing is restored; root refuses the
-  // catalogue past such a head anyway (`servedRecordProblem`).
+  // it lists with another record, and nothing is restored. This is the one
+  // refusal past such a head: root compares only against a verified one
+  // (`servedRecordProblem`), so that a bad push to `signed` never stops
+  // publication.
   if (head.verified !== true) {
     const r = restoreServedBytes({ candidate, headDoc: null, history });
     return {

@@ -1159,17 +1159,17 @@ export function rootCatalogueGate({ prepared, serial, head }) {
  * record where `main` re-cut a listed version (`servedBytesProblems`,
  * plan.mjs) by the same predicate; this is the check that a prepare job which
  * did not, or could not, never gets another record signed under a served
- * version. A head that is present and does not verify refuses the catalogue:
- * there is nothing this job could compare against, and anyone can
- * fast-forward `signed`. Null when every shared version agrees, or when there
- * is no head at all.
+ * version. Null when every shared version agrees, or when there is no
+ * verified head to agree with.
  */
 export function servedRecordProblem(candidate, head) {
-  if (!head?.present) return null;
-  if (head.verified !== true) {
-    return "`signed`'s head does not verify, so no served version can be compared; the catalogue is carried rather " +
-      "than signed past it (TRUST-51)";
-  }
+  // No head, or one that does not verify: nothing here to compare against.
+  // Refusing would carry the unverified bytes (`fallbackFor`) for as long as
+  // they stand, or block the run where they hold no catalogue, so one bad push
+  // to `signed` would stop publication until a person reset it. The prepare
+  // job's restore already fails, by the signed history under such a head,
+  // any version listed there with another record (`servedBytesProblems`).
+  if (!head?.present || head.verified !== true) return null;
   const pluginsOf = (doc) => { const at = (doc?.signed ?? doc)?.plugins; return Array.isArray(at) ? at : []; };
   const served = new Map();
   for (const p of pluginsOf(head.documents?.index)) {
