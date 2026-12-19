@@ -14,7 +14,7 @@
 // SERVE-90 red on every commit for ever, which reads as noise and gets
 // switched off.
 //
-// A leaf: no import, so that rooting it roots nothing else.
+// A leaf: it imports nothing, so rooting it roots nothing else.
 
 /**
  * D2's receipt, by name.

@@ -10,7 +10,7 @@
 // modules to read an act's facts off the tree (checks 10–12), and with them
 // the bot's whole decision code was root. The tree reader, the act records
 // and the owner's approvals as the ingest reads them stay there, and it
-// re-exports everything here, so every caller keeps its import.
+// re-exports everything here, so no caller changes the imports it has.
 //
 // The owner's acts on the site, each confirmed by one passkey, verified here
 // and nowhere else (astra-plugins-ops `dev/operator-acts-by-passkey-design.md`

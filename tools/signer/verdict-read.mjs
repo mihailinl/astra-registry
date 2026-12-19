@@ -8,7 +8,7 @@
 // (`planSigning`, tools/signer/signed.mjs) keeps everything but the
 // withdrawal list at `signed`'s head with.
 //
-// No import: the read is a GET this module builds and `fetchVerdict` sends.
+// It imports nothing: the read is a GET this module builds and `fetchVerdict` sends.
 
 // ── TRUST-31: the signer asks before it signs (contract 6.43.0) ────────────
 //
