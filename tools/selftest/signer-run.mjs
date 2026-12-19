@@ -42,17 +42,18 @@ import { REPO_ROOT } from "../lib/sources.mjs";
 import { loadTestRoot } from "../testkeys/regenerate.mjs";
 import { signIndex } from "../../bot/sign-index.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
-import { REVOCATIONS_SCHEMA, TRUST_SCHEMA } from "../../bot/lib/sign.mjs";
+import { buildRevocations } from "../lib/revocations.mjs";
+import { REVOCATIONS_SCHEMA, TRUST_SCHEMA, signEnvelope } from "../../bot/lib/sign.mjs";
 import { RETIREMENTS_PATH, RETIREMENTS_SCHEMA, WINDOW_EXEMPT_KEY_IDS } from "../signer/key-window.mjs";
 import {
-  RESIGN_AFTER_HOURS, RESIGN_HOURS_BY_EVENT, SIGNED_FILES, catalogueGate, fetchSignedHead, planRun, serialsAt, readmeLossNote, withholdGainedMembers, withholdReadmeLoss, withheldNote,
+  RESIGN_AFTER_HOURS, RESIGN_HOURS_BY_EVENT, SIGNED_FILES, catalogueGate, contentOf, fetchSignedHead, indexSchemaProblem, planRun, serialsAt, readmeLossNote, withholdGainedMembers, withholdReadmeLoss, withheldNote,
 } from "../signer/plan.mjs";
 import { trailersOf } from "../served-set/provenance.mjs";
 import { headAssetFiles } from "../signer/pages.mjs";
-import { buildSignedCommit, commitMessage, pushSigned, readSignedTree, signRun as signPrepared, writeTree } from "../signer/run.mjs";
+import { buildSignedCommit, commitMessage, pushSigned, readSignedTree, signRun as signRoot, testRootKeys, writeTree } from "../signer/run.mjs";
 // The catalogue is built by the prepare job and signed by root code (contract 6.48.0); the suite runs both in one process.
-import { prepareAndSign as signRun, writePrepared } from "../signer/prepare.mjs";
-import { readPrepared } from "../signer/signed.mjs";
+import { prepareAndSign, prepareDocuments, prepareList, writePrepared } from "../signer/prepare.mjs";
+import { readPrepared, withHeadVerdict } from "../signer/signed.mjs";
 import { test, assert, assertEqual, assertCatalogueLayout, tmp } from "./harness.mjs";
 
 const KEY_A = "TEST-ONLY-DO-NOT-TRUST-index-2026a";
@@ -79,8 +80,10 @@ const signerFor = (keyId) => ({
   public_key: testKeys[keyId].publicKeyB64,
 });
 
-const trustDelegating = (keyIds, serial = 1) => ({
-  signatures: [],
+/** The TEST root that signs every fixture trust.json, as the ceremony's root signs the real one. */
+const TEST_ROOT = "TEST-ONLY-DO-NOT-TRUST-root-a";
+const trustDelegating = (keyIds, serial = 1) => signEnvelope({
+  domain: TRUST_SCHEMA,
   signed: {
     schema: TRUST_SCHEMA,
     serial,
@@ -88,7 +91,13 @@ const trustDelegating = (keyIds, serial = 1) => ({
     expires_at: "2027-09-01T00:00:00Z",
     index_keys: keyIds.map((keyId) => ({ key_id: keyId, public_key: testKeys[keyId].publicKeyB64 })),
   },
+  signers: [{ key_id: TEST_ROOT, privateKey: loadTestRoot(TEST_ROOT).privateKey }],
 });
+// The signer holds trust.json to the root keys before it plans one (run.mjs);
+// these fixtures are signed by the TEST roots, so the suite passes those.
+const TEST_ROOT_KEYS = testRootKeys();
+const signRun = (o) => prepareAndSign({ rootKeys: TEST_ROOT_KEYS, ...o });
+const signPrepared = (o) => signRoot({ rootKeys: TEST_ROOT_KEYS, ...o });
 
 const ROOT_DOC = { schema: "astra.registry.root/1", roots: [] };
 
@@ -164,7 +173,10 @@ function makeTree(name, { trustKeys = [KEY_A] } = {}) {
   return { dir, git, write, commit, addListing, head: () => git("rev-parse", "HEAD") };
 }
 
-/** A `signed` head as `fetchSignedHead` returns one: bytes and parsed copies agreeing. */
+/**
+ * A `signed` head as `fetchSignedHead({rootKeys})` returns one: bytes and
+ * parsed copies agreeing, and its verdict computed against the TEST roots.
+ */
 function headFrom({ index, revocations, trust, sha = "0".repeat(40) }) {
   const bytes = {};
   const documents = {};
@@ -173,7 +185,7 @@ function headFrom({ index, revocations, trust, sha = "0".repeat(40) }) {
     bytes[name] = name === "index" ? catalogueStringify(doc) : stableStringify(doc);
     documents[name] = JSON.parse(bytes[name]);
   }
-  return { present: true, reason: null, sha, ref: "refs/astra-signer/signed", bytes, documents, parseErrors: [] };
+  return withHeadVerdict({ present: true, reason: null, sha, ref: "refs/astra-signer/signed", bytes, documents, parseErrors: [] }, { rootKeys: TEST_ROOT_KEYS });
 }
 
 export async function run() {
@@ -209,7 +221,19 @@ export async function run() {
     const headIndex = signIndex(buildIndex({ root: t.dir, serial: 1 }), {
       signer: signerFor(KEY_A), issuedAt: new Date("2026-09-19T00:00:00Z"),
     });
-    const head = headFrom({ index: headIndex, revocations: headList, trust: trustDelegating([KEY_A]), sha: first });
+    const fetched = headFrom({ index: headIndex, revocations: headList, trust: trustDelegating([KEY_A]), sha: first });
+    // Since #552's delta review (N1) such a head is not verified, and root
+    // reads nothing of it: the run signs its own list beside the catalogue.
+    assertEqual(fetched.verified, false, "a head whose list its own trust.json cannot verify was verified");
+    const repaired = await signRun({
+      root: t.dir, sourceCommit: first, head: fetched, now: "2026-09-19T01:00:00Z",
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]),
+    });
+    assertEqual(repaired.commit, true, `an unverified head stopped the run: ${repaired.refusals.join(" | ")}`);
+    assertEqual(repaired.documents.revocations.signed_by?.join(","), KEY_A, "the list was not signed afresh by the delegated key");
+    // SERVE-95 stays the last line for a head root believed verified, which
+    // is what the rest of this test hands it.
+    const head = { ...fetched, verified: true, verify_problems: [] };
 
     t.addListing("second-plugin");
     const sourceCommit = t.commit("a second listing");
@@ -239,6 +263,99 @@ export async function run() {
     assert(record.refusals[0].includes(SIGNED_FILES.revocations) && record.refusals[0].includes("SERVE-95"),
       `the refusal has to name the document and the rule: ${record.refusals[0]}`);
     assertEqual(record.status, "red", "a run that publishes nothing reported green");
+  });
+
+  await test("a trust.json no root key signed plans no key and signs nothing", async () => {
+    // TRUST-3: the keys are planned from the Source-Commit's trust.json, so it
+    // is held to the root keys first. Three trust.json a writer could commit:
+    // unsigned, signed by a well-formed key that is no root, and one whose
+    // `signed` was edited after the root signed it. Each stops the run before
+    // a key is planned; the same trust.json signed by the TEST root signs.
+    const signedBy = (keyId, signed) => signEnvelope({ domain: TRUST_SCHEMA, signed, signers: [{ key_id: keyId, privateKey: loadTestRoot(keyId).privateKey }] });
+    const good = trustDelegating([BOOTSTRAP]);
+    const cases = [
+      ["unsigned", { ...good, signatures: [] }],
+      ["signed by a key that is no root", signedBy("TEST-ONLY-DO-NOT-TRUST-stranger", good.signed)],
+      ["edited after the root signed it", { ...good, signed: { ...good.signed, serial: 9 } }],
+    ];
+    const opts = (t, sourceCommit) => ({
+      root: t.dir, sourceCommit, head: { present: false }, now: "2026-09-19T00:00:00Z", available: [signerFor(BOOTSTRAP)],
+    });
+    for (const [what, trust] of cases) {
+      const t = makeTree(`unanchored-${what.split(" ")[0]}`, { trustKeys: [BOOTSTRAP] });
+      t.addListing("dice-roller");
+      t.write(SIGNED_FILES.trust, trust);
+      const sourceCommit = t.commit(`a trust.json ${what}`);
+      let refused = null;
+      try { await signRun(opts(t, sourceCommit)); } catch (e) { refused = e.message; }
+      assert(refused !== null && refused.includes("is not signed by a root key"), `a trust.json ${what} was planned from: ${refused}`);
+    }
+    // The compiled roots are the default, and a TEST root is not one of them.
+    const t = makeTree("anchored", { trustKeys: [BOOTSTRAP] });
+    t.addListing("dice-roller");
+    const sourceCommit = t.commit("a trust.json the TEST root signed");
+    const record = await signRun(opts(t, sourceCommit));
+    assertEqual(record.commit, true, `the TEST-root-signed trust.json did not sign: ${record.refusals.join(" | ")}`);
+    let compiled = null;
+    try { await prepareAndSign(opts(t, sourceCommit)); } catch (e) { compiled = e.message; }
+    assert(compiled !== null && compiled.includes("is not signed by a root key"), "the default root keys accepted a TEST root");
+  });
+
+  await test("a trust.json that fails root's check is not published, and the withdrawal list still goes out against the head's", async () => {
+    // Root's trust.json check: a root key signed it, its serial is not below
+    // the head's, and it has not expired. One that fails is held at the head,
+    // the keys are planned from the head's, and the list is signed alone.
+    const signedBy = (keyId, signed) => signEnvelope({ domain: TRUST_SCHEMA, signed, signers: [{ key_id: keyId, privateKey: loadTestRoot(keyId).privateKey }] });
+    const atHead = trustDelegating([KEY_A], 5);
+    const cases = [
+      ["a serial below the head's", signedBy(TEST_ROOT, { ...atHead.signed, serial: 4 }), "below the 5"],
+      ["expired", signedBy(TEST_ROOT, { ...atHead.signed, serial: 6, expires_at: "2026-09-18T00:00:00Z" }), "expires at 2026-09-18"],
+      ["unsigned", { ...atHead, signed: { ...atHead.signed, serial: 6 }, signatures: [] }, "not signed by a root key"],
+      ["another trust.json at the head's serial", signedBy(TEST_ROOT, { ...atHead.signed, reusable_workflow_shas: ["f".repeat(40)] }), "with another `signed`"],
+    ];
+    for (const [what, trust, says] of cases) {
+      const t = makeTree(`trust-held-${what.split(" ")[0]}`);
+      t.write(SIGNED_FILES.trust, atHead);
+      t.addListing("dice-roller");
+      const first = t.commit("a listing");
+      const issuedAt = new Date("2026-09-19T00:00:00Z");
+      const head = headFrom({
+        index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+        revocations: signRevocations({ signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } }, { signer: signerFor(KEY_A), issuedAt }),
+        trust: atHead, sha: first,
+      });
+      t.write(SIGNED_FILES.trust, trust);
+      t.addListing("second-plugin");
+      t.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+      const sourceCommit = t.commit(`a trust.json ${what}, a listing and an advisory`);
+      let r = null;
+      try {
+        r = await signRun({ root: t.dir, sourceCommit, head, now: "2026-09-19T02:00:00Z",
+          available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) });
+      } catch (e) { assert(false, `${what}: the run threw instead of signing the list (${e.message})`); }
+      assertEqual(`${r.documents.index.decision} ${r.documents.revocations.decision} ${r.commit}`, "carry changed true",
+        `${what}: not the catalogue held and the list signed`);
+      assertEqual(r.files[SIGNED_FILES.trust], head.bytes.trust, `${what}: the trust.json root refused was published`);
+      assert(r.warnings.some((w) => w.includes(says)), `${what}: no warning names the reason: ${r.warnings.join(" | ")}`);
+    }
+    // The root ceremony's re-sign: the head's own `signed`, at its serial, under the other root key, publishes.
+    const t = makeTree("trust-resigned-root-b");
+    t.write(SIGNED_FILES.trust, atHead);
+    t.addListing("dice-roller");
+    const first = t.commit("a listing");
+    const issuedAt = new Date("2026-09-19T00:00:00Z");
+    const head = headFrom({
+      index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+      revocations: signRevocations({ signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } }, { signer: signerFor(KEY_A), issuedAt }),
+      trust: atHead, sha: first,
+    });
+    const rotated = signedBy("TEST-ONLY-DO-NOT-TRUST-root-b", atHead.signed);
+    t.write(SIGNED_FILES.trust, rotated);
+    const sourceCommit = t.commit("trust.json re-signed by the next root, same serial");
+    const r = await signRun({ root: t.dir, sourceCommit, head, now: "2026-09-19T02:00:00Z",
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) });
+    assertEqual(`${r.documents.trust.decision} ${r.commit}`, "copied true", `the root's re-sign at the head's serial was not published: ${r.warnings.join(" | ")}`);
+    assertEqual(JSON.parse(r.files[SIGNED_FILES.trust]).signatures[0].key_id, "TEST-ONLY-DO-NOT-TRUST-root-b", "the re-signed trust.json is not the one committed");
   });
 
   await test("a commit holds all four documents, and trust.json and root.json are the Source-Commit's bytes", async () => {
@@ -1095,10 +1212,11 @@ export async function run() {
     const limit = Math.ceil((f.served * 100) / 80);
     // A head one listing heavier than the Source-Commit: its catalogue, with a
     // fourth listing's worth of icon carried in `small-icon`'s place.
-    const heavier = JSON.parse(stableStringify(signIndex(buildIndex({ root: f.t.dir, serial: f.serial - 1 }), {
+    const unsigned = buildIndex({ root: f.t.dir, serial: f.serial - 1 });
+    unsigned.signed.plugins.push({ ...unsigned.signed.plugins[0], id: "gone-listing" });
+    const heavier = JSON.parse(stableStringify(signIndex(unsigned, {
       signer: signerFor(KEY_A), issuedAt: new Date("2026-09-19T00:00:00Z"),
     })));
-    heavier.signed.plugins.push({ ...heavier.signed.plugins[0], id: "gone-listing" });
     const head = headFrom({
       index: heavier,
       revocations: JSON.parse(f.head.bytes.revocations),
@@ -1358,16 +1476,16 @@ export async function run() {
     assertEqual(Object.keys(pages).sort().join(" "), named.join(" "), "Pages would not serve exactly the head's asset files");
     for (const rel of named) assertEqual(pages[rel].equals(read.files[rel]), true, `Pages would serve other bytes for ${rel}`);
 
-    // The commit step holds the tree to the catalogue once more.
+    // The commit step holds every file to its name once more, with root code
+    // alone (TRUST-49). Which files the catalogue names is the prepare job's
+    // check, before signing (`catalogueGate`, BOT-109).
     const victim = path.join(out, named[0]);
     const bytes = fs.readFileSync(victim);
-    fs.rmSync(victim);
-    assert(readSignedTree(out).problems.some((p) => p.includes("no bytes")), "a missing asset file reached the commit");
     fs.writeFileSync(victim, Buffer.concat([bytes, Buffer.from("x")]));
-    assert(readSignedTree(out).problems.some((p) => p.includes("bytes and its member says")), "an altered asset file reached the commit");
+    assert(readSignedTree(out).problems.some((p) => p.includes("not the sha256 its name is")), "an altered asset file reached the commit");
     fs.writeFileSync(victim, bytes);
-    fs.writeFileSync(path.join(out, ASSETS_DIR, `${"0".repeat(64)}.png`), bytes);
-    assert(readSignedTree(out).problems.some((p) => p.includes("names no such file")), "a file nothing names reached the commit");
+    fs.writeFileSync(path.join(out, ASSETS_DIR, "icon.png"), bytes);
+    assert(readSignedTree(out).problems.some((p) => p.includes("is not registry/v1/assets/<sha256>")), "a file under no sha256 name reached the commit");
   });
 
   await test("BOT-109: a carried catalogue's asset files come from the `signed` head it was published in, and a head without them commits nothing", async () => {
@@ -1407,12 +1525,23 @@ export async function run() {
     assertEqual(Object.keys(record.files).filter((f) => f.startsWith(`${ASSETS_DIR}/`)).sort().join(" "), named.join(" "),
       "the commit holds files the carried catalogue does not name (the new icon), or lacks one it does");
 
-    // The same carry over a head commit that does not hold the files: SERVE-115
-    // would refuse the commit, so the run makes none — the list waits too.
-    const broken = await carry(first);
-    assertEqual(broken.commit, false, "a commit whose catalogue names files it does not hold was made");
-    assert(broken.codes.includes("SIGNER_ASSET_REFUSED"), `the refusal's code: ${broken.codes.join(" ")}`);
-    assert(broken.refusals.some((r) => r.includes("BOT-109") && r.includes("SERVE-115")), broken.refusals.join(" | "));
+    // The same carry over a head commit that does not hold the files: root
+    // copies what that head holds, and no more. Whether a head's catalogue
+    // names files it lacks is not a question root code reads the catalogue
+    // for (contract 6.48.0's TRUST-31: the asset checks run in the prepare
+    // job); SERVE-115 refuses such a commit at the service, and the head the
+    // signer itself made always holds them.
+    const bare = await carry(first);
+    assertEqual(Object.keys(bare.files).filter((f) => f.startsWith(`${ASSETS_DIR}/`)).join(" "), "",
+      "root wrote asset files the head it carries from does not hold");
+    // A head whose directory holds a file under a name that is not its sha256 commits nothing.
+    const bentSha = buildSignedCommit({
+      root: t.dir, files: { ...headFiles, [`${ASSETS_DIR}/${"0".repeat(64)}.png`]: oldPng }, parent: null, message: "bent head\n",
+    });
+    const bent = await carry(bentSha);
+    assertEqual(bent.commit, false, "a commit holding a file whose bytes are not its name was made");
+    assert(bent.codes.includes("SIGNER_ASSET_REFUSED"), `the refusal's code: ${bent.codes.join(" ")}`);
+    assert(bent.refusals.some((r) => r.includes("TRUST-49") && r.includes("SERVE-115")), bent.refusals.join(" | "));
   });
 
   await test("BOT-109 and 6.29.0: a file over its cap, a total over 32 MiB and a malformed member are refused before any file is read", () => {
@@ -1571,7 +1700,7 @@ export async function run() {
       `no gain note: ${gate.notes.join(" | ")}`);
   });
 
-  await test("6.48.0: root builds the list, keeps the head's entries in a withdrawal-only run, and recounts the catalogue's serial", async () => {
+  await test("6.48.0: the prepare job builds the list, root keeps the head's entries in a withdrawal-only run, and recounts the catalogue's serial", async () => {
     // The two checks root code adds over the prepare job's artifact, through
     // the signer itself: a withdrawal-only run signs no list that drops an
     // entry the served list holds, and a catalogue whose serial is not D3's
@@ -1600,8 +1729,10 @@ export async function run() {
     assertEqual(live.documents.revocations.decision, "changed", "live: a list that takes an entry back was not signed");
     // Held, it is not signed: the list at the head stays served, and the alert says why.
     const held = await signRun({ ...opts, verdict: { outcome: "hold", answers: [], message: "TRUST-31's verdict read gave no answer for abc (404)" } });
+    // The list that drops the entry is not signed; the head's, two hours old, stays served until its re-sign is due.
     assertEqual(held.documents.revocations.decision, "carry", "held: a list that drops a served entry was signed");
-    assertEqual(held.files[SIGNED_FILES.revocations], head.bytes.revocations, "held: the carried list is not the head's bytes");
+    assertEqual(held.files[SIGNED_FILES.revocations], head.bytes.revocations, "held: the served list is not the head's bytes");
+    assert(held.alerts.some((a) => a.startsWith("RESIGNED registry/v1/revocations.json AS SERVED")), `held: no RESIGNED alert: ${held.alerts.join(" | ")}`);
     assert(held.alerts.some((a) => a.includes("drops 1 entry of the list at `signed`'s head (ASTRA-2026-0001)")),
       `the carry does not name the dropped entry: ${held.alerts.join(" | ")}`);
 
@@ -1623,7 +1754,7 @@ export async function run() {
     // The withdrawal list must always go out. Each catalogue below reaches
     // signRun past readPrepared (as a bent prepare job's catalogueGate would
     // hand it in a suite), and each is carried at the head while the list,
-    // which root builds itself, commits.
+    // which the prepare job builds apart, commits.
     const t = makeTree("split-unsignable");
     t.addListing("dice-roller");
     const first = t.commit("a listing");
@@ -1638,7 +1769,8 @@ export async function run() {
     const both = t.commit("a second listing and an advisory");
     const opts = { root: t.dir, sourceCommit: both, head, now: "2026-09-19T02:00:00Z",
       available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) };
-    const gate = await catalogueGate({ root: t.dir, serial: serialsAt({ root: t.dir, sha: both }).index, head, limit: 1048576 });
+    const gate = { ...await catalogueGate({ root: t.dir, serial: serialsAt({ root: t.dir, sha: both }).index, head, limit: 1048576 }),
+      list: prepareList({ root: t.dir, sourceCommit: both, head }) };
     const bend = (signed) => ({ ...gate, candidate: { ...gate.candidate, signed: { ...gate.candidate.signed, ...signed } } });
     const carried = async (what, prepared, extra = {}) => {
       let r;
@@ -1684,7 +1816,8 @@ export async function run() {
     };
 
     // A gate stubbed to throw on every read of the candidate.
-    const stub = { ok: true, failures: [], notes: [], assets: new Map(), serial, get candidate() { throw new Error("the stub throws"); } };
+    const list = prepareList({ root: t.dir, sourceCommit: advisoryOnly, head });
+    const stub = { ok: true, failures: [], notes: [], assets: new Map(), serial, list, get candidate() { throw new Error("the stub throws"); } };
     let thrown = null;
     let r;
     try { r = await signPrepared({ ...opts, prepared: stub }); } catch (e) { thrown = e.message; }
@@ -1694,14 +1827,267 @@ export async function run() {
 
     // A null listing, written as the prepare job writes it and read back as root reads it.
     const gate = await catalogueGate({ root: t.dir, serial, head, limit: 1048576 });
-    const nulled = { ...gate, candidate: { ...gate.candidate, signed: { ...gate.candidate.signed, plugins: [...gate.candidate.signed.plugins, null] } } };
+    const nulled = { ...gate, list, candidate: { ...gate.candidate, signed: { ...gate.candidate.signed, plugins: [...gate.candidate.signed.plugins, null] } } };
     const dir = path.join(tmp, "split-null-listing", "prepared");
-    writePrepared(dir, { sourceCommit: advisoryOnly, gate: nulled });
+    writePrepared(dir, { sourceCommit: advisoryOnly, gate: nulled, list });
     const read = readPrepared(dir, { sourceCommit: advisoryOnly });
     assertEqual(read.ok, false, "a null listing read as a catalogue");
     listGoesOut("a null listing through the artifact", await signPrepared({ ...opts, prepared: read }));
     // And handed past the reader, straight to the signer: carried, never thrown.
     listGoesOut("a null listing past the reader", await signPrepared({ ...opts, prepared: nulled }));
+  });
+
+  await test("the split changes no signed byte: what root commits is the generators' output, signed, through the artifact or in one process", async () => {
+    // The checks and the list's build left the key job (contract 6.48.0's
+    // TRUST-31); what a client is served must not move by a byte. The
+    // catalogue and the list root commits are exactly build-index's and
+    // revocations.mjs's documents signed by bot/sign-index.mjs and
+    // tools/sign-revocations.mjs, and the artifact round trip (writePrepared,
+    // then readPrepared, as sign.yml's two jobs hand it over) changes nothing.
+    const t = presentationTree("bytes-unchanged", { trustKeys: [BOOTSTRAP] });
+    t.write("tools/revocations/ASTRA-2026-0001.json", advisory("ASTRA-2026-0001", "raster-plugin"));
+    const sourceCommit = t.commit("three listings with pictures, and an advisory");
+    const now = "2026-09-19T00:00:00Z";
+    const opts = { root: t.dir, sourceCommit, head: { present: false }, now, available: [signerFor(BOOTSTRAP)] };
+    const inProcess = await signRun(opts);
+    assertEqual(inProcess.commit, true, `the run did not commit: ${inProcess.refusals.join(" | ")}`);
+    const serials = serialsAt({ root: t.dir, sha: sourceCommit });
+    const issuedAt = new Date(now);
+    const built = buildCatalogue({ root: t.dir, serial: serials.index });
+    assertEqual(inProcess.files[SIGNED_FILES.index],
+      catalogueStringify(signIndex(built.doc, { signer: signerFor(BOOTSTRAP), issuedAt })), "the catalogue's bytes moved");
+    assertEqual(inProcess.files[SIGNED_FILES.revocations],
+      stableStringify(signRevocations(buildRevocations({ root: t.dir, serial: serials.revocations }), { signer: signerFor(BOOTSTRAP), issuedAt })),
+      "the withdrawal list's bytes moved");
+    for (const [rel, bytes] of built.assets) assertEqual(inProcess.files[rel]?.equals(bytes), true, `${rel} moved`);
+
+    const dir = path.join(tmp, "bytes-unchanged-artifact");
+    const documents = await prepareDocuments({ root: t.dir, sourceCommit, head: { present: false }, limit: 1048576 });
+    writePrepared(dir, { sourceCommit, gate: documents, list: documents.list });
+    const viaArtifact = await signPrepared({ ...opts, prepared: readPrepared(dir, { sourceCommit }) });
+    assertEqual(Object.keys(viaArtifact.files).sort().join(" "), Object.keys(inProcess.files).sort().join(" "), "the artifact changed which files commit");
+    for (const [rel, bytes] of Object.entries(inProcess.files)) {
+      assertEqual(Buffer.from(viaArtifact.files[rel]).equals(Buffer.from(bytes)), true, `${rel} differs through the artifact`);
+    }
+  });
+
+  await test("the key job signs a document only on the prepare job's pass: a verdict missing or failed, a malformed list, each refuses that document alone", async () => {
+    const t = makeTree("verdicts");
+    t.addListing("dice-roller");
+    const first = t.commit("a listing");
+    const issuedAt = new Date("2026-09-19T00:00:00Z");
+    const head = headFrom({
+      index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+      revocations: signRevocations({ signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } }, { signer: signerFor(KEY_A), issuedAt }),
+      trust: trustDelegating([KEY_A]), sha: first,
+    });
+    t.addListing("second-plugin");
+    t.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+    const both = t.commit("a second listing and an advisory");
+    const opts = { root: t.dir, sourceCommit: both, head, now: "2026-09-19T02:00:00Z",
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) };
+    const documents = await prepareDocuments({ root: t.dir, sourceCommit: both, head, limit: 1048576 });
+    const through = async (name, edit) => {
+      const dir = path.join(tmp, `verdicts-${name}`);
+      writePrepared(dir, { sourceCommit: both, gate: documents, list: documents.list });
+      edit(dir);
+      return signPrepared({ ...opts, prepared: readPrepared(dir, { sourceCommit: both }) });
+    };
+    const editJson = (dir, file, fn) => {
+      const doc = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
+      fn(doc);
+      fs.writeFileSync(path.join(dir, file), JSON.stringify(doc));
+    };
+    const outcome = (r) => `${r.documents.index.decision} ${r.documents.revocations.decision} ${r.commit}`;
+
+    const passed = await through("pass", () => {});
+    assertEqual(outcome(passed), "changed changed true", "both passed and were not both signed");
+    // The catalogue's verdict: anything but "pass" carries it, and the list still commits.
+    for (const [what, verdict] of [["failed", "fail"], ["a word that is not pass", "ok"], ["null", null]]) {
+      const r = await through(`catalogue-${what.split(" ")[0]}`, (d) => {
+        editJson(d, "plan.json", (p) => { p.catalogue.verdict = verdict; if (verdict === "fail") p.catalogue.failures = ["the schema refused it"]; });
+        if (verdict === "fail") { fs.rmSync(path.join(d, "index.json")); fs.rmSync(path.join(d, "assets"), { recursive: true, force: true }); }
+      });
+      assertEqual(outcome(r), "carry changed true", `a catalogue whose verdict is ${what} was signed, or took the list down`);
+    }
+    // An asset file the catalogue does not name refuses the catalogue alone (SERVE-115's rule, in root).
+    const stray = await through("asset-stray", (d) => {
+      const bytes = Buffer.from("a file nobody names");
+      fs.mkdirSync(path.join(d, "assets"), { recursive: true });
+      fs.writeFileSync(path.join(d, "assets", `${sha256Hex(bytes)}.md`), bytes);
+    });
+    assertEqual(outcome(stray), "carry changed true", "a catalogue with a stray asset file was signed, or took the list down");
+    // The list's verdict, and its shape: the list is carried, and the catalogue still commits.
+    const failedList = await through("list-fail", (d) => {
+      editJson(d, "plan.json", (p) => { p.list.verdict = "fail"; p.list.failures = ["an advisory breaks MOD-41"]; });
+      fs.rmSync(path.join(d, "revocations.json"));
+    });
+    // The head's list is two hours old: it stays served, on the re-sign schedule, and the run says so.
+    assertEqual(outcome(failedList), "changed carry true", "a list whose verdict failed was signed");
+    assertEqual(failedList.files[SIGNED_FILES.revocations], head.bytes.revocations, "the fallback is not the head's list as served");
+    assert(failedList.alerts.some((a) => a.includes("an advisory breaks MOD-41")), `the carry does not say why: ${failedList.alerts.join(" | ")}`);
+    const malformed = await through("list-shape", (d) => editJson(d, "revocations.json", (l) => { l.signed.revocations[0].kind = "url"; }));
+    assertEqual(outcome(malformed), "changed carry true", "a malformed list was signed");
+    assert(malformed.alerts.some((a) => a.includes("has the kind \"url\"")), `the carry does not name the shape: ${malformed.alerts.join(" | ")}`);
+    const recount = await through("list-serial", (d) => {
+      editJson(d, "revocations.json", (l) => { l.signed.serial += 5; });
+      editJson(d, "plan.json", (p) => { p.list.serial += 5; });
+    });
+    // The serial is root's count and the content root's build: a list the prepare job wrote at another serial changes neither.
+    assertEqual(outcome(recount), "changed changed true", "root did not sign its own build");
+    assertEqual(JSON.parse(recount.files[SIGNED_FILES.revocations]).signed.serial, serialsAt({ root: t.dir, sha: both }).revocations,
+      "the signed list is not at root's count");
+    assertEqual(recount.files[SIGNED_FILES.revocations], passed.files[SIGNED_FILES.revocations], "the prepare job's serial reached the signed bytes");
+
+    // The withdrawal-only run (no verdict to read) signs the list from the artifact, and nothing else new.
+    const hold = { outcome: "hold", answers: [], message: "TRUST-31's verdict read gave no answer for abc (404)" };
+    const dir = path.join(tmp, "verdicts-hold");
+    writePrepared(dir, { sourceCommit: both, gate: documents, list: documents.list });
+    const held = await signPrepared({ ...opts, verdict: hold, prepared: readPrepared(dir, { sourceCommit: both }) });
+    assertEqual(outcome(held), "carry changed true", "the withdrawal-only run did not sign the list alone");
+  });
+
+  await test("a failed build never ages the list: with no artifact, the head's list is re-signed at its serial with fresh times", async () => {
+    const t = makeTree("list-never-ages");
+    t.addListing("dice-roller");
+    t.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+    const first = t.commit("a listing and an advisory");
+    const issuedAt = new Date("2026-09-12T00:00:00Z");
+    const served = signRevocations(buildRevocations({ root: t.dir, serial: serialsAt({ root: t.dir, sha: first }).revocations }),
+      { signer: signerFor(KEY_A), issuedAt });
+    const head = headFrom({
+      index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+      revocations: served, trust: trustDelegating([KEY_A]), sha: first,
+    });
+    const now = "2026-09-18T23:00:00Z";
+    const missing = readPrepared(path.join(tmp, "list-never-ages-none"), { sourceCommit: first });
+    const r = await signPrepared({ root: t.dir, sourceCommit: first, head, now, prepared: missing,
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) });
+    assertEqual(`${r.documents.revocations.decision} ${r.commit}`, "resign true", "the list was carried as it was, to expire");
+    const list = JSON.parse(r.files[SIGNED_FILES.revocations]);
+    assertEqual(stableStringify(contentOf(list)), stableStringify(contentOf(served)), "the re-signed list is not the head's content");
+    assertEqual([list.signed.issued_at, list.signed.expires_at].join(" "), "2026-09-18T23:00:00Z 2026-09-25T23:00:00Z", "the times are not fresh");
+    assertEqual(r.documents.index.decision, "carry", "the catalogue was not carried");
+    assert(r.alerts.some((a) => a.startsWith("RESIGNED registry/v1/revocations.json AS SERVED")), `no alert says so: ${r.alerts.join(" | ")}`);
+    assertEqual(r.status, "red", "a run that publishes nothing new reported green");
+
+    // On the re-sign schedule, not every run: a head list issued an hour ago stays served as it is, with the alert.
+    const fresh = headFrom({
+      index: head.documents.index, sha: first, trust: trustDelegating([KEY_A]),
+      revocations: signRevocations({ $comment: served.$comment, signatures: [], signed: contentOf(served) },
+        { signer: signerFor(KEY_A), issuedAt: new Date("2026-09-18T22:00:00Z") }),
+    });
+    const early = await signPrepared({ root: t.dir, sourceCommit: first, head: fresh, now, prepared: missing,
+      available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) });
+    assertEqual(`${early.documents.revocations.decision} ${early.commit}`, "carry false", "a fresh head list was re-signed before its schedule");
+    assertEqual(early.files[SIGNED_FILES.revocations], fresh.bytes.revocations, "the fresh head list is not served as it is");
+    assert(early.alerts.some((a) => a.startsWith("RESIGNED registry/v1/revocations.json AS SERVED") && a.includes("at 20 h")),
+      `the first failing run raised no RESIGNED alert: ${early.alerts.join(" | ")}`);
+    // And on a push run, the 34 h backstop holds the same way.
+    const pushed = await signPrepared({ root: t.dir, sourceCommit: first, head, now: "2026-09-12T23:00:00Z", prepared: missing,
+      resignAfterHours: 34, available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) });
+    assertEqual(pushed.documents.revocations.decision, "carry", "a 23 h old list was re-signed before the 34 h backstop");
+  });
+
+  await test("#552 N1: a `signed` head that does not verify is never a floor, a trust.json or a list root re-signs", async () => {
+    // Any writer can fast-forward `signed`. A forged head list at serial
+    // 999999, empty, used to raise SERVE-36's floor over root's own list, and
+    // the fallback then re-signed the forgery with the real key, lifting
+    // every withdrawal.
+    const t = makeTree("forged-head");
+    t.addListing("dice-roller");
+    t.write("tools/revocations/ASTRA-2026-0001.json", advisory());
+    const first = t.commit("a listing and an advisory");
+    const recount = serialsAt({ root: t.dir, sha: first }).revocations;
+    const issuedAt = new Date("2026-09-12T00:00:00Z");
+    const now = "2026-09-18T23:00:00Z";
+    const keys = { available: [signerFor(KEY_A)], delegatedAt: new Map([[KEY_A, "2026-09-01T00:00:00Z"]]) };
+    const index = signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt });
+    const emptyAt = (serial) => ({ signed: { schema: REVOCATIONS_SCHEMA, serial, revocations: [] } });
+    // The forger holds no index key and no root key: KEY_B, under a trust.json KEY_B signed itself.
+    const selfTrust = signEnvelope({ domain: TRUST_SCHEMA, signed: trustDelegating([KEY_B]).signed, signers: [{ key_id: KEY_B, privateKey: testKeys[KEY_B].privateKey }] });
+    const forged = headFrom({
+      index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_B), issuedAt }),
+      revocations: signRevocations(emptyAt(999999), { signer: signerFor(KEY_B), issuedAt }), trust: selfTrust, sha: first,
+    });
+    assertEqual(forged.verified, false, "a head whose trust.json no root signed was verified");
+    assert(forged.verify_problems.some((p) => p.includes("not signed by a root key")), forged.verify_problems.join(" | "));
+    // A real trust.json, but a list its index key never signed, is not verified either.
+    // At root's own count, so only the verdict keeps it from a re-sign.
+    const swapped = headFrom({ index, revocations: signRevocations(emptyAt(recount), { signer: signerFor(KEY_B), issuedAt }), trust: trustDelegating([KEY_A]), sha: first });
+    assertEqual(swapped.verified, false, "a list signed by an undelegated key verified");
+
+    // The prepare job reads the same verdict: the forgery raises no floor there either.
+    const prepared = await prepareDocuments({ root: t.dir, sourceCommit: first, head: { ...forged, verified: undefined }, limit: 1048576, rootKeys: TEST_ROOT_KEYS });
+    assertEqual(`${prepared.ok} ${prepared.list.ok}`, "true true", `the prepare job compared against an unverified head: ${[...prepared.failures, ...prepared.list.failures].join(" | ")}`);
+    // With root's own list built: it is signed at root's count, the forgery's floor ignored.
+    const r = await signRun({ root: t.dir, sourceCommit: first, head: forged, now, ...keys });
+    assertEqual(`${r.documents.revocations.decision} ${r.documents.revocations.serial}`, `changed ${recount}`, `root's own list was not signed: ${r.refusals.join(" | ")}`);
+    assertEqual(JSON.parse(r.files[SIGNED_FILES.revocations]).signed.revocations.length, 1, "the advisory is not in the signed list");
+    assert(r.alerts.some((a) => a.startsWith("UNVERIFIED `signed` HEAD")), `no alert names the unverified head: ${r.alerts.join(" | ")}`);
+    // And the catalogue publishes past it (review of f4b49453, S2): a refusal
+    // would carry the forgery's bytes for as long as it stands.
+    assertEqual(r.documents.index.decision, "changed", `one bad push to \`signed\` stopped the catalogue: ${r.alerts.join(" | ")}`);
+    assert(r.files[SIGNED_FILES.index] !== forged.bytes.index, "the forged head's catalogue bytes were committed");
+
+    // With no list from the prepare job: the forgery is carried as it is, never re-signed.
+    const missing = readPrepared(path.join(tmp, "forged-head-none"), { sourceCommit: first });
+    for (const [what, head] of [["forged", forged], ["swapped", swapped]]) {
+      const fb = await signPrepared({ root: t.dir, sourceCommit: first, head, now, prepared: missing, ...keys });
+      assertEqual(fb.documents.revocations.decision, "carry", `${what}: the unverified head's list was ${fb.documents.revocations.decision}`);
+      assertEqual(fb.files[SIGNED_FILES.revocations] ?? head.bytes.revocations, head.bytes.revocations, `${what}: the carried list is not the head's bytes`);
+      assertEqual(fb.commit, false, `${what}: a run carrying an unverified head committed`);
+    }
+
+    // A verified head is re-signed only at a serial not above root's count, and only in the shape root signs.
+    const realTrust = trustDelegating([KEY_A]);
+    const above = headFrom({ index, revocations: signRevocations(emptyAt(recount + 1), { signer: signerFor(KEY_A), issuedAt }), trust: realTrust, sha: first });
+    assertEqual(above.verified, true, "the fixture's verified head did not verify");
+    const high = await signPrepared({ root: t.dir, sourceCommit: first, head: above, now, prepared: missing, ...keys });
+    assertEqual(high.documents.revocations.decision, "carry", "a head list above root's own count was re-signed");
+    const bent = signEnvelope({ domain: REVOCATIONS_SCHEMA, signed: { schema: REVOCATIONS_SCHEMA, serial: recount, issued_at: issuedAt.toISOString(),
+      expires_at: "2026-09-19T00:00:00Z", revocations: [{ kind: "no-such-kind", value: "x" }] }, signers: [{ key_id: KEY_A, privateKey: testKeys[KEY_A].privateKey }] });
+    const shaped = headFrom({ index, revocations: bent, trust: realTrust, sha: first });
+    assertEqual(shaped.verified, true, "the bent list's head did not verify");
+    const odd = await signPrepared({ root: t.dir, sourceCommit: first, head: shaped, now, prepared: missing, ...keys });
+    assertEqual(odd.documents.revocations.decision, "carry", "a head list of a shape root does not sign was re-signed");
+
+    // A trust.json that fails root's check finds no stand-in in an unverified head: the run refuses.
+    t.write(SIGNED_FILES.trust, { ...realTrust, signatures: [] });
+    const unsigned = t.commit("an unsigned trust.json");
+    let refused = null;
+    try { await signRun({ root: t.dir, sourceCommit: unsigned, head: forged, now, ...keys }); } catch (e) { refused = e.message; }
+    assert(refused?.includes("`signed`'s head is not verified"), `the run planned from an unverified head's trust.json: ${refused}`);
+  });
+
+  await test("the prepare job runs the checks the key job dropped and records each document's verdict", async () => {
+    // A catalogue the schema refuses in its signed form, a catalogue naming an
+    // asset the build has no bytes for, and an advisory MOD-41 refuses: each
+    // is a "fail" in the plan, apart from the other document.
+    const t = makeTree("prepare-checks");
+    t.addListing("dice-roller");
+    t.write("tools/revocations/ASTRA-2026-0001.json", { ...advisory(), reason: "see https://example.com" });
+    const sourceCommit = t.commit("a listing and an advisory whose reason is a link");
+    const head = { present: false };
+    const documents = await prepareDocuments({ root: t.dir, sourceCommit, head, limit: 1048576 });
+    const dir = path.join(tmp, "prepare-checks-artifact");
+    const plan = writePrepared(dir, { sourceCommit, gate: documents, list: documents.list });
+    assertEqual(`${plan.catalogue.verdict} ${plan.list.verdict}`, "pass fail", "the advisory's MOD-41 failure was not the list's verdict alone");
+    assert(plan.list.failures.some((f) => f.includes("URI scheme")), `the list's failure does not say why: ${plan.list.failures.join(" | ")}`);
+    assertEqual(fs.existsSync(path.join(dir, "revocations.json")), false, "a failed list was written");
+
+    // The schema, on the signed form: a member index-v1.json does not allow.
+    const bent = { ...documents.candidate, signed: { ...documents.candidate.signed, unexpected: true } };
+    assert(/does not validate against schema\/index-v1\.json/.test(indexSchemaProblem({ doc: signIndex(bent, { signer: signerFor(KEY_A), issuedAt: new Date() }) }) ?? ""),
+      "the schema check passed a catalogue with a member the schema does not allow");
+    // An asset the build has no bytes for fails the gate, with the build's own read.
+    const withIcon = presentationTree("prepare-checks-assets", { trustKeys: [KEY_A] });
+    const sha = withIcon.commit("three listings with pictures");
+    const good = await catalogueGate({ root: withIcon.dir, serial: serialsAt({ root: withIcon.dir, sha }).index, head, limit: 1048576 });
+    assertEqual(good.ok, true, good.failures.join(" | "));
+    assert(typeof good.largest === "string" && good.largest.length > 0, "the gate does not name the heaviest listings");
+    const missing = assetFilesFor(good.candidate, () => null);
+    assert(missing.problems.length > 0, "the asset check passes a catalogue whose files are not there");
   });
 
   await test("TRUST-31's verdict (6.43.0): live signs, shadow signs nothing, no answer signs the withdrawal list alone", async () => {

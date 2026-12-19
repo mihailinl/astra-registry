@@ -76,7 +76,7 @@ function headFrom({ index, revocations, trust = trustDelegating([KEY_A]), root =
     bytes[name] = stableStringify(doc);
     documents[name] = JSON.parse(bytes[name]);
   }
-  return { present: true, reason: null, sha, bytes, documents, parseErrors: [] };
+  return { present: true, reason: null, sha, bytes, documents, parseErrors: [], verified: true };
 }
 
 const listing = (id, extra = {}) => ({
@@ -695,6 +695,14 @@ export async function run() {
     assert(entries.some((p) => p.id === "second-plugin"), "another author's listing did not publish");
     assert(plan.alerts.some((a) => a.startsWith("RESTORED dice-roller 1.0.0")), `nobody was paged: ${JSON.stringify(plan.alerts)}`);
     assert(!plan.alerts.some((a) => a.startsWith("CARRY")), `the catalogue was carried: ${JSON.stringify(plan.alerts)}`);
+
+    // #555's review: a restore the run does not sign says so. Under a
+    // withdrawal-only hold the catalogue is kept at the head, so the page
+    // reads "not signed: RESTORED …" and nobody looks for a served change.
+    const held = await planRun({ root: t.dir, sourceCommit: second, head, now: "2026-09-19T01:00:00Z", hold: "a TRUST-31 hold, for the test" });
+    assert(!["changed", "resign"].includes(held.documents.index.decision), `the held catalogue was signed: ${held.documents.index.decision}`);
+    assert(held.alerts.some((a) => a.startsWith("not signed: RESTORED dice-roller 1.0.0")), `the unsigned restore was paged as signed: ${JSON.stringify(held.alerts)}`);
+    assert(!held.alerts.some((a) => a.startsWith("RESTORED")), JSON.stringify(held.alerts));
   });
 
   await test("a version only an OLDER signed catalogue listed, back on main with other bytes, still carries", async () => {
@@ -706,15 +714,22 @@ export async function run() {
     const head = { ...headFrom({ index: empty, revocations: servedRevocations }), ref: "refs/astra-signer/signed" };
     const gate = await catalogueGate({ root: t.dir, serial: 6, head, limit: 1048576 });
     assertEqual(gate.ok, false, "a version signed as A long ago was signed as B");
-    assert(gate.failures.some((f) => f.includes("dice-roller 1.0.0 was signed with other bytes") && f.includes("older than")),
+    assert(gate.failures.some((f) => f.includes("dice-roller 1.0.0 was signed with another release record") && f.includes("older than")),
       JSON.stringify(gate.failures));
+    // The same history under a head that does not verify: nothing is put
+    // back from that head, and the history still refuses.
+    const forgedHead = { ...headFrom({ index: servedIndex("b".repeat(64)), revocations: servedRevocations }), ref: "refs/astra-signer/signed", verified: false };
+    const forged = await catalogueGate({ root: t.dir, serial: 6, head: forgedHead, limit: 1048576 });
+    assertEqual(forged.ok, false, "an unverified head let a version signed as A be signed as B");
+    assert(forged.failures.some((f) => f.includes("does not verify, so nothing is put back")), JSON.stringify(forged.failures));
     // Bytes A pass.
     const u = makeTree("served-bytes-history-same");
     u.addListing("dice-roller");
     u.commit("dice-roller 1.0.0 with bytes A");
-    signedBranch(u, [servedIndex("a".repeat(64)), empty]);
+    // The record main lists is the one signed: the generator's own, not a hand-written one.
+    signedBranch(u, [buildIndex({ root: u.dir, serial: 1 }), empty]);
     const same = await catalogueGate({ root: u.dir, serial: 6, head, limit: 1048576 });
-    assert(!same.failures.some((f) => f.includes("was signed with other bytes")), JSON.stringify(same.failures));
+    assert(!same.failures.some((f) => f.includes("was signed with another release record")), JSON.stringify(same.failures));
   });
 
   // Review of #554 at ce5b764c (S2): putting the head's WHOLE entry back undid
@@ -791,8 +806,14 @@ export async function run() {
     assert(gate.alerts.some((a) => a.startsWith("RESTORED dice-roller 1.0.0")), JSON.stringify(gate.alerts));
     assertEqual(gate.candidate.signed.plugins.find((p) => p.id === "dice-roller").releases[0].artifacts["linux-x64"].sha256,
       "a".repeat(64), "the head's bytes were not put back");
-    const unchanged = await catalogueGate({ root: t.dir, serial: 5, head: headFrom({ index: servedIndex("b".repeat(64)), revocations: servedRevocations }), limit: 1048576 });
+    const unchanged = await catalogueGate({ root: t.dir, serial: 5, head: headFrom({ index: buildIndex({ root: t.dir, serial: 1 }), revocations: servedRevocations }), limit: 1048576 });
     assertEqual(unchanged.alerts.length, 0, JSON.stringify(unchanged.alerts));
+    // A head that does not verify is anyone's: its records are never put back.
+    const forged = await catalogueGate({ root: t.dir, serial: 5, head: { ...headFrom({ index: servedIndex("a".repeat(64)), revocations: servedRevocations }), verified: false }, limit: 1048576 });
+    assertEqual(forged.alerts.length, 0, `a forged head's record was restored: ${JSON.stringify(forged.alerts)}`);
+    assertEqual(forged.candidate.signed.plugins.find((p) => p.id === "dice-roller").releases[0].artifacts["linux-x64"].sha256,
+      "b".repeat(64), "a forged head's bytes went into the catalogue");
+    assert(forged.notes.some((n) => n.includes("not verified, so TRUST-51 restores nothing from it")), JSON.stringify(forged.notes));
   });
 
   await test("an unchanged document is a no-op at 19 h and re-signed at 20 h", () => {

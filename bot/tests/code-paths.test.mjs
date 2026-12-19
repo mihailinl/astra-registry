@@ -40,7 +40,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cleanEnv, fixtureEnv } from "../../tools/lib/git-env.mjs";
 import { ROLLOUT_MARKER_RE } from "../../tools/priv-scan.mjs";
-import { BUILTINS, importClosure as walkImports, loadsByReading, localImports } from "../../tools/lib/import-closure.mjs";
+import {
+  BUILTINS, ROOT_BUILTINS, importClosure as walkImports, loadsByReading, localImports,
+} from "../../tools/lib/import-closure.mjs";
 import { parseLists, sortEntries } from "../../tools/lib/trust31-set.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -117,9 +119,12 @@ export function inSet(p) {
 // request is acknowledged by the service itself (6.43.0's automatic
 // acknowledgement), announced to him with a «Вернуть» stop. Since 6.48.0 the
 // root is being narrowed to keys and signing (the owner, Telegram #58,
-// 2026-11-28): the catalogue build left the job that holds the key (the
-// `prepare` job, `tools/signer/prepare.mjs`), so what runs where the key is
-// is `tools/signer/run.mjs` and what it loads, and nothing else.
+// 2026-11-28): the catalogue build and every check on the catalogue and the
+// withdrawal list left the job that holds the key (the `prepare` job,
+// `tools/signer/prepare.mjs`), so what runs where the key is is
+// `tools/signer/run.mjs` and what it loads — signing, canonical bytes, the
+// serials, the TRUST-31 verdict read, the key window, git plumbing, trailers
+// and the shapes it holds the two documents to — and nothing else.
 //
 // Exact files, never directories: a directory entry would let a file be added
 // beside the signer's code and judged as root or not by where it sits, when
@@ -130,12 +135,11 @@ export function inSet(p) {
 // narrowing one merges only on the owner's word ("Who changes the lists"),
 // and the canary fails that way too.
 //
-// The root is the closure of ROOT_ENTRY_POINTS, plus ROOT_EXTRAS (each with
-// the reason it is root although no entry point imports it), plus RETIRING:
-// the files 6.48.0's root still names that the entry points no longer load,
-// which contract 6.49.0 removes on the owner's word (the narrowing plan's
-// steps 5-7). The canary holds that sum to ROOT exactly, so RETIRING is the
-// exact list step 7 deletes, and it shrinks to nothing then.
+// The root is the closure of ROOT_ENTRY_POINTS plus ROOT_EXTRAS, each with
+// the reason it is root although no entry point needs to import it; the five
+// KEY_FILES are extras whether or not the closure also loads them. The canary
+// holds that union to ROOT exactly: a file loaded and not rooted, or rooted
+// for no stated reason, is red.
 export const ROOT = LISTS.root;
 
 /** The workflow whose `publish` job holds the index signing key. */
@@ -165,78 +169,27 @@ export const ROOT_ENTRY_POINTS = Object.freeze([
 export const ROOT_EXTRAS = Object.freeze({
   [SIGN_WORKFLOW]: { why: "decides which job gets the key and what it runs" },
   [PINS_WORKFLOW]: { why: "the fingerprint channel's workflow, which runs main's copy on pull_request_target" },
-  "bot/lib/roots.mjs": { why: "the compiled root public keys every trust.json is verified against" },
   "tools/sign-trust.mjs": { why: "writes and signs trust.json in the operator's root ceremony" },
   "tools/lib/trust31-set.mjs": { why: "the reader of the two lists" },
   [LISTS_FILE]: { why: "the registry's copy of the two lists", reader: "tools/lib/trust31-set.mjs" },
+  [ACT_VERIFIER]: { why: "the verifier of the owner's acts (TRUST-48), a key file and an entry point" },
+  "bot/lib/roots.mjs": { why: "the compiled root public keys every trust.json is verified against, a key file" },
   "bot/lib/operator-passkeys.json": { why: "TRUST-48's pin", reader: ACT_VERIFIER },
-  "policy/first-party.json": { why: "grants astra_team, an entitlement", reader: "tools/lib/first-party.mjs" },
   "policy/index-key-retirements.json": { why: "decides whether a dropped index key was retired or compromised", reader: "tools/signer/key-window.mjs" },
 });
 
 /**
- * Root files at 6.48.0 that no entry point loads after the split. Contract
- * 6.49.0 removes them, on the owner's word; until then they stay root, and a
- * change to one still waits for him. Sorted by bytes.
+ * The key files: root whatever the closure says, so a declared extra even when
+ * an entry point loads it (the contract review's item (i)). Moving an import
+ * must never be what decides whether the compiled roots, the owner's pin, the
+ * act verifier, the retirement record or the trust ceremony are root.
  */
-export const RETIRING = Object.freeze([
-  "bot/baseline.mjs",
-  "bot/decide.mjs",
-  "bot/export-issues.mjs",
-  "bot/ingest.mjs",
-  "bot/lib/attestation.mjs",
-  "bot/lib/binding.mjs",
-  "bot/lib/bundle.mjs",
-  "bot/lib/certificate.mjs",
-  "bot/lib/codes.mjs",
-  "bot/lib/compile-decision.mjs",
-  "bot/lib/decisions.mjs",
-  "bot/lib/derive.mjs",
-  "bot/lib/github.mjs",
-  "bot/lib/holds.mjs",
-  "bot/lib/identity.mjs",
-  "bot/lib/listing-state.mjs",
-  "bot/lib/locales.mjs",
-  "bot/lib/names.mjs",
-  "bot/lib/oidc.mjs",
-  "bot/lib/operator-act.mjs",
-  "bot/lib/ownership.mjs",
-  "bot/lib/policy.mjs",
-  "bot/lib/policy/comment.mjs",
-  "bot/lib/policy/constants.mjs",
-  "bot/lib/policy/decision.mjs",
-  "bot/lib/policy/queue.mjs",
-  "bot/lib/policy/release.mjs",
-  "bot/lib/policy/sla.mjs",
-  "bot/lib/policy/time.mjs",
-  "bot/lib/policy/track-record.mjs",
-  "bot/lib/poll.mjs",
-  "bot/lib/probe.mjs",
-  "bot/lib/rpcscan.mjs",
-  "bot/lib/safe.mjs",
-  "bot/lib/service-decide.mjs",
-  "bot/lib/service-jobs.mjs",
-  "bot/lib/service-results.mjs",
-  "bot/lib/service.mjs",
-  "tools/build-index.mjs",
-  "tools/coverage/git.mjs",
-  "tools/lib/first-party.mjs",
-  "tools/lib/json-literal.mjs",
-  "tools/lib/platform.mjs",
-  "tools/lib/priv-rules.mjs",
-  "tools/lib/reserved.mjs",
-  "tools/lib/review-mark.mjs",
-  "tools/lib/schema-patterns.mjs",
-  "tools/lib/tags.mjs",
-  "tools/lib/tree-modes.mjs",
-  "tools/lib/zip.mjs",
-  "tools/served-set/main-vs-signed.mjs",
-  "tools/served-set/provenance.mjs",
-  "tools/served-set/report.mjs",
-  "tools/served-set/served-vs-signed.mjs",
-  "tools/signer/pages.mjs",
-  "tools/signer/plan.mjs",
-  "tools/validate.mjs",
+export const KEY_FILES = Object.freeze([
+  "bot/lib/operator-act-verify.mjs",
+  "bot/lib/operator-passkeys.json",
+  "bot/lib/roots.mjs",
+  "policy/index-key-retirements.json",
+  "tools/sign-trust.mjs",
 ]);
 
 /** Root files that may be absent from the tree, with the module that names the path and why it is absent. */
@@ -1420,14 +1373,22 @@ function derivedRoot() {
   const pins = workflowScripts(PINS_WORKFLOW);
   assert.deepEqual(pins, ["tools/lib/passkey-pins-send.mjs", "tools/passkey-pins.mjs"],
     `${PINS_WORKFLOW} runs ${pins.join(", ") || "no node script"}; the fingerprint channel runs root code alone`);
-  const { modules, missing, unfollowable } = importClosure([...ROOT_ENTRY_POINTS]);
+  const { modules, missing, unfollowable, foreign, runs: hidden } = importClosure([...ROOT_ENTRY_POINTS]);
   assert.deepEqual(missing, [], `root code imports files that are not on the tree: ${missing.join(", ")}`);
   // A load the walk cannot follow would load a module this canary never sees (review F3).
   assert.deepEqual(unfollowable, [],
     `root code loads modules the closure walk cannot follow: ${unfollowable.join("; ")}. Use a static import or a literal import("./…")`);
+  // So would a specifier resolved by anything but the path the walk follows.
+  assert.deepEqual(foreign, [],
+    `root code imports by a specifier that is not ./, ../ or node: (a package, a bare builtin, a # name, a file: URL): ` +
+    `${foreign.join("; ")}`);
+  // And a child process other than git, `vm`, `Function(` or `eval(`: each runs code the walk never reads, where the key is.
+  assert.deepEqual(hidden, [],
+    `root code runs code the closure walk does not read: ${hidden.join("; ")}. Root code starts \`git\` alone, by name ` +
+    'with the literal "git" first, and loads code by static import only');
   for (const [file, { reader }] of Object.entries(ROOT_EXTRAS)) {
     if (!reader) continue;
-    assert.ok(modules.includes(reader) || Object.hasOwn(ROOT_EXTRAS, reader) || RETIRING.includes(reader),
+    assert.ok(modules.includes(reader) || Object.hasOwn(ROOT_EXTRAS, reader),
       `${file} is rooted as data ${reader} reads, and ${reader} is not root`);
     assert.ok(read(reader).includes(file.split("/").pop()), `${file} is rooted as data ${reader} reads, and ${reader} no longer names it`);
   }
@@ -1448,7 +1409,7 @@ test("the trust root is exact files, inside the set, on the tree", () => {
     assert.ok(onTree.has(r), `${r} is in the root and not on the tree`);
   }
   for (const r of ROOT_NOT_ON_TREE.keys()) assert.ok(ROOT.includes(r), `${r} is excused and not in the root`);
-  for (const e of [...ROOT_ENTRY_POINTS, ...Object.keys(ROOT_EXTRAS), ...RETIRING]) {
+  for (const e of [...ROOT_ENTRY_POINTS, ...Object.keys(ROOT_EXTRAS)]) {
     assert.ok(ROOT.includes(e), `${e} is named as root here and is not in ${LISTS_FILE}'s \`root\``);
   }
 });
@@ -1466,7 +1427,7 @@ test("the set and the root digest to the contract's tokens", () => {
   console.log(`root  trust root: ${ROOT.length} files, sha256 ${listDigest(ROOT)}`);
 });
 
-test("canary (e): what the root entry points load is root, and the root is that, its extras and what 6.49.0 retires", () => {
+test("canary (e): what the root entry points load is root, and the root is exactly that and its declared extras", () => {
   const { modules } = derivedRoot();
   const rooted = new Set(ROOT);
   const unrooted = modules.filter((f) => !rooted.has(f));
@@ -1476,15 +1437,16 @@ test("canary (e): what the root entry points load is root, and the root is that,
     "service's automatic acknowledgement, without the owner. Root it: a contract MINOR adds it to TRUST-31's root " +
     `fence, then ${LISTS_FILE}`);
   const loaded = new Set(modules);
-  const extras = Object.keys(ROOT_EXTRAS).filter((f) => loaded.has(f));
+  const extras = Object.keys(ROOT_EXTRAS).filter((f) => loaded.has(f) && !KEY_FILES.includes(f));
   assert.deepEqual(extras, [], `ROOT_EXTRAS names files an entry point loads, so their reason is the closure: ${extras.join(", ")}`);
   const rest = sortEntries(ROOT.filter((f) => !loaded.has(f) && !Object.hasOwn(ROOT_EXTRAS, f)));
-  assert.deepEqual(rest, [...RETIRING],
-    "the root, less what the entry points load and the declared extras, is not RETIRING. A file in the first list " +
-    "and not the second is root for no reason this file states; one in the second and not the first is loaded " +
-    "again or left the root. Removing a root entry merges only on the owner's word (TRUST-31, \"Who changes the lists\")");
+  assert.deepEqual(rest, [],
+    `the root names files no entry point loads and no extra declares: ${rest.join(", ")}. Each is root for no reason ` +
+    "this file states. Removing a root entry merges only on the owner's word (TRUST-31, \"Who changes the lists\")");
+  const extrasAbsent = Object.keys(ROOT_EXTRAS).filter((f) => !ROOT.includes(f));
+  assert.deepEqual(extrasAbsent, [], `declared extras missing from the root: ${extrasAbsent.join(", ")}`);
   console.log(`root  derived: ${modules.length} modules from ${ROOT_ENTRY_POINTS.length} entry points, ` +
-    `${Object.keys(ROOT_EXTRAS).length} extras, ${RETIRING.length} retiring at 6.49.0; ${ROOT.length} in all`);
+    `${Object.keys(ROOT_EXTRAS).length} extras (${KEY_FILES.length} key files); ${ROOT.length} in all`);
 });
 
 test("canary (e): the key-holding job imports nothing the act verifier and the channel do not need rooted", () => {
@@ -1499,17 +1461,94 @@ test("canary (e): the key-holding job imports nothing the act verifier and the c
     ["bot/lib/operator-act-verify.mjs", "tools/lib/ids.mjs", "tools/lib/time.mjs"]);
 });
 
+test("canary (e): the signers load the TEST keys from their own module, never the vector regenerator", async () => {
+  // tools/testkeys/regenerate.mjs writes the signed-set vectors and is not
+  // signing code; the three signers need only `loadTestRoot` for `--test-key`.
+  // Loaded through regenerate.mjs, every edit to the vectors' generator was a
+  // root change that waited for an operator.
+  for (const signer of ["tools/signer/run.mjs", "bot/sign-index.mjs", "tools/sign-revocations.mjs"]) {
+    const { modules } = importClosure([signer]);
+    assert.ok(modules.includes("tools/lib/test-keys.mjs"), `${signer} no longer loads the TEST keys from tools/lib/test-keys.mjs`);
+    assert.ok(!modules.includes("tools/testkeys/regenerate.mjs"), `${signer} loads the vector regenerator`);
+  }
+  // The regenerator re-exports the same functions, for its readers (Astra's moved rehearsal among them).
+  const keys = await import("../../tools/lib/test-keys.mjs");
+  const regen = await import("../../tools/testkeys/regenerate.mjs");
+  for (const name of ["TEST_KEYS", "TEST_OTHER_KEYS", "TEST_ROOTS", "deriveTestRoot", "loadTestRoot"]) {
+    assert.equal(regen[name], keys[name], `regenerate.mjs's ${name} is not tools/lib/test-keys.mjs's`);
+  }
+});
+
+test("canary (e): the five key files are declared extras, loaded by an entry point or not", () => {
+  for (const f of KEY_FILES) {
+    assert.ok(Object.hasOwn(ROOT_EXTRAS, f) && ROOT_EXTRAS[f].why, `${f} is a key file and not a declared extra with a reason`);
+    assert.ok(ROOT.includes(f), `${f} is a key file and not root`);
+  }
+  // Two of them are loaded today, and the exemption is what keeps them declared.
+  const { modules } = derivedRoot();
+  assert.ok(modules.includes("bot/lib/roots.mjs") && modules.includes(ACT_VERIFIER), "the closure no longer loads roots.mjs and the verifier");
+});
+
+test("canary: root code starts git alone, and no vm, Function( or eval(; every other launch is named", () => {
+  const runs = (src) => walkImports(["a.mjs"], (r) => (r === "a.mjs" ? src : null)).runs;
+  const foreign = (src) => walkImports(["a.mjs"], (r) => (r === "a.mjs" ? src : null)).foreign;
+  assert.deepEqual(runs('import { execFileSync, spawnSync } from "node:child_process"; execFileSync("git", ["status"]); spawnSync(`git`, []);'), []);
+  for (const src of [
+    'fork("./b.mjs");', "execFileSync(process.execPath, [step]);", "spawn(cmd, []);", 'spawnSync("gh", ["api"]);',
+    'execSync("git status");', "const run = execFileSync;", 'import * as cp from "node:child_process";',
+    'import { execFileSync as run } from "node:child_process";', 'const cp = await import("node:child_process");',
+    "const n = process.argv0;", 'const f = new Function("return 1");', 'eval("1");', "new Worker(x);",
+  ]) assert.ok(runs(src).length > 0, `not flagged: ${src}`);
+  // vm, module and worker_threads are not builtins a root module may import.
+  for (const src of ['import vm from "node:vm";', "const vm = await import('vm');", 'import { register } from "node:module";']) {
+    assert.ok(foreign(src).length > 0, `not flagged: ${src}`);
+  }
+  // A method named exec is not a launch, and prose is not code.
+  assert.deepEqual(runs('const m = RE.exec(line); // fork(, new Function(, node b.mjs\nconst s = "eval(x) process.execPath";'), []);
+});
+
+test("canary: the evasions the reviews probed are each followed or named (bot/tests/fixtures/root-canary-evasions.txt)", () => {
+  const text = read("bot/tests/fixtures/root-canary-evasions.txt");
+  const forms = text.split(/^== form /m).slice(1).map((block) => {
+    const [title, ...body] = block.split("\n");
+    return { title: title.trim(), src: body.join("\n") };
+  });
+  assert.equal(forms.length, 13, "the fixture does not hold the thirteen forms");
+  for (const [i, { title, src }] of forms.entries()) {
+    const r = walkImports(["a.mjs"], (rel) => (rel === "a.mjs" ? src : rel === "b.mjs" ? "export {};\n" : null));
+    if (i < 5) assert.ok(r.modules.includes("b.mjs"), `form ${title}: the walk did not follow ./b.mjs`);
+    else assert.ok(r.runs.length + r.unfollowable.length + r.foreign.length > 0, `form ${title}: nothing named it`);
+  }
+});
+
+test("canary: root code imports ./, ../ and node: specifiers only; a package, a bare builtin, a # name and a file: URL are named", () => {
+  const foreign = (src) => walkImports(["a.mjs"], (r) => (r === "a.mjs" ? src : r === "b.mjs" ? "" : null)).foreign;
+  assert.deepEqual(foreign('import fs from "node:fs"; import "./b.mjs"; export { x } from "./b.mjs"; await import("./b.mjs");'), []);
+  // The builtins root code uses, and no other.
+  assert.deepEqual([...ROOT_BUILTINS], ["child_process", "crypto", "fs", "path", "url"]);
+  assert.deepEqual(foreign('import os from "node:os"; import w from "node:worker_threads";'), ["a.mjs: node:os", "a.mjs: node:worker_threads"]);
+  assert.deepEqual(foreign('import _ from "lodash";'), ["a.mjs: lodash"]);
+  assert.deepEqual(foreign('import fs from "fs";'), ["a.mjs: fs"]);
+  assert.deepEqual(foreign('import x from "#internal/x";'), ["a.mjs: #internal/x"]);
+  assert.deepEqual(foreign('import x from "file:///tmp/x.mjs";'), ["a.mjs: file:///tmp/x.mjs"]);
+  assert.deepEqual(foreign('const x = await import("some-package");'), ["a.mjs: some-package"]);
+  // Registry #556's raw reading takes a comment's text too (a comment can end
+  // where a tokeniser does not think it does), so a comment naming a package
+  // is named: reword it, as that module's header says.
+  assert.deepEqual(foreign('// import _ from "lodash";'), ["a.mjs: lodash"]);
+});
+
 // Paths a root module that imports child_process names as a quoted `.mjs`
 // literal, or after `node ` in a string, and never runs. The scanner is leg
 // (b)'s and over-inclusive on purpose (spawnedScripts); each row says why the
-// path is not a child, and dies when the module stops naming it.
-const NOT_SPAWNED = new Map([
-  ["tools/build-revocations.mjs", { by: "tools/lib/revocations.mjs", why: "named in an error message telling a maintainer what to run" }],
-]);
+// path is not a child, and dies when the module stops naming it or leaves the
+// root. Empty since tools/lib/revocations.mjs left the root: no root module
+// names a node path it does not run.
+const NOT_SPAWNED = new Map();
 /** Executables a root module names literally as the first argument of a child_process call. */
-const ROOT_BINARIES = new Set(["git", "gh"]);
+const ROOT_BINARIES = new Set(["git"]);
 
-test("canary: the signing job's code starts no node child outside the root, and no binary but git and gh", () => {
+test("canary: the signing job's code starts no node child outside the root, and no binary but git", () => {
   const { modules } = derivedRoot();
   const rooted = new Set(ROOT);
   const spawning = modules.filter((rel) => /child_process/.test(read(rel)));
@@ -1532,6 +1571,7 @@ test("canary: the signing job's code starts no node child outside the root, and 
     "say why in NOT_SPAWNED");
   for (const [p, { by }] of NOT_SPAWNED) {
     assert.ok(present(by) && read(by).includes(p), `NOT_SPAWNED names ${p} for ${by}, which no longer names it; delete the row`);
+    assert.ok(modules.includes(by), `NOT_SPAWNED names ${p} for ${by}, which is not root code any more; delete the row`);
   }
   const strange = [...binaries.keys()].filter((b) => !ROOT_BINARIES.has(b)).sort();
   assert.deepEqual(strange, [], `root code starts ${strange.map((b) => `${b} (${[...binaries.get(b)].join(", ")})`).join("; ")}`);
@@ -1708,7 +1748,13 @@ test("canary: every static import shape is followed, and nothing main's regex re
   }
   let files = 0;
   let edges = 0;
-  for (const rel of ROOT.filter((r) => /\.m?js$/.test(r) && present(r))) {
+  // Every module of the bot and the tools, not the root alone: the root is 27
+  // files since contract 6.53.0 (22 of them modules), too few for the floor
+  // below to mean the parity was read, and the walk serves TRUST-31's set too.
+  // Suites are left out: their fixtures spell imports inside strings on purpose.
+  const modules = git("ls-files", "--", "bot/*.mjs", "bot/**/*.mjs", "tools/*.mjs", "tools/**/*.mjs").split("\n")
+    .filter((r) => r && !r.startsWith("bot/tests/") && !r.startsWith("tools/selftest"));
+  for (const rel of [...new Set([...ROOT.filter((r) => /\.m?js$/.test(r) && present(r)), ...modules])]) {
     const src = read(rel);
     const head = localImports(rel, src);
     const lost = mainLocalImports(rel, src).filter((f) => !head.includes(f));

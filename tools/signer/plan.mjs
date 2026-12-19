@@ -1,10 +1,13 @@
-// The catalogue build's half of a signer run: `sign.yml`'s `prepare` job,
+// The build-and-check half of a signer run: `sign.yml`'s `prepare` job,
 // which holds no key (contract 6.48.0; the narrowing plan's step 3). It
-// validates the sources and builds the catalogue (`catalogueGate`), and
-// tools/signer/prepare.mjs uploads the result unsigned for the `publish` job,
-// whose root code (tools/signer/signed.mjs) reads it as data and decides
-// what is signed. Not a trust-root file: this is the code that left the job
-// holding the key. `planRun` is both halves in one process, for the suites.
+// validates the sources, builds the catalogue and runs every check on it —
+// the schema, the size, the asset files, the index budget (`catalogueGate`) —
+// and builds the withdrawal list from the advisories (`listGate`).
+// tools/signer/prepare.mjs uploads both unsigned, with each one's verdict,
+// for the `publish` job, whose root code (tools/signer/signed.mjs) reads them
+// as data and decides what is signed. Not a trust-root file: this is the code
+// that left the job holding the key. `planRun` is both halves in one process,
+// for the suites.
 //
 // What the signer is going to do this run, decided before anything is signed.
 //
@@ -82,8 +85,19 @@
 // exactly as `tools/selftest/rehearsal-r2.mjs`'s "D10's own inputs alone
 // commit nothing" records.
 
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { signIndex } from "../../bot/sign-index.mjs";
 import { buildCatalogue } from "../build-index.mjs";
+import { assetFilesFor } from "../lib/catalogue-assets.mjs";
 import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
+import { indexBudget, largestLine } from "../lib/index-budget.mjs";
+import { validate as validateSchema } from "../lib/jsonschema.mjs";
+import { buildRevocations } from "../lib/revocations.mjs";
+import { revocationsShapeProblem } from "../lib/signed-shape.mjs";
 import { runValidation } from "../validate.mjs";
 import {
   indexSizeVerdict, maxIndexBytes, planSigning, pluginsWithoutPublisher, serialsAt,
@@ -92,6 +106,9 @@ import { blobRawAt } from "./git.mjs";
 import { readSignedHistory } from "../lib/signed-versions.mjs";
 import { restoreServedBytes, restoredAssets } from "../lib/served-restore.mjs";
 
+/** This checkout: the schema the catalogue is checked against is read from here, never from the tree under test. */
+const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
+
 // The decisions root code makes (the signed head, the serials, the list's
 // gate, each document's decision, the byte copies and the signing plan) moved
 // to tools/signer/signed.mjs with the split; re-exported here for the readers
@@ -99,7 +116,7 @@ import { restoreServedBytes, restoredAssets } from "../lib/served-restore.mjs";
 export {
   BACKSTOP_RESIGN_AFTER_HOURS, CATALOGUE_PATHSPEC, COPIED_DOCUMENTS, RESIGN_AFTER_HOURS, RESIGN_HOURS_BY_EVENT,
   SIGNED_BRANCH, SIGNED_FILES, carryAlert, contentOf, copiesAt, decideCopy, decideDocument, fetchSignedHead,
-  indexSizeVerdict, listGate, maxIndexBytes, planSigning, pluginsWithoutPublisher, resignAfterHoursFor, serialsAt,
+  indexSizeVerdict, maxIndexBytes, planSigning, pluginsWithoutPublisher, resignAfterHoursFor, serialsAt,
 } from "./signed.mjs";
 
 /**
@@ -322,7 +339,10 @@ export async function catalogueGate({ root, serial, head, limit }) {
   const size = indexSizeVerdict(Buffer.byteLength(bytes, "utf8"), limit);
   if (!size.ok) failures.push(size.message);
 
-  const headDoc = head?.present ? head.documents.index : null;
+  // A head is compared against only once it is verified (signed.mjs,
+  // `withHeadVerdict`): a forged one would raise the floor, or, at an equal
+  // serial, hand its own members to the withholding below.
+  const headDoc = head?.present && head.verified === true ? head.documents.index : null;
   if (headDoc) {
     const headSerial = headDoc?.signed?.serial;
     if (Number.isSafeInteger(headSerial)) {
@@ -365,7 +385,32 @@ export async function catalogueGate({ root, serial, head, limit }) {
     }
   }
 
-  return { ok: failures.length === 0, failures, notes, alerts, candidate, bytes, assets, serial };
+  // The checks the key job no longer runs (contract 6.48.0's TRUST-31): it
+  // signs this catalogue only on this gate's pass, and holds the signed bytes
+  // to SERVE-50's ceiling itself.
+  //
+  // BOT-109: the files the candidate's members name, from the generator's own
+  // read of plugins/**, each within its cap, the total within 6.29.0's, and
+  // each holding its member's bytes. Only those go into the artifact.
+  const made = assetFilesFor(candidate, (a) => assets?.get(a.rel) ?? null);
+  for (const p of made.problems.slice(0, 3)) failures.push(`the catalogue names asset files that cannot be written as its members state (BOT-109): ${p}`);
+  if (!made.problems.length) assets = new Map(Object.entries(made.files));
+
+  // The schema, on the catalogue as the key job will sign it: stamped and
+  // signed here with a throwaway key, so `issued_at`, `expires_at` and a
+  // signature are checked in their places too.
+  let signedForm = null;
+  try { signedForm = throwawaySigned(candidate); } catch (e) { failures.push(`the catalogue cannot be signed as built (${e.message})`); }
+  const schemaProblem = signedForm ? indexSchemaProblem({ doc: signedForm }) : null;
+  if (schemaProblem) failures.push(schemaProblem);
+
+  // The index budget's breakdown, which the key job quotes when it pages for
+  // this catalogue (tools/lib/index-budget.mjs); the number it pages on is its
+  // own, over the bytes it signs.
+  const budget = indexBudget({ bytes: Buffer.byteLength(signedForm ? catalogueStringify(signedForm) : bytes, "utf8"), cap: limit, doc: candidate });
+  const largest = largestLine(budget);
+
+  return { ok: failures.length === 0, failures, notes, alerts, candidate, bytes, assets, serial, largest };
 }
 
 /**
@@ -382,7 +427,106 @@ export async function catalogueGate({ root, serial, head, limit }) {
 export function servedBytesProblems({ root, candidate, head, readHistory = readSignedHistory }) {
   if (!head?.present || !candidate) return { failures: [], notes: [], alerts: [], candidate };
   const history = head.ref ? readHistory(root, { refs: [head.ref] }) : { ok: false, why: "the head names no ref to read history from" };
+  // A record is put back only from a verified head (signed.mjs,
+  // `withHeadVerdict`): any writer can fast-forward `signed`, and a forged
+  // head would have its own record signed under a served version. A head that
+  // does not verify still has the history beneath it, which fails any version
+  // it lists with another record, and nothing is restored. This is the one
+  // refusal past such a head: root compares only against a verified one
+  // (`servedRecordProblem`), so that a bad push to `signed` never stops
+  // publication.
+  if (head.verified !== true) {
+    const r = restoreServedBytes({ candidate, headDoc: null, history });
+    return {
+      ...r,
+      notes: ["`signed`'s head is not verified, so TRUST-51 restores nothing from it; its history only refuses", ...r.notes],
+    };
+  }
   return restoreServedBytes({ candidate, headDoc: head.documents?.index ?? null, history });
+}
+
+/** The catalogue's schema, which the signed form is checked against (`indexSchemaProblem`). */
+export const INDEX_SCHEMA_PATH = "schema/index-v1.json";
+
+/**
+ * Why a signed catalogue does not validate against `schema/index-v1.json`
+ * (tools/lib/jsonschema.mjs), or null.
+ *
+ * The schema is read from beside this module, by literal path, never from the
+ * tree under test, as every schema a gate holds a record to is (`loadSchemas`,
+ * tools/lib/sources.mjs): the tree a catalogue comes from does not get to
+ * supply the rule it is judged by. In the `prepare` job that file IS the
+ * Source-Commit's: the job checks out `github.sha`.
+ */
+export function indexSchemaProblem({ doc, schemaFile = path.join(REPO_ROOT, INDEX_SCHEMA_PATH) }) {
+  let schema;
+  try { schema = JSON.parse(fs.readFileSync(schemaFile, "utf8")); } catch { schema = null; }
+  if (!schema || typeof schema !== "object") {
+    return `${INDEX_SCHEMA_PATH} is not readable JSON, so the catalogue cannot be checked against it`;
+  }
+  const errors = validateSchema(schema, doc);
+  if (!errors.length) return null;
+  return `the signed catalogue does not validate against ${INDEX_SCHEMA_PATH} (${errors.length} problem(s); first: ` +
+    `${errors.slice(0, 3).map((e) => `${e.path} ${e.message}`).join("; ")})`;
+}
+
+/** The catalogue signed as the key job signs it, with a key made for this check and thrown away. */
+function throwawaySigned(candidate) {
+  const { privateKey } = crypto.generateKeyPairSync("ed25519");
+  return signIndex(candidate, { signers: [{ key_id: "prepare-schema-check", privateKey }], issuedAt: new Date() });
+}
+
+/**
+ * The list's gates (D4), in the prepare job: built from `tools/revocations/**`
+ * alone at D3's serial for the Source-Commit, twice, and held to the shape the
+ * key job holds it to (tools/lib/signed-shape.mjs) and to SERVE-36's floor.
+ * Nothing here reads `registry/v1/revocations.json` on `main`: that file is an
+ * unsigned regeneration compared by content at its own serial (ROLL-12), and a
+ * stale one — which is what it is between an advisory commit and the next
+ * `build-index` run — must not be able to hold a withdrawal back.
+ *
+ * Built apart from the catalogue, so a catalogue that fails never takes the
+ * list with it (D4). This gate's verdict is what the key job takes from it:
+ * the bytes it signs are its own build from the same files (`rootListAt`,
+ * tools/signer/signed.mjs), which a suite holds byte-equal to this one.
+ *
+ * @param {{root: string, serial: number, head: object}} opts
+ */
+export function listGate({ root, serial, head }) {
+  const failures = [];
+  const notes = [];
+
+  let candidate = null;
+  let bytes = null;
+  try {
+    // Advisory validation, ROLL-50's host refusal and MOD-41's reason rules
+    // included, happens inside buildRevocations: it refuses to build from
+    // invalid sources.
+    candidate = buildRevocations({ root, serial });
+    bytes = stableStringify(candidate);
+    const again = stableStringify(buildRevocations({ root, serial }));
+    if (again !== bytes) {
+      failures.push("two generations of the withdrawal list at one serial produced different bytes");
+    }
+  } catch (e) {
+    failures.push(`the withdrawal list does not generate: ${e.message}`);
+    return { ok: false, failures, notes, candidate: null, bytes: null, serial };
+  }
+  const shape = revocationsShapeProblem(candidate);
+  if (shape) failures.push(shape);
+
+  const headDoc = head?.present && head.verified === true ? head.documents.revocations : null;
+  const headSerial = headDoc?.signed?.serial;
+  if (Number.isSafeInteger(headSerial) && serial < headSerial) {
+    failures.push(
+      `the list's serial at the Source-Commit is ${serial} and \`signed\`'s head is ${headSerial} ` +
+      `(SERVE-36). The daemon replaces its set on a strictly greater serial and may only add on an ` +
+      `equal one, so a list that goes backwards is a list every armed client refuses.`,
+    );
+  }
+
+  const ok = failures.length === 0;
+  return { ok, failures, notes, candidate: ok ? candidate : null, bytes: ok ? bytes : null, serial };
 }
 
 /**
@@ -396,5 +540,6 @@ export function servedBytesProblems({ root, candidate, head, readHistory = readS
 export async function planRun({ root, sourceCommit, head, limit, ...rest }) {
   const serials = serialsAt({ root, sha: sourceCommit });
   const catalogue = await catalogueGate({ root, serial: serials.index, head, limit: limit ?? maxIndexBytes() });
-  return planSigning({ root, sourceCommit, head, catalogue, ...rest });
+  const list = listGate({ root, serial: serials.revocations, head });
+  return planSigning({ root, sourceCommit, head, catalogue, list, ...rest });
 }

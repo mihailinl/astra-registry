@@ -186,10 +186,12 @@ export async function run() {
     // Unwrapped before it is searched for: the sentence is three lines of a
     // block comment, and a needle that only matches one line's worth of it
     // would go red the next time somebody reflows the paragraph.
-    const src = fs.readFileSync(path.join(REPO_ROOT, "tools/lib/revocations.mjs"), "utf8")
+    // KINDS lives in tools/lib/signed-shape.mjs since the key job holds the
+    // list's shape to it (contract 6.48.0's TRUST-31); revocations.mjs re-exports it.
+    const src = fs.readFileSync(path.join(REPO_ROOT, "tools/lib/signed-shape.mjs"), "utf8")
       .split("\n").map((l) => l.replace(/^\s*\*\s?|^\s*\/\/\s?/, "")).join(" ").replace(/\s+/g, " ");
     assert(src.includes("this table exists so the registry cannot publish a kind the daemon would silently ignore"),
-      "the sentence explaining why KINDS is hand-maintained has left tools/lib/revocations.mjs, and it is the only " +
+      "the sentence explaining why KINDS is hand-maintained has left tools/lib/signed-shape.mjs, and it is the only " +
       "place a reader learns that the daemon's enum is the authority");
 
     // M-T3.1 and `checkAdvisory` compile only TRUST-26's four, which is a

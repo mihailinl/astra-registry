@@ -17,13 +17,16 @@
 // next serial would list the same version as B. Clients would be served two
 // sets of bytes under one (id, version).
 //
-// WHAT IT DOES.
+// WHAT IT DOES. A version's record is held whole, but for its `review` mark
+// (`mayServeInPlace`, tools/lib/signed-shape.mjs, root code): since registry
+// #552's review, a re-cut that kept the digests and changed the permissions,
+// the tools or a URL is a changed version too.
 //   * Where `signed`'s head lists the version, main's entry is KEPT — its later
 //     yanks, owner_id, publisher, card and other releases included — and only
 //     that version's release record is the head's. When the version is also
 //     the entry's newest, the members build-index derives from the newest
 //     release (`NEWEST_RELEASE_MEMBERS`) are derived again, by build-index's
-//     own `flatDownloads`, from the head's record: so a version that became
+//     own derivation (`newestReleaseMembers`), from the head's record: so a version that became
 //     the newest because main yanked a later one after the head publishes
 //     instead of carrying, and the yank is not delayed. A note and a page
 //     (`RESTORED …`) say so; nothing else of the run stops.
@@ -32,16 +35,17 @@
 //     a failure, so the catalogue is carried. Near-impossible, and worth a stop.
 //   * Where the history could not be read, the head's catalogue is the whole
 //     floor, and a note says so.
+//   * Where the head does not verify, the caller hands no head: nothing is put
+//     back, and the history alone fails any version it lists with another
+//     record (anyone can fast-forward `signed`; tools/signer/plan.mjs).
 
-import { flatDownloads } from "../build-index.mjs";
 import { assetFilesFor } from "./catalogue-assets.mjs";
+import { NEWEST_RELEASE_MEMBERS, mayServeInPlace, newestReleaseMembers, servedRecordKey } from "./signed-shape.mjs";
 
-
-/**
- * The members of a catalogue entry `tools/build-index.mjs` derives from the
- * listing's newest release (its `latest`), and nothing else of the entry.
- */
-export const NEWEST_RELEASE_MEMBERS = Object.freeze(["version", "download_url", "platform_downloads", "capabilities", "updated_at", "staging"]);
+// The members derived from the newest release, and the one TRUST-51 predicate,
+// live in root code (tools/lib/signed-shape.mjs): root asks the same question
+// of what this restore hands it, so the two can never answer differently.
+export { NEWEST_RELEASE_MEMBERS, servedRecordKey };
 
 /**
  * One release's digests as one comparable string: `artifactDigests`' sorted
@@ -66,74 +70,71 @@ export function artifactDigests(doc) {
 const pluginsOf = (doc) => (doc?.signed ?? doc)?.plugins ?? [];
 
 /**
- * @param {{candidate: object, headDoc: object|null, history: {ok: boolean, versions?: Map<string, Set<string>>, why?: string}}} o
+ * @param {{candidate: object, headDoc: object|null, history: {ok: boolean, records?: Map<string, Set<string>>, why?: string}}} o
  *   `candidate` the generated catalogue (an envelope or a bare `signed`);
- *   `headDoc` `signed`'s head catalogue, null when there is none;
- *   `history` `readSignedHistory`'s answer for that head, or `{ok: false, why}`.
+ *   `headDoc` `signed`'s head catalogue when it verifies, null when there is
+ *   none or it does not (nothing is then restored, and the history alone
+ *   judges); `history` `readSignedHistory`'s answer for that head, or
+ *   `{ok: false, why}`.
  * @returns {{failures: string[], notes: string[], alerts: string[], candidate: object, restored: string[]}}
  *   `candidate` is the input unless a record was put back, then a copy;
  *   `restored` is `<id>@<version>` per record put back.
+ *
+ * The rule is `mayServeInPlace` (tools/lib/signed-shape.mjs): the whole
+ * release record but its `review` mark. Where the head lists the version, the
+ * head's record is the one asked first, as root asks it; only a version the
+ * head does not list is held to the history.
  */
 export function restoreServedBytes({ candidate, headDoc, history }) {
   const failures = [];
   const notes = [];
   const alerts = [];
   const restored = [];
-  if (!headDoc || !candidate) return { failures, notes, alerts, candidate, restored };
+  if (!candidate || (!headDoc && !history?.ok)) return { failures, notes, alerts, candidate, restored };
   const headEntry = new Map(pluginsOf(headDoc).filter((p) => typeof p?.id === "string").map((p) => [p.id, p]));
   const headRelease = (id, version) =>
     (Array.isArray(headEntry.get(id)?.releases) ? headEntry.get(id).releases : []).find((r) => r?.version === version) ?? null;
   if (!history?.ok) {
-    notes.push(`the signed history could not be read (${history?.why ?? "not given"}); a version's bytes are held to \`signed\`'s head only`);
+    notes.push(`the signed history could not be read (${history?.why ?? "not given"}); a version's record is held to \`signed\`'s head only`);
   }
-  const signedBytes = (id, version) => {
-    if (history?.ok) return history.versions.get(`${id}@${version}`) ?? null;
-    const r = headRelease(id, version);
-    return r ? new Set([digestKey(artifactDigests(r))]) : null;
-  };
-
   let out = candidate;
   const plugins = pluginsOf(candidate);
   for (let i = 0; i < plugins.length; i++) {
     const p = plugins[i];
     for (const r of Array.isArray(p?.releases) ? p.releases : []) {
-      const was = signedBytes(p.id, r?.version);
-      const now = digestKey(artifactDigests(r));
-      if (!was || was.has(now)) continue;
-      const back = headRelease(p.id, r.version);
+      const back = headRelease(p.id, r?.version);
       if (!back) {
-        failures.push(
-          `${p.id} ${r.version} was signed with other bytes than main now lists (${now}), in a catalogue older ` +
-          "than `signed`'s head, which does not list it. A signed version never changes its bytes: the served " +
-          "catalogue is carried until main's version file is put back.",
-        );
+        const was = history?.ok ? history.records?.get(`${p.id}@${r?.version}`) ?? null : null;
+        if (was && !was.has(servedRecordKey(r))) {
+          failures.push(
+            `${p.id} ${r.version} was signed with another release record than main now lists (${digestKey(artifactDigests(r))}), ` +
+            `${headDoc ? "in a catalogue older than `signed`'s head, which does not list it" : "and `signed`'s head does not verify, so nothing is put back"}. ` +
+            "A signed version never changes its record: the served catalogue is carried until main's version file is put back.",
+          );
+        }
         continue;
       }
+      if (mayServeInPlace(r, back)) continue;
       if (out === candidate) out = structuredClone(candidate);
       const entry = pluginsOf(out)[i];
       entry.releases = entry.releases.map((x) => (x?.version === r.version ? structuredClone(back) : x));
       const newest = p.version === r.version;
       if (newest) {
         // As build-index derives them from `latest`, from the head's record.
-        const { download_url, platform_downloads } = flatDownloads(back);
-        const derived = {
-          version: back.version,
-          capabilities: back.capabilities ?? [],
-          updated_at: back.published_at,
-          ...(back.staging === true ? { staging: true } : {}),
-          download_url,
-          platform_downloads,
-        };
+        const derived = newestReleaseMembers(back);
         for (const k of NEWEST_RELEASE_MEMBERS) {
           if (Object.hasOwn(derived, k)) entry[k] = structuredClone(derived[k]);
           else delete entry[k];
         }
       }
       restored.push(`${p.id}@${r.version}`);
+      const now = digestKey(artifactDigests(r));
+      const then = digestKey(artifactDigests(back));
       const what =
-        `${p.id} ${r.version}: main lists bytes ${now}, and \`signed\`'s head signed ${digestKey(artifactDigests(back))}. ` +
+        `${p.id} ${r.version}: main lists ${now === then ? "the same bytes with another release record" : `bytes ${now}`}, ` +
+        `and \`signed\`'s head signed ${then}. ` +
         `The signed release record${newest ? ", and the download members derived from it," : ""} are served in its place; ` +
-        "a signed version never changes its bytes. Put main's version file back to the signed bytes, or leave it: " +
+        "a signed version never changes. Put main's version file back to the signed record, or leave it: " +
         "the bot refuses every later re-cut of this version.";
       notes.push(what);
       alerts.push(`RESTORED ${what}`);

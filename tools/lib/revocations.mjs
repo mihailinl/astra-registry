@@ -53,11 +53,15 @@ import { REVOCATIONS_SCHEMA } from "../../bot/lib/sign.mjs";
 import { reasonProblems } from "../../bot/lib/moderation.mjs";
 import { REPO_ROOT } from "./sources.mjs";
 import { ijsonProblems } from "./canonical.mjs";
-import { ADVISORY_ID_GRAMMAR, ADVISORY_ID_PATTERN, ID_PATTERN } from "./ids.mjs";
+import { ADVISORY_ID_GRAMMAR, ADVISORY_ID_PATTERN } from "./ids.mjs";
 import { parseSemver } from "./semver.mjs";
+import {
+  ACTIONS, ADVISORY_URL_BASE, KINDS, REVOCATIONS_BANNER as BANNER, REVOCATIONS_SOURCE_DIR, SERIAL_FLAGS, SERIAL_PATHSPEC,
+  SEVERITIES, VALUE_GRAMMARS,
+} from "./signed-shape.mjs";
 
 /** Where advisories are written, one JSON file per advisory. */
-export const SOURCE_DIR = "tools/revocations";
+export const SOURCE_DIR = REVOCATIONS_SOURCE_DIR;
 
 /**
  * A regular expression over a repository-relative path, as git prints one:
@@ -145,107 +149,23 @@ export const ADVISORY_FILE = pathUnder(SOURCE_DIR, `(${ADVISORY_ID_GRAMMAR})\\.j
  * and it is written here so the next reader does not "fix" it.
  */
 export const SOURCE_PATHSPEC = `${SOURCE_DIR}/*.json`;
-
 /**
- * The pathspec D3 counts the withdrawal list's serial over —
- * `git rev-list --count --full-history <commit> -- SERIAL_PATHSPEC`, plus one
- * (`SERIAL_FLAGS` below) — and therefore the clock SERVE-85 measures a serial
- * difference from.
- *
- * Three readers ask this one question: `resolveSerial` below, the signer's
- * `serialsAt` in `tools/signer/plan.mjs`, and `LIST_PATHSPEC` in
- * `tools/served-set/main-vs-signed.mjs`. Until gap 64 the last two each typed
- * the string for themselves, and widening the clock's copy moved the clock and
- * left the serial. They import this now, and `tools/selftest/couplings.mjs`
- * holds all three to one answer by counting a fixture history, so a reader
- * that stops importing it and counts something else goes red by name.
- *
- * **Deliberately the whole directory, and NOT `SOURCE_PATHSPEC`,** although
- * that means a README commit moves the serial while detector A7, which reads
- * `SOURCE_PATHSPEC`, calls the same commit nothing. The narrowing is not open:
- * every serial this registry has published came from a README commit. At
- * `cbbf1e5`, `git rev-list --count` gives 3 commits under this directory, 3
- * touching its README and 0 under `*.json`, and `signed` (`5966ccf`) serves
- * serial 4. Narrowed, the formula gives 1; with one advisory committed it would
- * give 2, and the signer's `listGate` refuses both — SERVE-36, a list that goes
- * backwards — so `decideDocument` carries the old list and the advisory is not
- * published.
+ * The pathspec and flags D3 counts the withdrawal list's serial over, and
+ * where the generated list lands, live in tools/lib/signed-shape.mjs with the
+ * reason each is what it is: the key-holding job recounts the serial, and it
+ * loads that module and not this one (contract 6.48.0's TRUST-31). Re-exported
+ * here for the readers that knew them in this file.
  */
-export const SERIAL_PATHSPEC = SOURCE_DIR;
+export { REVOCATIONS_FILE as OUTPUT_FILE, SERIAL_FLAGS, SERIAL_PATHSPEC } from "./signed-shape.mjs";
 
-/**
- * How the list's serial counts: `--full-history`, and NOT git's default
- * history simplification. Contract DEC-9 from 0.35.0 (ops register entry 117).
- *
- * **The default count can go down at a merge**, and a list serial that goes
- * down is a withdrawal that never publishes. By default git follows only the
- * parent of a merge that is TREESAME to it for the pathspec, and counts only
- * what that parent reaches. Measured on fixtures, counts before the `+ 1`:
- * main adds an advisory and withdraws it after a branch forked, and the
- * branch's own advisory then merges — along main the default count reads 0,
- * 1, 2 and then **1** at the merge, where `--full-history` reads 0, 1, 2, 4.
- * So the signer computes serial 2 at a merge that adds an advisory while
- * `signed` serves 3; SERVE-36 refuses the list, D4 carries the old one under
- * the merge's `Source-Commit`, and from then on SERVE-85, detector A7 and
- * contract row 7 all read that state as nothing owed. The same README fix
- * landing on main and inside a pull request that also adds an advisory gives
- * the merge the default count of the commit before it, which is the same hole
- * one serial higher.
- *
- * `--full-history` counts every commit reachable from the one asked about
- * whose tree under the pathspec differs from at least one of its parents'.
- * That predicate belongs to each commit alone, so the count cannot fall along
- * any ancestry, and it rises at every first-parent commit that changes the
- * list. `tools/selftest/couplings.mjs` holds each of the three readers to that
- * on both shapes, and holds main's own head to it on every run.
- *
- * **It re-means no serial ever issued.** At `3653dc5` the two counts agree at
- * every one of the 337 commits on main's first-parent line: no commit that has
- * touched this directory reached main through a merge the default prunes.
- *
- * The catalogue's serial (`CATALOGUE_PATHSPEC`) has the same hazard class and
- * is NOT moved with this: there the two counts differ at 233 of the same 337
- * commits (57 against 52 at the head), so switching would raise the served
- * catalogue serial in one jump. It is watched instead — the same selftest
- * check goes red on `main` the moment a head commit holds or lowers it across
- * a change under `plugins/`.
- */
-export const SERIAL_FLAGS = ["--full-history"];
+/** The list's banner; spelt in tools/lib/signed-shape.mjs, because the key job writes the list's bytes too. */
+export { REVOCATIONS_BANNER as BANNER } from "./signed-shape.mjs";
 
-/** Where the generated, deployable document lands. */
-export const OUTPUT_FILE = "registry/v1/revocations.json";
-
-export const BANNER =
-  "GENERATED FILE — DO NOT EDIT. Source of truth: tools/revocations/<ADVISORY-ID>.json. " +
-  "Regenerate with `node tools/build-revocations.mjs`. Only the `signed` member is covered by " +
-  "the signatures below; nothing outside it is authenticated and nothing may be read out of it.";
-
-/**
- * The kinds the daemon understands, and what `value` means for each.
- *
- * `astra-daemon/src/plugins/trust.rs`'s `RevocationKind` is the authority; this
- * table exists so the registry cannot publish a kind the daemon would silently
- * ignore. A kind that does not round-trip is a withdrawal that does not happen.
- */
-export const KINDS = {
-  // sha256 of a whole .astraplugin. The default, and the one that works
-  // whichever route the bytes take — store, ImportPluginFile, or a USB stick.
-  digest: { value: "sha256", versions: false },
-  // sha256 of a resolved entry.command binary. §5.4's fifth enforcement point:
-  // a sideloaded source directory has no archive, so the only thing that can be
-  // hashed is the file about to be executed.
-  binary: { value: "sha256", versions: false },
-  // every version of a plugin id.
-  id: { value: "id", versions: false },
-  // "<id>@<version>".
-  id_version: { value: "id@version", versions: false },
-  // an id plus a half-open [introduced, fixed) window.
-  version_range: { value: "id", versions: true },
-  // "github:owner/repo" or "origin:host" — AuthorIdentity::revocation_key.
-  identity: { value: "identity", versions: false },
-  // a signing key id, matched against a trust record's signer_key_id.
-  publisher_key: { value: "key_id", versions: false },
-};
+// The entry vocabulary (KINDS, ACTIONS, SEVERITIES) and MOD-13's advisory page
+// base are what a client parses out of the signed list, so they live in
+// tools/lib/signed-shape.mjs, where the key-holding job holds the list's
+// shape to them; re-exported here, where every other reader knew them.
+export { ACTIONS, ADVISORY_URL_BASE, KINDS, SEVERITIES } from "./signed-shape.mjs";
 
 /**
  * Hosts an `advisory_url` may not sit on, subdomains included (ROLL-50).
@@ -261,38 +181,15 @@ export const KINDS = {
 export const REFUSED_ADVISORY_HOSTS = ["github.com", "github.io"];
 
 /**
- * MOD-13's advisory page base (OPEN-MBE-15, closed at contract 0.12.0), and
- * the ONE place this repository declares it. An `advisory_url` is this plus
- * the advisory's own id, or absent (M-T3.9).
- *
- * The service serves one page per advisory id under this base, and the daemon
- * shows the URL to a user on the screen that says their plugin was disabled —
- * from a SIGNED document the client keeps. So every other value is refused,
- * not only a foreign host: the project's own base with another advisory's id
- * is a signed link to the wrong explanation, and a query or a fragment is a
- * URL nobody compiled. `bot/lib/compile-decision.mjs` compiles exactly this
- * (it imports it), the token file publishes it as
- * `page:MOD-13-advisory-base`, and `tools/selftest/revocations.mjs` holds all
- * three to one string.
- */
-export const ADVISORY_URL_BASE = "https://astra.minice.ai/plugins/_/advisories/";
-
-/** What the daemon does about a plugin an entry covers. */
-export const ACTIONS = ["block_install", "disable", "warn"];
-
-/** Advisory only — no daemon behaviour hangs on it. See RevocationSeverity. */
-export const SEVERITIES = ["critical", "high", "moderate", "low"];
-
-/**
  * An advisory id, whole: `tools/lib/ids.mjs`'s grammar, which
  * `schema/decision-v1.json`'s `advisory` pattern names as this constant's. The
  * moderation log and the site's page guard read the same grammar.
  */
 export const ADVISORY_ID = new RegExp(ADVISORY_ID_PATTERN);
-const SHA256 = /^[0-9a-f]{64}$/;
-const IDENTITY = /^(github:[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+|origin:[a-z0-9.-]+)$/;
-const KEY_ID = /^[A-Za-z0-9._-]{1,120}$/;
-const ID_RE = new RegExp(ID_PATTERN);
+const SHA256 = VALUE_GRAMMARS.sha256;
+const IDENTITY = VALUE_GRAMMARS.identity;
+const KEY_ID = VALUE_GRAMMARS.key_id;
+const ID_RE = VALUE_GRAMMARS.id;
 
 /**
  * One advisory file, as an author of one writes it.
