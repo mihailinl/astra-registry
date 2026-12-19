@@ -1,0 +1,29 @@
+{
+  "$comment": "Versions whose GitHub release and archive mirror copies are gone, withheld from the catalogue by the moderation run (bot/lib/asset-gone.mjs). A version leaves this file when its archive is back as the same bytes.",
+  "episodes": [
+    {
+      "at": "2026-12-19T00:15:28Z",
+      "notice": {
+        "en": "Your release 0.1.2 of game-buddy was deleted on GitHub, so Astra can no longer install it. No version of game-buddy can be installed now, so it is hidden from the Astra catalogue until one can. Publishing a new version works as usual, and nothing else is needed from you.",
+        "ru": "Релиз 0.1.2 плагина game-buddy удалён на GitHub, поэтому Astra больше не может его установить. Сейчас нельзя установить ни одну версию game-buddy, поэтому плагин скрыт из каталога Astra, пока такая версия не появится. Новая версия публикуется как обычно, больше ничего делать не нужно."
+      },
+      "stays_on": null,
+      "versions": [
+        "0.1.2"
+      ]
+    }
+  ],
+  "plugin_id": "game-buddy",
+  "schema": "astra.registry.withheld/1",
+  "versions": [
+    {
+      "first_gone_at": "2026-12-18T23:43:43Z",
+      "sha256": [
+        "294db2b7165ce4697576a79dcd66014f6403b925d41044d18f34751edca2193c",
+        "fcbd754f54c2867156df525c982999c4f051abd71eff37416995ea499c0e93a4"
+      ],
+      "version": "0.1.2",
+      "withheld_at": "2026-12-19T00:15:28Z"
+    }
+  ]
+}
