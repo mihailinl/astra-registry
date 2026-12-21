@@ -186,8 +186,12 @@ export async function run() {
 
   await test("every wait the bot sends is a wait the token file gives to the registry", () => {
     const sent = sentWaits(root, sources);
-    assert(sent.size >= 6, `the bot was read as sending ${sent.size} wait(s), and it sent 6 on 2026-09-24; a scan that ` +
-      "finds fewer has stopped reading the shapes waits are composed in");
+    // The floor counts what is really sent. 6 on 2026-09-24; 4 since contract
+    // 7.0.0's R5 removed the approval windows (`W_OPERATOR_WINDOW` and
+    // `W_ALERT_UNDELIVERED` are no longer composed; `W_NOTICE_PENDING` is
+    // read only from the shared `wait` golden).
+    assert(sent.size >= 4, `the bot was read as sending ${sent.size} wait(s), and it sent 4 since contract 7.0.0; a scan ` +
+      "that finds fewer has stopped reading the shapes waits are composed in");
     const problems = [];
     for (const [code, where] of [...sent].sort()) {
       const id = `wait:${code}`;
