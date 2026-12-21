@@ -3334,7 +3334,7 @@ async function verifyRun({
     workflowRun: async () => ({ status: "found", reason: "HTTP 200", triggering_actor_id: actorId, actor_id: actorId, triggering_actor_login: "a-pusher" }),
     firstParty,
     commitsTouching: commitsTouching ?? (async () => ({ status: "found", reason: "HTTP 200", truncated: false,
-      commits: [{ commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID, committer_id: FIXTURE_OWNER_ID, verified: true }, { commit: "8".repeat(40), author_id: "700000555", committer_id: "700000556", verified: false }] })),
+      commits: [{ commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID, committer_id: FIXTURE_OWNER_ID }, { commit: "8".repeat(40), author_id: "700000555", committer_id: "700000556" }] })),
     collaboratorPermission: async () => permission,
     publicOrgMember: async (...args) => { asked?.push(args); return membership; },
   });
@@ -3461,9 +3461,9 @@ await test("verify: a first-party owner's owner-file history and original actor 
   const token = "Abcdefghijklmnopqrstuv0123";
   const own = await verifyRun({ assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n`, firstParty: new Set([FIXTURE_OWNER_ID]) });
   assertEqual(JSON.stringify(own.v.owner_file.history), JSON.stringify([
-    { commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID, committer_id: FIXTURE_OWNER_ID, verified: true, pull_request: true },
-    { commit: "8".repeat(40), author_id: "700000555", committer_id: "700000556", verified: false, pull_request: true },
-  ]), "the owner file's history, every commit, with its signer (re-review of #512, blocker 1)");
+    { commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID, committer_id: FIXTURE_OWNER_ID, pull_request: true },
+    { commit: "8".repeat(40), author_id: "700000555", committer_id: "700000556", pull_request: true },
+  ]), "the owner file's history, every commit, with its committer (re-review of #512, blocker 1) and no signature verdict (6.58.0)");
   assertEqual(own.v.actor.actor_id, FIXTURE_OWNER_ID, "the run's original actor");
   let asked = 0;
   const other = await verifyRun({ assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n`,
@@ -3471,7 +3471,7 @@ await test("verify: a first-party owner's owner-file history and original actor 
   assertEqual(asked, 0, "the history was read for an owner outside the first-party set");
   assertEqual("history" in other.v.owner_file, false);
   const partial = await verifyRun({ assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n`, firstParty: new Set([FIXTURE_OWNER_ID]),
-    commitsTouching: async () => ({ status: "found", commits: [{ commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID, verified: true }], truncated: true }) });
+    commitsTouching: async () => ({ status: "found", commits: [{ commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID }], truncated: true }) });
   assertEqual(partial.v.owner_file.history, null, "a history longer than the bot reads was judged in part");
 });
 
@@ -3537,15 +3537,15 @@ await test("MIG-31 (6.7.0): verify — an org repo's admin publishes with no flo
 await test("the owner file's newest commit names the GitHub account it is linked to, or none (ID-63; MIG-10's self path)", async () => {
   const url = `${API}/repositories/${FIXTURE_REPOSITORY_ID}/commits?sha=${"a".repeat(40)}&path=.well-known%2Fastra-plugin-owner&per_page=1`;
   const ask = (body) => gh.lastCommitTouching(FIXTURE_REPOSITORY_ID, "a".repeat(40), ".well-known/astra-plugin-owner", { fetchImpl: stubFetch({ [url]: { status: 200, body } }) });
-  const linked = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "x", email: "x@example.invalid" }, verification: { verified: true, reason: "valid" } }, author: { login: "owner", id: 280318216 }, committer: { id: 19864447 } }]));
-  assertEqual(JSON.stringify([linked.commit, linked.author_id, linked.verified]), JSON.stringify(["9".repeat(40), "280318216", true]), "the linked account, not the committer, and the signature verdict");
-  // Re-review of #480: the owner's noreply e-mail on an unsigned commit maps
-  // to the owner's account, and is not verified.
-  const forged = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "owner", email: "280318216+owner@users.noreply.github.com" }, verification: { verified: false, reason: "unsigned" } }, author: { login: "owner", id: 280318216 } }]));
-  assertEqual(JSON.stringify([forged.author_id, forged.verified]), JSON.stringify(["280318216", false]), "an unsigned commit read as verified");
-  const odd = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { verification: { verified: "true" } }, author: { id: 280318216 } }]));
-  assertEqual(odd.verified, false, "a signature verdict that is not exactly true read as verified");
-  const unlinked = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "x" } }, author: null, committer: { id: 19864447 } }]));
+  const linked = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "x", email: "x@example.invalid" } }, author: { login: "owner", id: 280318216 }, committer: { id: 19864447 } }]));
+  assertEqual(JSON.stringify([linked.commit, linked.author_id, linked.committer_id]), JSON.stringify(["9".repeat(40), "280318216", "19864447"]), "the linked account, not the committer, beside the committer's own id");
+  // Contract 6.58.0: a commit through GitHub's contents API is unsigned
+  // (`verification.reason` `unsigned`), links author and committer to the
+  // owner and reads exactly like a signed one: no signature verdict is read.
+  const api = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "owner", email: "280318216+owner@users.noreply.github.com" }, verification: { verified: false, reason: "unsigned" } }, author: { login: "owner", id: 280318216 }, committer: { login: "owner", id: 280318216 } }]));
+  assertEqual(JSON.stringify([api.author_id, api.committer_id]), JSON.stringify(["280318216", "280318216"]), "an unsigned API commit by the owner reads as the owner's");
+  assertEqual("verified" in api, false, "a signature verdict is still read");
+const unlinked = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "x" } }, author: null, committer: { id: 19864447 } }]));
   assertEqual(unlinked.author_id, null, "a commit linked to no account must not borrow the committer's id");
 });
 
