@@ -1,0 +1,34 @@
+{
+  "$comment": "Derived from FluffyTaill/astra-screen-translator@v0.2.6. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "screen-translator",
+  "version": "0.2.6",
+  "published_at": "2026-12-19T18:28:34Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "FluffyTaill/astra-screen-translator",
+    "tag": "v0.2.6",
+    "commit": "32829ef9c3ea7074cde254e32948315846e29243"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.6/screen-translator-0.2.6-noarch.astraplugin",
+      "filename": "screen-translator-0.2.6-noarch.astraplugin",
+      "sha256": "72d1a56a1d7653deaddb1af57a406811b445bc0c17f89590c67c86611f280081",
+      "size": 345840
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "triggers",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "fire_trigger": {
+      "reason": "Lets Astra read a translation aloud through the Astra command the plugin page creates, when you turn that on."
+    }
+  }
+}
