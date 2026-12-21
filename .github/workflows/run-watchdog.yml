@@ -332,7 +332,10 @@ jobs:
   # `publish`, a sign.yml run, older than `gate_held_minutes`, its commit's
   # verdict `root_acknowledged: false`, main's head another commit whose
   # verdict is `root_acknowledged: true`. The held run can never receive the
-  # key, and the replacement at main will be approved. After a cancel, when no
+  # key, and the replacement at main will be approved. Or (UNANSWERED, Signer
+  # 50756341127 held 13 h on 2026-12-21): its verdict IS acknowledged, the gate
+  # has left it more than GATE_UNANSWERED_MINUTES (60), and main's head is
+  # acknowledged: the gate's event was lost, and a new run asks again. After a cancel, when no
   # other Signer run is on its way, it dispatches sign.yml on main, so signing
   # resumes now and not at the next cron.
   #
