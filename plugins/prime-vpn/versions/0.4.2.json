@@ -1,0 +1,36 @@
+{
+  "$comment": "Derived from dwertyfa288/PrimeBoostVPN@v0.4.2. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "prime-vpn",
+  "version": "0.4.2",
+  "published_at": "2026-12-18T22:18:07Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "dwertyfa288/PrimeBoostVPN",
+    "tag": "v0.4.2",
+    "commit": "6b4e616c623eabd8be78e83bfb271ef4fffe51fd"
+  },
+  "artifacts": {
+    "linux-x64": {
+      "url": "https://github.com/dwertyfa288/PrimeBoostVPN/releases/download/v0.4.2/prime-vpn-0.4.2-linux-x64.astraplugin",
+      "filename": "prime-vpn-0.4.2-linux-x64.astraplugin",
+      "sha256": "511f3deba94775a31d60876f778747920c342923cd56b91364769f01c67c2438",
+      "size": 38094417
+    },
+    "windows-x64": {
+      "url": "https://github.com/dwertyfa288/PrimeBoostVPN/releases/download/v0.4.2/prime-vpn-0.4.2-windows-x64.astraplugin",
+      "filename": "prime-vpn-0.4.2-windows-x64.astraplugin",
+      "sha256": "bb9aaee6a6baa4231fe6fb5e4f4fb3002e77a00412677a45ae662e23cb150b6a",
+      "size": 34529595
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "actions",
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}
