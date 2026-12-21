@@ -44,7 +44,7 @@ import path from "node:path";
 import { isTime } from "./time.mjs";
 import { REPO_ROOT, loadSchemas } from "./sources.mjs";
 import { NOTICE_DIR, NOTICE_NAME, NOTICE_SCHEMA, noticeMarkerProblems } from "../validate.mjs";
-import { loadFirstParty } from "./first-party.mjs";
+import { isFirstPartyLogin, loadFirstParty } from "./first-party.mjs";
 
 /** The template, one file, three rounds. */
 export const NOTICE_DOC = "docs/migration-notice.md";
@@ -345,7 +345,7 @@ const lower = (s) => String(s ?? "").toLowerCase();
  * @returns {{account: string, target: string, listings: {id: string, repo: string, added_at: string}[]}[]}
  */
 export function recipients(root = REPO_ROOT) {
-  const team = new Set([...loadFirstParty(root).logins.values()].map(lower));
+  const firstParty = loadFirstParty(root);
   const byAccount = new Map();
   const pluginsDir = path.join(root, "plugins");
   for (const id of fs.readdirSync(pluginsDir).sort()) {
@@ -356,7 +356,7 @@ export function recipients(root = REPO_ROOT) {
     const repo = p.source?.repo;
     if (typeof repo !== "string" || !repo.includes("/")) continue;
     const account = repo.split("/")[0];
-    if (team.has(lower(account))) continue;
+    if (isFirstPartyLogin(account, firstParty)) continue;
     const key = lower(account);
     if (!byAccount.has(key)) byAccount.set(key, { account, listings: [] });
     byAccount.get(key).listings.push({ id, repo, added_at: String(p.added_at ?? "") });
