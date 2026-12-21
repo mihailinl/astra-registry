@@ -161,6 +161,25 @@ function leadsWithMark(name, mark) {
  * @param {"both"|"id"|"name"} scope which half of the rule to apply
  */
 export function trademarkClaim(candidate, trademarks, scope = "both") {
+  return trademarkMatch(candidate, trademarks, scope)?.claim ?? null;
+}
+
+/**
+ * The level a trademark claim is reported at (step R5, contract 7.0.0).
+ *
+ * A third party's mark leading a name is a WARNING that still publishes: there
+ * is no attacker behind it, and a rightsholder's complaint goes through the
+ * takedown path like any other (OD-36). A mark this registry's own owners hold
+ * — one with an `allow_repo_owners` entry, today `astra` — stays a refusal:
+ * a stranger's card named "Astra …" is the display-name half of the reserved
+ * `astra-` prefix, the first-party impersonation guard OD-36 keeps.
+ */
+export function trademarkLevel(mark, trademarks) {
+  return (trademarks?.allow_repo_owners?.[mark] ?? []).length > 0 ? "error" : "warn";
+}
+
+/** `trademarkClaim`'s answer with the mark it matched, or null. */
+function trademarkMatch(candidate, trademarks, scope = "both") {
   const { id, name, repoOwner } = candidate;
   if (Object.hasOwn(trademarks.allow_ids ?? {}, id)) return null;
 
@@ -188,13 +207,13 @@ export function trademarkClaim(candidate, trademarks, scope = "both") {
     const parts = String(id).toLowerCase().split("-").map(confusableSkeleton);
     const idClaims = foldedId === m || parts[0] === m;
     if (idClaims && scope !== "name") {
-      return `the id "${id}" is, or begins with, the mark "${mark}"`;
+      return { mark, claim: `the id "${id}" is, or begins with, the mark "${mark}"` };
     }
     // Two tests, because one of them cannot see Japanese, Chinese or Korean.
     // `leadingToken` is the Latin-spacing one and stays as it is; `leadsWithMark`
     // is what makes the rule reach a name written without spaces at all.
     if (scope !== "id" && (leadingToken(name) === m || leadsWithMark(name, m))) {
-      return `the display name "${name}" begins with the mark "${mark}"`;
+      return { mark, claim: `the display name "${name}" begins with the mark "${mark}"` };
     }
   }
   return null;
@@ -206,7 +225,7 @@ export function trademarkClaim(candidate, trademarks, scope = "both") {
  * @param {{id: string, name: string, repoOwner: string}} candidate
  * @param {{id: string, name: string}[]} existing every OTHER listing
  * @param {{flagDistance: number, trademarks: object}} opts
- * @returns {{level: "error"|"review", code: string, message: string}[]}
+ * @returns {{level: "error"|"warn"|"review", code: string, message: string}[]}
  */
 export function checkNames(candidate, existing, opts) {
   const out = [];
@@ -225,12 +244,12 @@ export function checkNames(candidate, existing, opts) {
     }
   }
 
-  const claim = trademarkClaim(candidate, opts.trademarks);
+  const claim = trademarkMatch(candidate, opts.trademarks);
   if (claim) {
     out.push({
-      level: "error",
+      level: trademarkLevel(claim.mark, opts.trademarks),
       code: "E_TRADEMARK",
-      message: `${claim}. Name the plugin for what it does; say which service it talks to in the summary.`,
+      message: `${claim.claim}. Name the plugin for what it does; say which service it talks to in the summary.`,
     });
   }
 
@@ -301,15 +320,16 @@ export function checkDisplayName(candidate, existing, opts) {
 
   // The id half of this rule belongs to `checkNames`, which runs once. Only a
   // localized name reaches the rule from here.
-  const claim = locale ? trademarkClaim(candidate, opts.trademarks, "name") : null;
+  const claim = locale ? trademarkMatch(candidate, opts.trademarks, "name") : null;
   if (claim) {
-    // **An error in every locale, and that is the point.** A rule that held only
-    // for the language the reviewer reads is not a rule, it is a reading test.
+    // **The same level in every locale, and that is the point.** A rule that
+    // held only for the language the reviewer reads is not a rule, it is a
+    // reading test.
     out.push({
-      level: "error",
+      level: trademarkLevel(claim.mark, opts.trademarks),
       code: "E_TRADEMARK",
       where: `locales/${locale}.json`,
-      message: `${claim}. Name the plugin for what it does; say which service it talks to in the summary.`,
+      message: `${claim.claim}. Name the plugin for what it does; say which service it talks to in the summary.`,
     });
   }
 

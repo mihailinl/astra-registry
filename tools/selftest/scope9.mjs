@@ -82,6 +82,16 @@ export const KNOWN = Object.freeze({
     due: "R3",
     closes: "the moderation run's `report` job (M-T3.4, BOT-81), live since B-T5.1 (2026-10-14) and emitting no wait yet",
   },
+  // Contract 7.0.0 (registry step RA) retired `R_FIRST_BINDING`, and with it
+  // the two waits that came only from a first binding: TRUST-27's deferral
+  // and an owner-approved binding's later tag. The token file at 6.56.0 still
+  // gives the registry this wait; the row goes when it is regenerated from a
+  // contract that retires it.
+  "wait:W_APPROVAL_DEFERRED": {
+    gap: "unemitted",
+    through: "6.56.0",
+    closes: "the token file's regeneration from contract 7.x, which no longer gives the registry this wait (step RA)",
+  },
   "code:B_BINDING_INVALID": {
     gap: "unemitted",
     due: "R3",
@@ -176,8 +186,12 @@ export async function run() {
 
   await test("every wait the bot sends is a wait the token file gives to the registry", () => {
     const sent = sentWaits(root, sources);
-    assert(sent.size >= 6, `the bot was read as sending ${sent.size} wait(s), and it sent 6 on 2026-09-24; a scan that ` +
-      "finds fewer has stopped reading the shapes waits are composed in");
+    // The floor counts what is really sent. 6 on 2026-09-24; 4 since contract
+    // 7.0.0's R5 removed the approval windows (`W_OPERATOR_WINDOW` and
+    // `W_ALERT_UNDELIVERED` are no longer composed; `W_NOTICE_PENDING` is
+    // read only from the shared `wait` golden).
+    assert(sent.size >= 4, `the bot was read as sending ${sent.size} wait(s), and it sent 4 since contract 7.0.0; a scan ` +
+      "that finds fewer has stopped reading the shapes waits are composed in");
     const problems = [];
     for (const [code, where] of [...sent].sort()) {
       const id = `wait:${code}`;

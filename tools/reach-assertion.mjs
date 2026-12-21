@@ -59,13 +59,14 @@ import { VERDICT_SCHEMA, runUrl } from "../bot/lib/alert-verdict.mjs";
 export const CHECK = "reach-assertion";
 
 // Floors, written before the loops they guard: every loop below over an empty
-// table is green about nothing. Fourteen ping URLs are what the table names
-// since registry fix No. 2: thirteen registry checks created on the receiver
-// (`release-canary` is `created: false` while its cron is commented, and goes
-// back with it), `run-watchdog` among them, `alarm-ack` twice. Four service
+// table is green about nothing. Thirteen ping URLs are what the table names
+// since contract 7.0.0 removed `deadline-watch` with the binding deadline:
+// twelve registry checks created on the receiver (`release-canary` is
+// `created: false` while its cron is commented, and goes back with it),
+// `run-watchdog` among them, `alarm-ack` twice. Four service
 // check names are what contract 2.12.0 records. Floors, not equalities: a
 // check added is not a broken walk.
-export const CREDENTIAL_FLOOR = 14;
+export const CREDENTIAL_FLOOR = 13;
 export const SERVICE_NAME_FLOOR = 4;
 
 export const CREDENTIAL_SHAPE =

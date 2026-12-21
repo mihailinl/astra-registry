@@ -56,7 +56,7 @@
 // made the same move for the same reason, contract 2.5.0), outside the set,
 // and it IMPORTS every rule it must not hold a second copy of: the allowlist
 // loader, `verifyAttestation`, `checkBundlesAgree`, `readBindingLine`, the
-// asset download and the signer-workflow path.
+// asset download and the release workflow's path.
 //
 // ── the credential ─────────────────────────────────────────────────────────
 //
@@ -95,7 +95,13 @@ export const CANARY = Object.freeze({
   repository_owner_id: "193032699",
 });
 
-/** The reusable workflow every canary caller pins, the same path ingest verifies against. */
+/**
+ * The reusable workflow every canary caller pins: the canary's subject. Since
+ * step R4 ingest holds no build to it, and `verifyAttestation` asks gh for any
+ * GitHub workflow, so a canary release built through another workflow is not
+ * refused for that; `.10` against the commit it is filed under
+ * (`RELEASE_CANARY_WRONG_SIGNER`) is what says whether it built through this one.
+ */
 export const SIGNER_WORKFLOW = DEFAULT_SIGNER_WORKFLOW;
 
 /**
@@ -275,13 +281,19 @@ async function verifyBundle({ sha, release, tagCommit, asset, deps, dir }) {
   const verified = await verifyAttestation({
     file,
     repo: CANARY.repo,
-    signerWorkflow: SIGNER_WORKFLOW,
     artifactSha256: sha256(bytes),
     tag: release.tag_name,
     runner: deps.ghRunner,
   });
   for (const f of verified.findings) {
     if (f.level === "error") out.push(finding(sha, f.code, f.message, where));
+  }
+  // Since step R4 ingest accepts a release with no attestation, so
+  // `verifyAttestation` answers a 404 with `attested: false` and no finding.
+  // The canary's release is built through the release workflow precisely to
+  // attest, so here the absence is the red it always was.
+  if (verified.attested === false) {
+    out.push(finding(sha, "E_ATTESTATION_MISSING", `${release.tag_name} carries no build attestation for ${asset.name}`, where));
   }
   const fields = verified.facts?.fields ?? null;
   if (!fields) return { findings: out, fields: null };

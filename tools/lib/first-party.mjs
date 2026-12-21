@@ -1,8 +1,9 @@
 // Astra's own GitHub accounts, by numeric id (policy/first-party.json, contract
 // 6.32.0). The one reader of that file: `tools/build-index.mjs` grants the
 // `astra_team` tier from it, `tools/validate.mjs` refuses a record claiming
-// that tier for any other id, and `bot/lib/service-decide.mjs` skips MIG-10's
-// `R_FIRST_BINDING` hold for a repository owner in it.
+// that tier for any other id, and `bot/lib/service-decide.mjs` lets a rename
+// inside one of these accounts publish (`sameAccountRename`). Until contract
+// 7.0.0 it also skipped `R_FIRST_BINDING` for them; that hold is gone.
 //
 // Never a login. A login is a name its holder can give away; a numeric id is
 // never reissued. `isFirstPartyId` therefore takes only §0.7's canonical
@@ -113,40 +114,6 @@ export function isFirstPartyId(value, ids) {
   if (ids && !(ids instanceof Set) && ids.ids instanceof Set) ids = ids.ids;
   const id = canonicalGithubId(value);
   return id !== null && ids instanceof Set && ids.has(id);
-}
-
-/**
- * Is this login the one the set names for some first-party id, compared
- * case-insensitively as GitHub compares logins?
- *
- * For a reader that holds only a name — a listing's `source.repo` before it has
- * any identity record, which is where git records no numeric id for the
- * account — this is the whole of "first party": the login must be the one
- * `policy/first-party.json` pins to an id, so a login the set does not name, or
- * names for no id (a freed login, a look-alike in `not_first_party`), is not
- * first party. A set that failed to load has no logins, so nothing is.
- *
- * @param {unknown} login
- * @param {{logins?: Map<string, string>}|null} firstParty `loadFirstParty`'s answer
- */
-export function isFirstPartyLogin(login, firstParty) {
-  if (typeof login !== "string" || login === "" || !(firstParty?.logins instanceof Map)) return false;
-  const want = login.toLowerCase();
-  for (const named of firstParty.logins.values()) {
-    if (String(named).toLowerCase() === want) return true;
-  }
-  return false;
-}
-
-/**
- * Does a listing's `source.repo` ("owner/name", exactly one slash) belong to a
- * first-party account, by `isFirstPartyLogin`? Anything that is not that shape
- * is no repository and so belongs to nobody.
- */
-export function isFirstPartyRepo(repo, firstParty) {
-  if (typeof repo !== "string") return false;
-  const m = /^([^/]+)\/([^/]+)$/.exec(repo);
-  return m !== null && isFirstPartyLogin(m[1], firstParty);
 }
 
 // ── a rename inside one first-party account (owner, 2026-11-19) ────────────

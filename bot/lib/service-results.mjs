@@ -27,8 +27,7 @@
 // from that start; nothing here reads a clock, so a retry sends the same bytes
 // and a re-run of the report job re-sends the body the first attempt built.
 
-import { OPERATOR_WINDOW_HOURS, WAIT_CAUSE_MAX, boundedEarliest, operatorRetryHint, reasonOf } from "./service-decide.mjs";
-import { HOUR_MS, iso } from "./policy/time.mjs";
+import { WAIT_CAUSE_MAX, boundedEarliest, reasonOf } from "./service-decide.mjs";
 import { isTime } from "../../tools/lib/time.mjs";
 
 /** The members a result may take from the derived facts (§4.4, "when derived"). */
@@ -36,9 +35,12 @@ const DERIVED = Object.freeze([
   "plugin_id", "version", "tag", "commit", "artifact_digests", "fingerprint", "repository_id", "repository_owner_id",
 ]);
 
-/** The result kinds a golden file exists for, one per §4.4 shape this workflow posts. */
+/**
+ * The result kinds a golden file exists for, one per §4.4 shape this workflow
+ * posts. `held-first-binding` went in contract 7.0.0 with `R_FIRST_BINDING`.
+ */
 export const RESULT_KINDS = Object.freeze([
-  "published", "held", "held-first-binding", "held-binding-changed", "delayed", "refused", "refused-flow67",
+  "published", "held", "held-binding-changed", "delayed", "refused", "refused-flow67",
   "reported", "wait",
 ]);
 
@@ -63,13 +65,6 @@ function reasonsFor(codes, planReasons) {
 /**
  * One result body.
  *
- * `landed.reportedAt` is when the publish job composed the result, which is
- * what TRUST-32's retry hint counts from (contract 5.8.0): a `W_OPERATOR_WINDOW`
- * wait asks to be claimed again at most 15 minutes after its report, and
- * never later than the window's end, so an operator's OK is read within a
- * quarter of an hour. Without it the hint counts from the wait's `started_at`,
- * which is earlier, and so never later than the contract allows.
- *
  * @param {object} plan a `decideSubmission` plan (not `none`)
  * @param {{decisionId?: string|null, mainCommit?: string|null, deliveredAt?: string|null, reportedAt?: string|null,
  *   record?: object|null}} landed  `record`: for a `reported` plan, the record it names, as `main_commit` holds it
@@ -82,40 +77,16 @@ export function resultBody(plan, landed = {}) {
   if (plan.attempt !== null && plan.attempt !== undefined) body.attempt = plan.attempt;
 
   if (plan.kind === "wait") {
-    const wait = { ...plan.wait };
-    if (plan.alert) {
-      // TRUST-14's first read of an event: the composer knows whether the
-      // channel reported delivery, and TRUST-32 names the two waits.
-      // Since contract 6.32.0 the window is 0 and a named alert rides a
-      // publication, not a wait; this is reached only at a non-zero window.
-      const hours = Number.isFinite(wait.window_hours) ? wait.window_hours : OPERATOR_WINDOW_HOURS;
-      if (isTime(landed.deliveredAt)) {
-        wait.code = "W_OPERATOR_WINDOW";
-        wait.cause = `TRUST-32: the operator alert was delivered at ${landed.deliveredAt}; the ${hours}-hour objection window runs from there, unless an operator answers it with an OK`;
-        wait.window_ends_at = iso(new Date(new Date(landed.deliveredAt).getTime() + hours * HOUR_MS));
-      } else {
-        wait.code = "W_ALERT_UNDELIVERED";
-        wait.cause = "TRUST-32: the channel reported no delivery of the operator alert, so nothing publishes";
-      }
-    }
-    // §4.4 since contract 5.8.0: `window_ends_at` on every `W_OPERATOR_WINDOW`
-    // wait and on no other code, and `earliest_retry_at` beside it a retry
-    // hint, never the window's end unless the end is sooner.
-    const windowEndsAt = wait.code === "W_OPERATOR_WINDOW" && isTime(wait.window_ends_at) ? wait.window_ends_at : null;
-    if (windowEndsAt) {
-      wait.earliest_retry_at = operatorRetryHint({
-        windowEndsAt,
-        from: isTime(landed.reportedAt) ? landed.reportedAt : wait.started_at,
-      });
-    }
+    // Since contract 7.0.0 (R5) no wait is an operator window, so a wait
+    // carries no alert and no `window_ends_at` (TRUST-32's two waits,
+    // `W_OPERATOR_WINDOW` and `W_ALERT_UNDELIVERED`, are no longer raised).
+    const { wait } = plan;
     body.wait = {
       code: wait.code,
       started_at: wait.started_at,
       cause: clip(wait.cause),
-      // §4.4 (3.12.0), at the last point before the wire: the composer can
-      // move the time (the operator window counts from reported delivery).
+      // §4.4 (3.12.0), bounded again at the last point before the wire.
       earliest_retry_at: boundedEarliest(wait.started_at, wait.earliest_retry_at),
-      ...(windowEndsAt ? { window_ends_at: windowEndsAt } : {}),
     };
     body.reasons = (plan.reasons ?? []).map((r) => ({ code: r.code, stage: r.stage, location: r.location ?? null, message: clip(r.message) }));
     if (plan.derived) for (const m of DERIVED) if (plan.derived[m] !== undefined) body[m] = plan.derived[m];

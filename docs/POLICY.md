@@ -262,7 +262,6 @@ listing that already exists.** *Amended 2026-09-26 (contract 3.0.0, DEC-19).*
 | Event | Code | Why a person |
 |---|---|---|
 | The repository or identity changed | `R_IDENTITY_CHANGED` | Every installed copy carries a pin to the old repository. A repository change is an author change until somebody says otherwise. |
-| The first release of a published listing to carry a binding line | `R_FIRST_BINDING` | It makes the account whose line it carries the listing's bound account, which can delist it and yank its versions at once, for everybody already running it. |
 | A binding line with a different token from the one the listing is bound with | `R_BINDING_CHANGED` | Control of the listing moves to another account. The previously bound account is told first. |
 
 Each of these ships another party's code, or another party's control, as an
@@ -447,16 +446,15 @@ publishes at once, marked not reviewed (§2.1).
 The cron job prints the queue's age on every run (`node bot/watch.mjs --sla`) so
 a breach is loud rather than something a maintainer has to go and look for.
 
-### 3.2 On the plugins-service path: approvals, and the windows around them
+### 3.2 On the plugins-service path: approvals
 
 From R3 a submission can also reach this registry through the plugins service
 (a panel request, an author's CI, or the release poll) rather than through an
-issue. On that path a moderator's approval arrives from the service, and four
-numbers bound what it can do. The first three are the owner's answers of
-2026-09-13, as contract 0.12.0 and 0.20.0 record them; the fourth is
-TRUST-27's. There used to be two more: an approval maximum of 7 days, which
-contract 5.8.0 withdrew, and MIG-31's 14-day floor, which 6.7.0 replaced
-with a check. Since contract 3.0.0 an approval there clears only a change of hands
+issue. On that path a moderator's approval arrives from the service, and the
+numbers below bound what it can do: the owner's answers of 2026-09-13, as
+contract 0.12.0 and 0.20.0 record them. Older numbers went: an approval maximum
+of 7 days (contract 5.8.0), the 14-day floor and the 0-day wait for a first
+binding (6.7.0 and 7.0.0, with the first-binding hold itself). Since contract 3.0.0 an approval there clears only a change of hands
 (§3), because nothing else is held on that path and nothing on it is delayed.
 `bot/lib/service-decide.mjs` enforces exactly these:
 
@@ -467,69 +465,38 @@ with a check. Since contract 3.0.0 an approval there clears only a change of han
   derived from the held record, and its repository id, not the 16-character
   fingerprint a person reads: an author controls both releases, and two of its
   own can share a 16-character label (since contract 6.7.0). The operator's
-  alert and an OK bind the same digest. How long ago it was given does not matter: if the release
+  alert binds the same digest. How long ago it was given does not matter: if the release
   changes, the fingerprint changes and the approval clears nothing
   (`P_APPROVAL_STALE`), which is all an age limit ever guarded. From contract
   3.7.0 to 5.7.0 an approval older than 7 days was refused and the release
   held again with `P_APPROVAL_STALE`; those records stay on `main`, and no new
   one is written.
-- **An approved change of hands that moves the binding waits 6 hours after
-  its notice.** A change of hands is always an update, because it happens to a
-  listing that already exists. When it changes which account the listing is
-  bound to (`R_BINDING_CHANGED`), or carries no binding line at all, it is
-  published only once the service reports the notice was accepted at least
-  **6 hours** earlier — for a changed binding, the notice to the account the
-  listing was bound to (BOT-28; ID-60). When the release carries exactly one
-  binding line and neither the hold nor this run names `R_BINDING_CHANGED` —
-  a renamed repository, a first binding — every notice goes to the one account
-  that made the release, and telling it about its own release protects
-  nobody: it waits for no notice, only for a stop and the checks (since
-  contract 5.8.0). An approval clears a hold and nothing
-  else.
-- **Every approval is shown to an operator, and an approved change of hands
-  waits for no operator window** (since contract 6.32.0, for a change of
-  hands the operator window is **0 hours**; the 6 hours after its notice,
-  above, still apply to a changed binding; an approval that clears
-  `R_DOM_ACCESS_HOLD` still waits **6 hours** after the alert is reported
-  delivered, or until an operator OK, as below until 6.31). The
-  alert goes out in the run that publishes the approved release, and names
-  the release's fingerprint, whole digest, held record and binding, which is
-  what a deny or a revert of it names. Before publication a deny record
-  withholds it (`P_OPERATOR_DENIED`); after, a revert takes it down. A channel
-  that reports no delivery no longer holds the release: no alert record is
-  written and the alert job's own failure says so. From contract 5.8.0 to
-  6.31 the release waited 6 hours after the channel reported the alert
-  delivered, or until an operator OK (`state/ok/<fingerprint>.json`, written
-  by the operator workflow's act `ok`); a waiting author saw
-  `W_OPERATOR_WINDOW`, or `W_ALERT_UNDELIVERED` while no delivery was
-  reported (TRUST-14, TRUST-32). Neither wait is used now.
-- **A first binding the owner built waits no extra time.** An approval of
-  `R_FIRST_BINDING` — the first release of a published listing that carries a
-  binding line — is honoured from **0 days** after the record of that hold
-  reached `main` (TRUST-27; 0 since contract 2.1.0, and in this code since
-  2026-10-06), so it waits only for the checks below.
-- **Who built a first binding is checked, not waited out** (MIG-31, since
-  contract 6.7.0). The bot asks GitHub whether the account that started the
-  release's build is the repository's owner, holds `admin` or `maintain` on
-  it, or is a public member of the organisation that owns it. Nothing waits
-  on the answer: a moderator's approval takes effect when it is given. A
-  failed read waits and is asked again. Until 6.7.0 an account other than the
-  owner deferred an approval 14 days, which hit every organisation's plugin.
-- **The owner's own first binding needs no moderator** (MIG-10, since 6.7.0).
-  When the owner, or an account GitHub shows `admin` or `maintain` on the
-  repository, built it and the binding token is live for the repository, it
-  is not held. Public membership of the organisation alone does not count:
-  a member binding the organisation's plugin to their own account is what
-  this hold is for. GitHub shows `admin` and `maintain` only to a reader with
-  push access, which this registry does not have to authors' repositories, so
-  in practice an organisation's first binding is a moderator's.
-- **Astra's own first binding needs no moderator either** (since contract
-  6.32.0). When the repository's owner is one of Astra's own GitHub accounts
-  by NUMERIC id (`policy/first-party.json`: MINICE-AI, KnlCE, mihailinl;
-  never by login), the build's triggering actor, when read, is one of them
-  too, and the owner file's newest commit is one of theirs and not from a
-  pull request, the first binding is not held. Anyone outside that set in
-  the binding's history holds it as above.
+- **An approved release publishes in the run that reads the approval**
+  (since contract 7.0.0, step R5). No window stands between an approval and the
+  publication: not the 6 hours after the previous account's notice of a changed
+  binding (BOT-28, ID-60, until then also for a release with no binding line),
+  not MIG-12's wait for a grandfathered listing to be bound, and not the
+  6-hour operator window after an approval of `R_DOM_ACCESS_HOLD` (TRUST-32).
+  A waiting author no longer sees `W_NOTICE_PENDING`, `W_OPERATOR_WINDOW` or
+  `W_ALERT_UNDELIVERED`. An approval clears a hold and nothing else.
+- **Every approval is shown to an operator.** The alert goes out in the run
+  that publishes the approved release, and names the release's fingerprint,
+  whole digest, held record and binding, which is what a deny or a revert of it
+  names. Before publication a deny record withholds it (`P_OPERATOR_DENIED`);
+  after, a revert takes it down. A channel that reports no delivery does not
+  hold the release: no alert record is written and the alert job's own failure
+  says so. The operator workflow's act `ok` (`state/ok/<fingerprint>.json`)
+  ended the operator window from contract 5.8.0 to 7.0.0, and nothing reads it
+  now.
+- **A first binding is not held** (contract 7.0.0). The first release of a
+  published listing to carry a binding line publishes like any release once
+  the plugins service answers that line `pass` for the listing's own
+  repository id, and writes the identity record. Until 7.0.0 it was held
+  `R_FIRST_BINDING` unless the bot could read that the owner, an admin or
+  maintainer, or one of Astra's own accounts built it and committed the owner
+  file; that hold, the owner-file commit reads and the actor reads are gone.
+  The repository-id pin stays: a release from another repository or account is
+  held or refused exactly as before (TRUST-23, ID-41).
 - **Astra's own rename is not held** (since 2026-11-19). A bound repository
   renamed inside ONE of Astra's own accounts — the repository id, the owner id
   (in `policy/first-party.json`) and the owner login all unchanged — publishes
@@ -539,11 +506,6 @@ with a check. Since contract 3.0.0 an approval there clears only a change of han
   from the same repository. A third party's rename, an organisation rename
   (the login changes and the old one is freed), a listing with no identity
   record, and any change of either id are held as above.
-- **A moderator approves a binding once** (since 6.7.0). A later release
-  under the same binding token, plugin and repository is not held again; it
-  publishes once the approved release's alert is recorded as delivered (there
-  is no operator window since 6.32.0), and not at all if an operator denied
-  that release.
 
 There is no `/publish` on that path, and since contract 3.0.0 no first listing
 on it is held or delayed: it publishes at once, marked not reviewed (§2.1).
@@ -763,8 +725,8 @@ exists first; nothing downstream changes when it arrives.
 | `R_NEW_HIGH_RISK` | A high-risk permission this plugin did not have before. |
 | `R_DOM_ACCESS_HOLD` | This release asks for `dom_access`, which is held for review for now, on both paths. Nothing for the author to change: a moderator reviews it. dom_access holds for review until a fixed Astra ships. |
 | `R_IDENTITY_CHANGED` | The repository this plugin is listed from changed. |
-| `R_FIRST_BINDING` | The first release of an already published listing to carry a binding line, unless the repository's owner (or an admin or maintainer) built it with a live token. A moderator approves it once; later releases under that binding are not held for it again (since contract 6.7.0). |
-| `R_BINDING_CHANGED` | The binding line carries a different token from the one the listing was bound with. The previously bound account is told, and a moderator can approve it only after that account's objection window. |
+| `R_FIRST_BINDING` | Not raised since contract 7.0.0: a first binding publishes once the service answers its line `pass` for the listing's repository id. Older decision records still carry it. |
+| `R_BINDING_CHANGED` | The binding line carries a different token from the one the listing was bound with. The previously bound account is told, and the release is held until a moderator approves it; since contract 7.0.0 (R5) the approval publishes it at once. |
 | `R_CHECK_HELD` | A check handed the decision to a person; not one of the three, same SLA. |
 | `P_DELAY_HIGH_RISK` | Waiting, because the plugin holds a high-risk permission. |
 | `P_FIRST_LISTING_APPROVED` | Approved and published without waiting, because a first listing has no installed copies for a delay to protect. |
@@ -1014,9 +976,9 @@ is not published as one.
 **A reset binds nothing and publishes nothing.** After it the listing is
 *frozen* — a listing that ever had an identity record is never grandfathered
 again — so the next release needs a binding line, or it is refused
-`B_UNBOUND`. A release that has one is held for a moderator as a first binding
-and as an identity change (`R_FIRST_BINDING`, `R_IDENTITY_CHANGED`), and it is
-never refused `B_REPOSITORY_RECYCLED` again against the identities the reset
+`B_UNBOUND`. A release that has one is held for a moderator as an identity
+change (`R_IDENTITY_CHANGED`) when its repository moved, and it is never
+refused `B_REPOSITORY_RECYCLED` again against the identities the reset
 voided.
 
 A reverted delist, deprecate or revoke applies **at once** — unheld, and outside

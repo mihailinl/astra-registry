@@ -392,6 +392,29 @@ export async function commitInRepository(repositoryId, sha, { fetchImpl = fetch 
 }
 
 /**
+ * The commit a tag points at, by repository id (step R4: a release uploaded
+ * with no attestation has no certificate `.13`, and its commit is the tag's).
+ *
+ * `/commits/<ref>` peels an annotated tag to its commit — the `init-ci` bug
+ * of resolving to the tag object is not reachable here — and `refs/tags/` keeps
+ * a branch of the same name from answering. By id, so a rename between the
+ * release and this read cannot point it at another repository.
+ *
+ * @returns {Promise<{status: string, reason: string, sha: string|null}>}
+ */
+export async function tagCommit(repositoryId, tag, { fetchImpl = fetch } = {}) {
+  if (!BASE10_RE.test(String(repositoryId))) {
+    return { status: "transient", reason: `${JSON.stringify(repositoryId)} is not a repository id`, sha: null };
+  }
+  const ref = `refs/tags/${String(tag).split("/").map(encodeURIComponent).join("/")}`;
+  const answer = await read(`${API}/repositories/${repositoryId}/commits/${ref}`, { fetchImpl });
+  if (answer.status !== "found") return { status: answer.status, reason: answer.reason, sha: null };
+  const sha = typeof answer.parsed?.sha === "string" && /^[0-9a-f]{40}$/.test(answer.parsed.sha) ? answer.parsed.sha : null;
+  if (!sha) return { status: "transient", reason: "HTTP 200 without a 40-hex `sha`", sha: null };
+  return { status: "found", reason: answer.reason, sha };
+}
+
+/**
  * A file at one commit, raw, by repository id (ID-22: at the ATTESTED commit,
  * never at the default branch — deleting a line from `main` ends nothing).
  */
@@ -403,218 +426,4 @@ export async function fileAtCommit(repositoryId, sha, filePath, { fetchImpl = fe
     `?ref=${encodeURIComponent(sha)}`;
   const answer = await read(url, { fetchImpl, accept: "application/vnd.github.raw" });
   return { status: answer.status, reason: answer.reason, content: answer.status === "found" ? answer.raw : null };
-}
-
-/**
- * The account that started a workflow run, for MIG-31's comparison with `.17`.
- *
- * The run is named by `.21`'s URI, which carries the repository's NAME; the
- * id form (`/repositories/{id}/actions/runs/{run_id}`) answers too and is
- * used whenever the caller has an id, so the read is anchored to the same
- * thing every other identity read is.
- */
-export async function workflowRun(repo, runId, { fetchImpl = fetch } = {}) {
-  const base = BASE10_RE.test(String(repo)) ? `${API}/repositories/${repo}` : `${API}/repos/${repo}`;
-  const answer = await read(`${base}/actions/runs/${runId}`, { fetchImpl });
-  if (answer.status !== "found") {
-    return { status: answer.status, reason: answer.reason, triggering_actor_id: null };
-  }
-  const actor = idField(answer.raw, answer.parsed?.triggering_actor?.id, { after: '"triggering_actor"' });
-  if (!actor.id) {
-    return { status: "transient", reason: "HTTP 200 with no triggering_actor id", triggering_actor_id: null };
-  }
-  const login = answer.parsed?.triggering_actor?.login;
-  // The ORIGINAL actor (`actor`, the account whose event started the run's
-  // first attempt), beside the triggering one (which a re-run replaces):
-  // contract 6.32.0's first-party exemption asks both. Null when unread.
-  const original = idField(answer.raw, answer.parsed?.actor?.id, { after: '"actor"' });
-  return {
-    status: "found", reason: answer.reason, triggering_actor_id: actor.id, actor_id: original.id ?? null,
-    // The login, for MIG-31's two privilege reads (6.7.0), which GitHub keys
-    // by login. The id stays the identity every comparison uses.
-    triggering_actor_login: typeof login === "string" && LOGIN_RE.test(login) ? login : null,
-  };
-}
-
-const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-
-/**
- * One by-name read whose answer is a status code, not a body: 204, 404, or
- * anything else (`transient`). Used where `read` would read a 204's empty
- * body as a JSON failure.
- */
-async function readStatus(url, { fetchImpl = fetch } = {}) {
-  let res;
-  try {
-    res = await fetchImpl(url, { headers: headers(), redirect: "manual" });
-  } catch (e) {
-    return { status: "transient", reason: `the request did not complete: ${e.message}` };
-  }
-  if (res.status === 204) return { status: "found", reason: "HTTP 204" };
-  if (res.status === 404) return { status: "not_found", reason: "HTTP 404" };
-  return { status: "transient", reason: `HTTP ${res.status}` };
-}
-
-/**
- * MIG-31 since contract 6.7.0: the permission the account that started the
- * build holds on the repository, by repository id and the account's login
- * (`GET /repositories/{id}/collaborators/{login}/permission`).
- *
- * GitHub answers this only to a caller with push access to the repository:
- * anybody else gets HTTP 403 "Must have push access to view collaborator
- * permission" (measured 2026-10-29 on a repository the reader could not push
- * to). That 403 is an ANSWER — this registry cannot see the permission — and
- * is `unreadable`, never `transient`: retrying it changes nothing, and waiting
- * on it would hold every such release for ever. A rate-limited 403 or 429, a
- * 5xx, or a body that is not the shape is `transient`.
- *
- * @returns {Promise<{status: "found"|"unreadable"|"transient", reason: string, permission: string|null, role: string|null}>}
- */
-export async function collaboratorPermission(repositoryId, login, { fetchImpl = fetch } = {}) {
-  if (!BASE10_RE.test(String(repositoryId)) || !LOGIN_RE.test(String(login ?? ""))) {
-    return { status: "transient", reason: "no repository id or no login to ask about", permission: null, role: null };
-  }
-  const url = `${API}/repositories/${repositoryId}/collaborators/${login}/permission`;
-  const answer = await read(url, { fetchImpl });
-  if (answer.status === "found") {
-    const permission = answer.parsed?.permission;
-    const role = answer.parsed?.role_name;
-    if (typeof permission !== "string") {
-      return { status: "transient", reason: "HTTP 200 with no permission", permission: null, role: null };
-    }
-    return { status: "found", reason: answer.reason, permission, role: typeof role === "string" ? role : null };
-  }
-  if (answer.res?.status === 403 && !/rate-limit headers \(/.test(answer.reason)) {
-    let message = "";
-    try {
-      message = String(JSON.parse(await answer.res.text())?.message ?? "");
-    } catch { /* not the shape; transient below */ }
-    if (/push access/i.test(message)) {
-      return { status: "unreadable", reason: `HTTP 403: ${message}`, permission: null, role: null };
-    }
-  }
-  if (answer.status === "not_found") {
-    // The repository by id, or the login, is not there to ask about: an answer
-    // that shows nothing, so nothing is privileged by it.
-    return { status: "unreadable", reason: answer.reason, permission: null, role: null };
-  }
-  return { status: "transient", reason: answer.reason, permission: null, role: null };
-}
-
-/**
- * MIG-31 since 6.7.0: is `login` a PUBLIC member of the organisation whose
- * account id is `ownerId` — the repository's owner by id (`.17`), never by
- * the name in the repository's path, which a rename or a stale certificate
- * can make another account's (review of #480)? The owner is read by id
- * (`GET /user/{id}`); a `User` owner has no members, and an `Organization`
- * is asked `GET /orgs/{login}/public_members/{login}` (204 yes, 404 no or
- * not public). A private membership reads as no, which errs to the
- * moderator's hold, never to a pass.
- *
- * @returns {Promise<{status: "found"|"not_found"|"transient", reason: string}>}
- */
-export async function publicOrgMember(ownerId, login, { fetchImpl = fetch } = {}) {
-  if (!BASE10_RE.test(String(ownerId ?? "")) || !LOGIN_RE.test(String(login ?? ""))) {
-    return { status: "not_found", reason: "no owner id or no login to ask about" };
-  }
-  const owner = await read(`${API}/user/${ownerId}`, { fetchImpl });
-  if (owner.status !== "found") {
-    return { status: owner.status === "not_found" ? "not_found" : "transient", reason: `the owner account: ${owner.reason}` };
-  }
-  const ownerIdRead = idDigits(owner.raw ?? "");
-  const org = owner.parsed?.login;
-  if (ownerIdRead !== String(ownerId) || typeof org !== "string" || !LOGIN_RE.test(org)) {
-    return { status: "transient", reason: "the owner account's answer is not the shape this bot reads" };
-  }
-  if (owner.parsed?.type !== "Organization") return { status: "not_found", reason: "the repository's owner is not an organisation" };
-  return readStatus(`${API}/orgs/${org}/public_members/${login}`, { fetchImpl });
-}
-
-/**
- * The newest commit touching `filePath` up to `sha` — ID-63's first field.
- *
- * `found` with a null commit is a real answer: the path has no history up to
- * that commit. It is NOT `not_found`, which is reserved for the repository or
- * the ref being absent, because the two lead to different decisions.
- */
-export async function lastCommitTouching(repositoryId, sha, filePath, { fetchImpl = fetch } = {}) {
-  if (!BASE10_RE.test(String(repositoryId))) {
-    return { status: "transient", reason: `${JSON.stringify(repositoryId)} is not a repository id`, commit: null };
-  }
-  const url = `${API}/repositories/${repositoryId}/commits` +
-    `?sha=${encodeURIComponent(sha)}&path=${encodeURIComponent(filePath)}&per_page=1`;
-  const answer = await read(url, { fetchImpl });
-  if (answer.status !== "found") return { status: answer.status, reason: answer.reason, commit: null };
-  const list = Array.isArray(answer.parsed) ? answer.parsed : [];
-  // The GitHub account the commit is linked to (the top-level `author`, not
-  // the git author name inside `commit`), for MIG-10's self path (6.7.0).
-  // Null when GitHub links the commit to no account, or the id would not
-  // survive JSON.parse: a reader asks for it and holds when it is absent.
-  const linked = list[0]?.author;
-  const authorId = linked && Number.isSafeInteger(linked.id) && linked.id > 0 ? String(linked.id) : null;
-  // The account GitHub links the COMMITTER to. The linked author is GitHub's
-  // mapping of the git author's e-mail, which a write collaborator can set, so
-  // the committer is read beside it: a commit made through the contents API
-  // with the owner's token has the owner as both, and a web-editor commit has
-  // `web-flow` as its committer (a moderator's, MIG-10).
-  const committed = list[0]?.committer;
-  const committerId = committed && Number.isSafeInteger(committed.id) && committed.id > 0 ? String(committed.id) : null;
-  return {
-    status: "found",
-    reason: answer.reason,
-    commit: typeof list[0]?.sha === "string" ? list[0].sha : null,
-    author_id: authorId,
-    committer_id: committerId,
-    // No signature verdict is read: since contract 6.58.0 MIG-10 asks none
-    // (a commit through GitHub's contents API is unsigned by nature).
-  };
-}
-
-/**
- * Every commit touching `filePath` up to `sha`, newest first, at most `limit`
- * (contract 6.32.0: MIG-10's first-party exemption reads the owner file's
- * WHOLE history, so a token a stranger committed before a transfer keeps the
- * hold). `truncated` when the path has more commits than `limit`: the caller
- * holds rather than judging part of a history.
- */
-export async function commitsTouching(repositoryId, sha, filePath, { limit = 10, fetchImpl = fetch } = {}) {
-  if (!BASE10_RE.test(String(repositoryId))) {
-    return { status: "transient", reason: `${JSON.stringify(repositoryId)} is not a repository id`, commits: null, truncated: false };
-  }
-  const url = `${API}/repositories/${repositoryId}/commits` +
-    `?sha=${encodeURIComponent(sha)}&path=${encodeURIComponent(filePath)}&per_page=${limit + 1}`;
-  const answer = await read(url, { fetchImpl });
-  if (answer.status !== "found") return { status: answer.status, reason: answer.reason, commits: null, truncated: false };
-  const list = Array.isArray(answer.parsed) ? answer.parsed : [];
-  const commits = list.slice(0, limit).map((c) => ({
-    commit: typeof c?.sha === "string" ? c.sha : null,
-    author_id: c?.author && Number.isSafeInteger(c.author.id) && c.author.id > 0 ? String(c.author.id) : null,
-    committer_id: c?.committer && Number.isSafeInteger(c.committer.id) && c.committer.id > 0 ? String(c.committer.id) : null,
-  }));
-  return { status: "found", reason: answer.reason, commits, truncated: list.length > limit };
-}
-
-/**
- * Does GitHub tie this commit to a pull request? — ID-63's second field.
- *
- * `pull_request: false` is an answer; `transient` is not one. A caller that
- * reported "no pull request" after a rate-limited read would be recording, in
- * a decision record that outlives everybody, the absence of something it never
- * looked for.
- */
-export async function pullsForCommit(repositoryId, sha, { fetchImpl = fetch } = {}) {
-  if (!BASE10_RE.test(String(repositoryId))) {
-    return { status: "transient", reason: `${JSON.stringify(repositoryId)} is not a repository id`, pulls: null };
-  }
-  const answer = await read(
-    `${API}/repositories/${repositoryId}/commits/${sha}/pulls`,
-    { fetchImpl, accept: "application/vnd.github+json" },
-  );
-  if (answer.status !== "found") return { status: answer.status, reason: answer.reason, pulls: null };
-  const list = Array.isArray(answer.parsed) ? answer.parsed : [];
-  return {
-    status: "found",
-    reason: answer.reason,
-    pulls: list.map((p) => p?.number).filter((n) => Number.isInteger(n)),
-  };
 }

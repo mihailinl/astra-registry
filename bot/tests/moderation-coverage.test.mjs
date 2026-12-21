@@ -1011,18 +1011,16 @@ test("every declared document kind lists members, a source and its exempt sets",
   }
 });
 
-// ── MIG-13's markers, which land under `log/` (registry plan M-T5.3) ────────
+// ── MIG-13's markers, which landed under `log/` (registry plan M-T5.3) ──────
 //
-// Both canaries walk `log/`, and neither had met a migration-notice marker:
-// none has ever been committed. Measured on the tree before this: the privacy
-// scan refused the first marker as E_PRIV_UNDECLARED_DOCUMENT, and the
-// coverage walk refused every re-commit a MIG-13 re-send makes as an edit
-// under `log/` (MOD-34). The first was a declaration nobody had written; the
-// second is the rule working, and the re-send clears it on its own commit
-// with the trailer the desk command prints.
+// Both canaries walk `log/`. MIG-13 is gone since contract 7.0.0 (OD-36 (c)),
+// but its two markers stay on `main` as records, so the privacy scan still
+// declares their members, and since 7.0.0 the coverage walk treats them as
+// append-only like every other `log/` record: nothing re-sends a notice.
+
+const markerText = (doc) => `${JSON.stringify({ schema: "astra.registry.migration-notice/1", ...doc }, null, 2)}\n`;
 
 test("M-T5.3: a migration-notice marker is a declared composed document, and a member B.4 does not list is red", async () => {
-  const { markerText } = await import("../../tools/lib/migration-notice.mjs");
   const f = fixture("notice-marker").landTools();
   f.write("log/migration-notice-1.json", markerText({ round: 1, sent_at: "2026-09-24T00:00:00Z" })).commit("round 1 sent");
   assert.equal(priv(f.dir).status, "green", codesOf(priv(f.dir)));
@@ -1033,13 +1031,10 @@ test("M-T5.3: a migration-notice marker is a declared composed document, and a m
     `a marker carrying \`accounts\` was not refused for that member: ${codesOf(r)}`);
 });
 
-test("M-T5.3: a re-committed migration-notice marker passes with no trailer, and every other log/ edit is still refused (contract 2.3.0)", async () => {
-  // MOD-34's Check, as 2.3.0 words it: "CI refuses edits to existing
-  // `bot/moderation/*.json` and `log/**`, except `log/migration-notice-<n>.json`,
-  // which contract MIG-13's re-send re-commits". Before that version a re-send
-  // needed a self-exemption, and `Moderation-Exempt:` on a commit clears EVERY
-  // trigger in it — a delist typed into the same commit included.
-  const { markerText } = await import("../../tools/lib/migration-notice.mjs");
+test("7.0.0: a re-committed migration-notice marker is refused like every other log/ edit; MIG-13's re-send exception is gone", async () => {
+  // MOD-34's Check from 2.3.0 to 6.x excepted `log/migration-notice-<n>.json`
+  // re-commits for MIG-13's re-send. Contract 7.0.0 retired MIG-13, so the
+  // exception went with it.
   const r2 = (cutover) => markerText({ round: 2, sent_at: "2026-09-25T00:00:00Z", cutover_planned_at: cutover });
   const seed = (name) => fixture(name).landTools()
     .write("log/migration-notice-1.json", markerText({ round: 1, sent_at: "2026-09-24T00:00:00Z" }))
@@ -1050,8 +1045,7 @@ test("M-T5.3: a re-committed migration-notice marker passes with no trailer, and
 
   const resend = seed("notice-recommit");
   resend.write("log/migration-notice-2.json", r2("2026-11-15T00:00:00Z")).commit("re-send: cutover moved later");
-  const ok = mod(resend.dir, { mode: "commits" });
-  assert.equal(ok.status, "green", `a marker re-commit with no trailer was refused: ${ok.detail.join(" | ")}`);
+  assert.match(codesOf(mod(resend.dir, { mode: "commits" })), /MOD_LOG_APPEND_ONLY/, "a marker re-commit passed with no trailer");
 
   // Everything else under log/ is exactly as append-only as before.
   for (const [what, act] of [

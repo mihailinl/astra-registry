@@ -42,8 +42,8 @@ A plugin is listed when all of the following hold.
 A card may also carry its name and summary in any other language Astra can be
 set to. Those come out of the bundle — `locales/<code>.json`, under
 the reserved keys `listing.name` and `listing.description` — and never out of a
-form, so they are covered by the same build attestation as everything else in a
-listing, and they are re-derived on every release rather than carried forward.
+form, so they are covered by the same digest (and build attestation, when there is one) as
+everything else in a listing, and they are re-derived on every release rather than carried forward.
 **Every locale's name is held to the same name rules as the English one** (§3):
 a listing whose English card reads `Media Tools` and whose Russian card reads
 `Telegram` is impersonation that happens to be invisible to whoever approved it.
@@ -54,24 +54,28 @@ It exists because a self-hosted or staging catalogue serves its own bytes and
 Astra's daemon supports that; it is refused here without an explicit
 `--allow-direct`, which nothing in this repository passes. The reason is not
 that a direct URL is untrustworthy — it is pinned by the same digest — but that
-it names no build: nothing for the build attestation to be checked against, and
-no release for the bot to read an asset list from. A listing here must be re-derivable by
+it names no release: no tag to bind the bytes to, and no release for the bot to
+read an asset list from. A listing here must be re-derivable by
 a third party from the author's repository alone.
 
-Two further requirements apply **on the release path**, and are checked there:
-the artifact carries a GitHub build attestation, and the submitter is proved to
-control the repository. Control is proved by
+On the **release path** the submitter is proved to control the repository.
+Control is proved by
 `.well-known/astra-plugin-owner` on the repository's default branch naming the
 submitter's login, read live on every run. Asking GitHub who holds `admin` or
 `maintain` is tried first and is an opportunistic shortcut only: GitHub answers
 that endpoint solely for a caller that can already see the repository, so for
 any repository this registry does not itself own it returns `403` — no answer,
 never a denial, and never a substitute for the file. `bot/ingest.mjs` proves
-ownership (`bot/lib/ownership.mjs`) and verifies the attestation against a
-reusable-workflow allowlist read out of the root-signed `trust.json`
-(`bot/lib/attestation.mjs`, which passes both `--repo` and `--signer-workflow`
-to `gh attestation verify`, so "some workflow in that repository built it"
-becomes "the workflow we allow built it").
+ownership (`bot/lib/ownership.mjs`).
+
+**A build attestation is a badge, not a requirement** (since 2026-12-20, step
+R4): an author builds with their own CI, with AstraPlugins' release workflow,
+or by hand, and a release with no attestation is listed as uploaded by its
+author. An attestation that is attached is verified
+(`bot/lib/attestation.mjs`, `gh attestation verify --repo <owner/name>
+--cert-identity-regex '^https://github\.com/'`: any GitHub workflow, in the
+listed repository), and one that fails, names another repository, covers
+other bytes or was built from another tag refuses the release.
 
 On the **pull-request path** — a listing somebody hand-edited — neither is
 checked, because there is no submitter to attribute an attestation to and the
@@ -233,29 +237,26 @@ suggest otherwise.
 ### 6.1 Listings published before the move to the plugins service
 
 A listing first published before the cutover to the plugins service, and never
-bound to a Minice account, is `grandfathered` until the later of the binding
-deadline below and the cutover, and `frozen` after it until it is bound: it
-stays listed and installable, and takes no new version. From the cutover, a
-release of a `grandfathered` listing that was held and approved also waits
-until the listing is bound (contract MIG-12). A release of it that nothing
-holds is published at once, marked not reviewed by moderators, as on any
-listing (§8). Binding needs a Minice account carrying `publish:plugin` (every
-Astra owner, or a `publisher`), a binding line in the repository, a new tag,
-and one `R_FIRST_BINDING` hold that a
-moderator approves — none when the repository's owner (or an admin or
-maintainer) built it with a live token, and one per binding, not per tag
-(since contract 6.7.0); a bound release unfreezes the listing, with no penalty
-(MIG-1, MIG-10). A listing of Astra's own, whose source repository belongs to
-an account named in `policy/first-party.json`, never freezes for want of a
-binding: with no identity record it stays `grandfathered` with no end (since
-contract 6.57.0). A listing that ever had an identity record, one whose binding
-is revoked and one an identity reset voided are `frozen` as for anybody. What
-the authors of these listings are told, and
-when, is `docs/migration-notice.md`. Enforced by
-the bot, which reads the deadline from `policy/binding-deadline.json` and from
-nowhere else (MIG-3).
+bound to a Minice account, is `grandfathered`: it stays listed and installable
+and takes new versions like any listing, with no end date. A release of it is
+published at once, marked not reviewed by moderators, as on any listing (§8).
+There is no binding deadline and no freeze for want of a binding (contract
+7.0.0, OD-36). The listing's GitHub repository id
+is pinned all the same: a release built from another repository, or by another
+account, is refused or held exactly as for a bound listing (§8).
 
-**Binding deadline:** 2026-12-15 (`2026-12-15T06:00:00Z`), the value committed in `policy/binding-deadline.json`, which is the one place the bot and the plugins service read it (contract MIG-2, MIG-3). It is never moved earlier (MIG-29).
+Binding needs a Minice account carrying `publish:plugin` (every Astra owner, or
+a `publisher`), a binding line in the repository and a new tag. The first bound
+release publishes like any release once the plugins service answers the line
+`pass` for the listing's own repository id, and writes the identity record; no
+moderator approves it and nothing about who committed the line is read
+(contract 7.0.0).
+
+A listing is `frozen` — listed and installable, taking only a bound release —
+in two cases a person or a revocation decided, never because of a date: while
+its binding is revoked, and after a moderator's identity reset deleted its
+identity record (the explicit transfer to a new holder). A bound release ends
+either, with no penalty (MIG-1).
 
 ## 7. Removal
 
@@ -356,21 +357,16 @@ registry without the author holding any credential for it, and — stated there
 rather than left to be discovered — what happens when the SLA slips, which is
 that auto-publication widens rather than the queue rotting.
 
-**One more number applies on the plugins-service path**, and it is the
-owner's (2026-09-13). Only an update that changes which account the listing
-is bound to (`R_BINDING_CHANGED`), or one that carries no binding line, waits
-for a notice: such an **approved update waits 6 hours** after the plugins
-service reports that its notice was accepted, so that the account the listing
-was bound to can stop a release it did not make before it reaches anybody. An
-approved update made under the binding the listing already has waits for no
-notice, because that notice would only tell its author about their own
-release. The operator alert's window is 0 (since contract 6.32.0), so an
-approved change of hands waits for it not at all; it waits only those 6 hours
-after its notice. And a maintainer's
-approval does not expire: it clears the hold it was given for until the
-release it names changes (since contract 5.8.0; until then it lapsed after 7
-days). On that path every approved release is a change of hands, which is
-always an update, and nothing there carries a publication delay.
+**On the plugins-service path no wait follows an approval** (since
+2026-12-20, contract 7.0.0 step R5). A change of hands — a release from
+another repository or account, or under a binding the listing was not bound
+with (`R_IDENTITY_CHANGED`, `R_BINDING_CHANGED`) — is still held for a
+moderator, because it is how an existing listing would be taken over; once a
+moderator approves it, it publishes in the run that reads the approval, with
+no notice window and no operator window. The operator is still told, and a
+deny or a revert still stops it. A maintainer's approval does not expire: it
+clears the hold it was given for until the release it names changes (since
+contract 5.8.0). Nothing on that path carries a publication delay.
 
 **And here is what that apparatus buys, and exactly where it stops.** Every rule
 above is keyed on what a plugin *declares*, and a declaration is now enforced at

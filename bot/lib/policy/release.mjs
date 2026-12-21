@@ -111,7 +111,7 @@ export function submissionFingerprint(facts = {}) {
  * two releases of its own — a deterministic build, a commit message ground
  * until the labels match, about 2^32 hashes per side — get the benign one
  * approved, and re-tag the other under the same label. Until 6.7.0
- * `honourApproval` and `operatorWindow` compared the label and nothing else,
+ * `honourApproval` and the operator window compared the label and nothing else,
  * so that approval was honoured. Every comparison that clears a hold now
  * compares this digest, derived on both sides from the six facts (the held
  * record on `main` carries all six), and a label that matches while the

@@ -26,7 +26,6 @@ import path from "node:path";
 import crypto from "node:crypto";
 
 import { validate as validateSchema } from "./lib/jsonschema.mjs";
-import { POSITIVE_INTEGER_LITERAL, topLevelMembers } from "./lib/json-literal.mjs";
 import { catalogueStringify, ijsonProblems, pathSegment, stableStringify } from "./lib/canonical.mjs";
 import { compareSemver, parseSemver } from "./lib/semver.mjs";
 import { reservedPrefixViolation, stagingListingId } from "./lib/reserved.mjs";
@@ -74,15 +73,7 @@ import { fixedReason } from "../bot/lib/compile-decision.mjs";
 import {
   ALLOWED_IMAGE_HOSTS, ICON_NAMES, MAX_README_BYTES, checkIcon, grandfatheredIcons, iconCapFor, rawHtmlOutsideCode, sha256Hex,
 } from "../bot/lib/assets.mjs";
-import {
-  CUTOVER_FILE,
-  CUTOVER_SCHEMA,
-  DEADLINE_FILE,
-  DEADLINE_SCHEMA,
-  cutoverSchema,
-  deadlineSchema,
-  parseTime,
-} from "../bot/lib/listing-state.mjs";
+import { CUTOVER_FILE, CUTOVER_SCHEMA, cutoverSchema, parseTime } from "../bot/lib/listing-state.mjs";
 import { checkMetadata, summarise } from "../bot/lib/derive.mjs";
 import { foldDisplayName, renderedNames } from "../bot/lib/names.mjs";
 import {
@@ -2167,7 +2158,10 @@ export function checkLocaleCorpusCoverage(ctx) {
     return;
   }
 
-  const codes = new Set([...text.matchAll(/add\("error",\s*"([A-Z][A-Z0-9_]+)"/g)].map((m) => m[1]));
+  // `HYGIENE` is the level of the rules step R5 (contract 7.0.0) turned into
+  // warnings: still rules on locale text, still with a corpus witness, so
+  // still enumerated here.
+  const codes = new Set([...text.matchAll(/add\((?:"error"|HYGIENE),\s*"([A-Z][A-Z0-9_]+)"/g)].map((m) => m[1]));
 
   // The floor, BEFORE any comparison. Eleven today; a number rather than a
   // range because this set grows by somebody adding a rule, and a rule added
@@ -2358,223 +2352,49 @@ export function checkBaselineMarker(plugins, ctx) {
   }
 }
 
-// ── MIG-1's two records: the deadline and the cutover marker ────────────────
+// ── ROLL-33's cutover marker ───────────────────────────────────────────────
 
 /**
- * `policy/binding-deadline.json` and `log/cutover.json`, checked when they are
- * there (registry plan M-T5.1; contract B.4).
+ * `log/cutover.json`, checked when it is there (contract B.4; ROLL-33).
  *
- * **Why a validator at all, for two files with two members each.** Between them
- * they decide every listing's state: MIG-1 grandfathers a listing with no
- * identity record until the LATER of the deadline and cutover, and freezes it
- * afterwards. Four readers act on that — the bot through
- * `bot/lib/listing-state.mjs`, the plugins service from git at the served
- * `Source-Commit` (MIG-7), the listing banner that tells third-party accounts
- * the date (MIG-13), and `bot/tests/policy.test.mjs`, which holds POLICY.md to
- * quoting it (MIG-3). Both files are written by hand — the owner commits the
- * deadline (MIG-2), the cutover commit adds the marker (ROLL-33) — and neither
- * has ever been read by anything in this repository, so a mistyped member would
- * have reached all four as the thing they were waiting for.
+ * Written by hand, by the cutover commit and nothing else, and read by the
+ * plugins service as well as this repository, so a mistyped member is an
+ * error here, on the pull request that commits it. Absent is a state (cutover
+ * has not happened), so it is a note. The grammar cannot say the date is real
+ * (`2026-02-31T00:00:00Z` matches the pattern), so the value is round-tripped
+ * through the same `parseTime` the bot's reader uses.
  *
- * **Absent is a state, not a finding.** Neither file exists today, and that is
- * the ordinary state: no deadline means everything unbound stays
- * `grandfathered` and nothing alerts (BOT-72), no marker means cutover has not
- * happened. Both are notes, so a reader can tell "checked and absent" from "not
- * checked".
- *
- * **The grammar cannot say the date is real.** `2026-02-31T00:00:00Z` matches
- * the pattern in both schemas, and `Date` rolls it forward to 3 March rather
- * than refusing. So each value is round-tripped through the same `parseTime`
- * the bot's reader uses — one grammar, in one place, rather than a second
- * opinion here.
+ * Until contract 7.0.0 this also judged `policy/binding-deadline.json` and the
+ * 30-day floor between the two; the owner lifted the deadline (OD-36 (c)), and
+ * the file is gone.
  */
 export function checkMigrationMarkers(ctx) {
   const { report } = ctx;
-  const specs = [
-    { file: DEADLINE_FILE, member: "deadline", schemaString: DEADLINE_SCHEMA, schema: deadlineSchema(REPO_ROOT),
-      absent: "absent: no binding deadline is committed, so every listing with no identity record — and none ever — " +
-        "is `grandfathered` and nothing alerts (MIG-1, BOT-72)",
-      absentHint: "The owner commits it before R4b (MIG-2), with the same date in POLICY.md (MIG-3)." },
-    { file: CUTOVER_FILE, member: "cutover_at", schemaString: CUTOVER_SCHEMA, schema: cutoverSchema(REPO_ROOT),
-      absent: "absent: cutover has not happened, so the issue channel is still open and no listing freezes (MIG-1, ROLL-33)",
-      absentHint: "Only the cutover commit adds it." },
-  ];
-
-  const times = {};
-  for (const spec of specs) {
-    const abs = path.join(ctx.root, spec.file);
-    if (!fs.existsSync(abs)) {
-      report.note(spec.file, spec.absent, spec.absentHint);
-      continue;
-    }
-    let doc;
-    try {
-      doc = readJson(abs);
-    } catch (e) {
-      report.error(spec.file, `is not readable JSON — ${e.message}`,
-        "Four readers key on this file. An unreadable one is not a soft failure for any of them.");
-      continue;
-    }
-    const problems = validateSchema(spec.schema, doc, "$");
-    for (const p of problems) {
-      report.error(spec.file, `${p.path} ${p.message}`,
-        `B.4 fixes ${spec.schemaString}'s members exactly; the plugins service parses this record too.`);
-    }
-    if (problems.length) continue;
-    try {
-      times[spec.member] = parseTime(doc[spec.member], `${spec.file}'s \`${spec.member}\``);
-    } catch (e) {
-      report.error(spec.file, e.message,
-        "The pattern admits dates that are not moments; this is the round-trip that does not.");
-    }
-  }
-
-  // MIG-2's floor, which is a fact about the two files TOGETHER: the deadline
-  // is kept at least 30 days after cutover, and ROLL-32 refuses to begin
-  // cutover unless it is. Nothing else compares them — the bot reads each on
-  // its own and the service reads them at a served commit — so if this check
-  // does not make the comparison, nobody does.
-  //
-  // A WARNING RATHER THAN AN ERROR, deliberately. This tool gates the signer
-  // (D4), and an error here would stop the catalogue over a policy date that
-  // changes no listing's bytes: a self-inflicted outage in the one job whose
-  // failure users see. The fix is the owner's (MIG-29 lets him move the date
-  // later and never earlier), and it wants a person, not a red signer.
-  if (times.deadline !== undefined && times.cutover_at !== undefined) {
-    const days = (times.deadline - times.cutover_at) / 86_400_000;
-    if (days < 30) {
-      report.warn(DEADLINE_FILE,
-        `is ${days.toFixed(1)} day(s) after ${CUTOVER_FILE}'s cutover_at, and MIG-2 keeps it at least 30`,
-        "MIG-29 permits moving the deadline later and never earlier, and ROLL-32 holds cutover until the deadline " +
-        "is at least 30 days away. Not an error only because this tool gates the signer.");
-    }
-  }
-}
-
-// ── MIG-13's migration-notice markers (contract B.4, 0.31.0) ──────────────
-
-/** `log/migration-notice-<n>.json` — one per MIG-13 round (B.4). */
-export const NOTICE_DIR = "log";
-export const NOTICE_NAME = /^migration-notice-(\d+)\.json$/;
-export const NOTICE_SCHEMA = "astra.registry.migration-notice/1";
-
-/**
- * Every migration-notice marker on the tree, judged against
- * `schema/migration-notice-v1.json` (contract B.4 from 0.31.0; MIG-13; MIG-14).
- *
- * **Why here, and why an error.** The marker is written by a person committing
- * a file with each round's sends (registry plan M-T5.3), and the first program
- * that ever read one was ROLL-32's cutover preflight — at R6, months after
- * round 1 lands at R4b. A marker spelling its round `"1"` would have passed
- * every check between the two and been found at the gate that decides whether
- * the catalogue may move (dev/couplings.md entry 58). Judged here, it is
- * refused on the pull request that commits it, which is where the person who
- * can fix it is standing. It is an ERROR for the reason every B.4 record is:
- * the plugins service parses this file too, and a marker one party admits and
- * another refuses is a two-way-test failure (§0.8) found in production.
- *
- * **What this does not judge, and says so.** That a file's `<n>` is its
- * `round`, that there is one marker per round, and that no marker announces a
- * superseded date are facts about several files and about the procedure, not
- * about one record, and no published sentence states the first of them; the
- * preflight asks all three. A file under `log/` whose name is not
- * `migration-notice-<digits>.json` is not a marker to any reader and is not
- * judged here.
- *
- * **Absent is a state, not a finding.** No marker is the ordinary state until
- * ROLL-26 sends round 1, so it is a note — a reader can tell "checked and
- * absent" from "not checked".
- */
-export function checkNoticeMarkers(ctx) {
-  const { report } = ctx;
-  const where = `${NOTICE_DIR}/migration-notice-<n>.json`;
-  const dir = path.join(ctx.root, NOTICE_DIR);
-  const files = fs.existsSync(dir)
-    ? fs.readdirSync(dir).filter((f) => NOTICE_NAME.test(f)).sort()
-    : [];
-  if (!files.length) {
-    report.note(where, "absent: no MIG-13 round has been sent, so there is no marker to judge",
-      "ROLL-26 sends round 1 the day R4b opens; its marker is committed with the sends (registry plan M-T5.3).");
+  const abs = path.join(ctx.root, CUTOVER_FILE);
+  if (!fs.existsSync(abs)) {
+    report.note(CUTOVER_FILE, "absent: cutover has not happened, so the issue channel is still open (ROLL-33)",
+      "Only the cutover commit adds it.");
     return;
   }
-  for (const name of files) {
-    const file = `${NOTICE_DIR}/${name}`;
-    for (const p of noticeMarkerProblems(fs.readFileSync(path.join(dir, name), "utf8"), ctx.schemas.migrationNotice)) {
-      report.error(file, p.message, p.hint);
-    }
-  }
-}
-
-/**
- * Everything B.4 says a marker's TEXT must be, as a list of problems — empty
- * when the marker is one. Pure, and exported, so the selftest judges exactly
- * what `checkNoticeMarkers` judges rather than a copy of it.
- *
- * Three readings, because a parsed document cannot carry all of B.4:
- *
- *   * the schema, over the parsed value — members, types, the ceiling, the
- *     condition on `cutover_planned_at`, and each time's field ranges;
- *   * the RAW TEXT of `round`, through tools/lib/json-literal.mjs: exactly one
- *     top-level `round`, written `1` and never `1.0`, `1e0` or `1E0`, which
- *     are the value 1 to the schema and to `JSON.parse` and are refused by the
- *     plugins service's reader. A duplicate `round` is refused outright,
- *     because JSON.parse keeps the last and a reader that keeps the first
- *     would see a different round;
- *   * each time round-tripped through `parseTime` — `Date`, and the ISO string
- *     compared — so that a day that does not exist (`2026-02-30`) is refused
- *     where the pattern cannot see it. Second 60 and hour 24 are refused by
- *     the pattern and by the round trip both.
- *
- * NOT READ: any other member's literal, and duplicates of any other member.
- *
- * @returns {{message: string, hint: string}[]}
- */
-export function noticeMarkerProblems(text, schema) {
-  const typesHint =
-    `B.4 fixes ${NOTICE_SCHEMA}'s members exactly and, from contract 0.31.0, their types: \`round\` a JSON ` +
-    "integer from 1 to 4294967295 written with no fraction part and no exponent, `sent_at` and " +
-    "`cutover_planned_at` §0.7 times naming a real UTC instant with no second 60, the date carried exactly from round 2.";
   let doc;
   try {
-    doc = JSON.parse(text);
+    doc = readJson(abs);
   } catch (e) {
-    return [{ message: `is not readable JSON — ${e.message}`,
-      hint: "The cutover preflight, the deadline watch and the plugins service's banner all read this file." }];
+    report.error(CUTOVER_FILE, `is not readable JSON — ${e.message}`,
+      "The bot and the plugins service key on this file. An unreadable one is not a soft failure for either.");
+    return;
   }
-  const problems = validateSchema(schema, doc, "$").map((p) => ({ message: `${p.path} ${p.message}`, hint: typesHint }));
-  let members = [];
+  const problems = validateSchema(cutoverSchema(REPO_ROOT), doc, "$");
+  for (const p of problems) {
+    report.error(CUTOVER_FILE, `${p.path} ${p.message}`,
+      `B.4 fixes ${CUTOVER_SCHEMA}'s members exactly; the plugins service parses this record too.`);
+  }
+  if (problems.length) return;
   try {
-    members = topLevelMembers(text);
+    parseTime(doc.cutover_at, `${CUTOVER_FILE}'s \`cutover_at\``);
   } catch (e) {
-    problems.push({ message: `is not a JSON object — ${e.message}`, hint: typesHint });
-    return problems;
+    report.error(CUTOVER_FILE, e.message, "The pattern admits dates that are not moments; this is the round-trip that does not.");
   }
-  const rounds = members.filter((m) => m.name === "round");
-  if (rounds.length > 1) {
-    problems.push({
-      message: `carries ${rounds.length} \`round\` members; JSON.parse keeps the last and a reader that keeps the first sees another round`,
-      hint: typesHint,
-    });
-  }
-  for (const r of rounds) {
-    if (!POSITIVE_INTEGER_LITERAL.test(r.raw)) {
-      problems.push({
-        message: `\`round\` is written ${r.raw}, and B.4 writes it as an integer with no fraction part and no exponent (\`1\`, never \`1.0\` or \`1e0\`)`,
-        hint: typesHint,
-      });
-    }
-  }
-  const failedAt = new Set(problems.map((p) => p.message.split(" ")[0]));
-  for (const member of ["sent_at", "cutover_planned_at"]) {
-    if (doc === null || typeof doc !== "object" || doc[member] === undefined || failedAt.has(`$.${member}`)) continue;
-    try {
-      parseTime(doc[member], `\`${member}\``);
-    } catch (e) {
-      problems.push({ message: e.message,
-        hint: "B.4: a real UTC instant. The pattern admits days that do not exist; ROLL-32 and ROLL-63 count days from this one." });
-    }
-  }
-  return problems;
 }
 
 // ── B.4's other records (registry plan B-T2.1) ──────────────────────────────
@@ -2582,7 +2402,7 @@ export function noticeMarkerProblems(text, schema) {
 /**
  * A `decided_at` that a pattern accepts and a clock does not.
  *
- * The same second half checkMigrationMarkers applies to the deadline: the
+ * The same second half checkMigrationMarkers applies to the cutover marker: the
  * pattern admits `2026-02-31T00:00:00Z`, and a date two independent
  * implementations compare a clock against has to be a moment.
  */
@@ -3580,7 +3400,6 @@ export async function runValidation(opts) {
   checkListingLanguage(usable, ctx);
   checkBaselineMarker(usable, ctx);
   checkMigrationMarkers(ctx);
-  checkNoticeMarkers(ctx);
   checkTreeModes(ctx);
   checkRecordStrings(ctx);
   checkOperatorPasskeys(ctx);

@@ -34,14 +34,15 @@ import { queueFile, readQueueEntry, ripeQueueEntries } from "./queue.mjs";
 import { HOUR_MS, iso } from "./time.mjs";
 
 /**
- * DEC-19's three change-of-hands holds: the only `R_*` the service path holds
- * on since contract 3.0.0 (decision D3 keeps `R_FIRST_BINDING` among them).
+ * DEC-19's change-of-hands holds: the only `R_*` the service path holds on
+ * since contract 3.0.0. Two since contract 7.0.0, which retired
+ * `R_FIRST_BINDING` (a first binding publishes on the service's `pass`).
  * Module-private on purpose: `bot/lib/policy.mjs` re-exports this module, and
  * its export surface is held to the names it had (`tools/selftest/
  * repo-rules.mjs`). `bot/lib/service-decide.mjs` reads the classification off
  * the decision's own reasons instead of keeping a second copy of the list.
  */
-const CHANGE_OF_HANDS = new Set(["R_IDENTITY_CHANGED", "R_BINDING_CHANGED", "R_FIRST_BINDING"]);
+const CHANGE_OF_HANDS = new Set(["R_IDENTITY_CHANGED", "R_BINDING_CHANGED"]);
 
 /**
  * `R_DOM_ACCESS_HOLD`: dom_access holds for review until a fixed Astra ships.
@@ -370,7 +371,7 @@ export function decide(input) {
   //
   // **The service path, since contract 3.0.0 (DEC-19).** There only a change
   // of hands on a listing that already exists holds — `R_IDENTITY_CHANGED`,
-  // `R_BINDING_CHANGED`, `R_FIRST_BINDING` — with `P_APPROVAL_STALE` beside
+  // `R_BINDING_CHANGED` (`R_FIRST_BINDING` until contract 7.0.0) — with `P_APPROVAL_STALE` beside
   // them, and every window each approval waits today (DEC-6, decision D2).
   // Everything else that held or delayed a release under 2.22.0 — a first
   // listing, a check's flag for a person, a newly requested high-risk

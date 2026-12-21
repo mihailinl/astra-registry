@@ -191,17 +191,53 @@ fn probe(request: &Request) -> Response {
     // `from_str` is `toml::from_str` + `validate()`, and it is the constructor
     // the install path uses. Calling the two halves separately would be a
     // second opinion; there is only one opinion here.
+    //
+    // An unknown `[capabilities]` key is a WARNING since step R5 (contract
+    // 7.0.0): the SDK may know a capability this pin does not, and refusing
+    // the release guards no one. The unknown keys are struck from a copy of
+    // the text and the daemon's own parse runs again on it, so the listing
+    // carries only capabilities this pin can name; anything else the crate
+    // refuses is still refused, by the crate.
+    let refused = |findings: Vec<Finding>| Response {
+        schema: RESULT_SCHEMA,
+        ok: false,
+        findings,
+        manifest: None,
+        known_capabilities: CAPABILITY_NAMES,
+    };
     let manifest = match PluginManifest::from_str(&request.plugin_toml) {
         Ok(m) => m,
         Err(e) => {
-            findings.push(classify(&e));
-            return Response {
-                schema: RESULT_SCHEMA,
-                ok: false,
-                findings,
-                manifest: None,
-                known_capabilities: CAPABILITY_NAMES,
-            };
+            let first = classify(&e);
+            let retry = (first.code == "E_CAPABILITY_UNKNOWN")
+                .then(|| strip_unknown_capabilities(&request.plugin_toml))
+                .flatten();
+            match retry {
+                Some((text, struck)) => match PluginManifest::from_str(&text) {
+                    Ok(m) => {
+                        findings.push(Finding::warn(
+                            "E_CAPABILITY_UNKNOWN",
+                            format!(
+                                "[capabilities] names {}, which this registry's copy of the daemon's \
+                                 manifest crate does not know; it is left out of the listing, and an \
+                                 Astra that does not know it either declares nothing for it. The \
+                                 vocabulary is: {}.",
+                                struck.join(", "),
+                                CAPABILITY_NAMES.join(", ")
+                            ),
+                        ));
+                        m
+                    }
+                    Err(e) => {
+                        findings.push(classify(&e));
+                        return refused(findings);
+                    }
+                },
+                None => {
+                    findings.push(first);
+                    return refused(findings);
+                }
+            }
         }
     };
 
@@ -395,6 +431,26 @@ fn reserved_item_keys(plugin_toml: &str) -> Option<Finding> {
     None
 }
 
+/// `plugin.toml` with every `[capabilities]` key the pinned crate does not know
+/// struck out, and the keys struck, or None when there is nothing to strike
+/// (the unknown field is elsewhere, or the text does not parse as TOML).
+fn strip_unknown_capabilities(plugin_toml: &str) -> Option<(String, Vec<String>)> {
+    let mut top = plugin_toml.parse::<toml::Table>().ok()?;
+    let caps = top.get_mut("capabilities")?.as_table_mut()?;
+    let struck: Vec<String> = caps
+        .keys()
+        .filter(|k| !CAPABILITY_NAMES.contains(&k.as_str()))
+        .cloned()
+        .collect();
+    if struck.is_empty() {
+        return None;
+    }
+    for k in &struck {
+        caps.remove(k);
+    }
+    Some((toml::to_string(&top).ok()?, struck))
+}
+
 /// The crate's prose, mapped onto a code the docs describe and a stranger can
 /// grep for.
 ///
@@ -523,16 +579,37 @@ arch = ["x86_64"]
     /// capabilities from any of them. A registry that used its own parser would
     /// list those plugins as capable of nothing and say nothing about it.
     #[test]
-    fn the_capability_that_drifted_is_a_hard_error_here() {
+    fn the_capability_that_drifted_is_named_and_left_out() {
+        // Step R5 (contract 7.0.0): a warning that still publishes, never a
+        // silent drop. Watched failing: with the retry removed from `probe`,
+        // `r.ok` is false.
         let toml = GOOD.replace("tools = true", "ui_panels = true");
         let r = probe(&req(&toml));
-        assert!(!r.ok);
+        assert!(r.ok, "{:?}", r.findings);
         assert_eq!(codes(&r), vec!["E_CAPABILITY_UNKNOWN"]);
+        assert_eq!(r.findings[0].level, "warn");
+        assert!(r.findings[0].message.contains("ui_panels"), "{}", r.findings[0].message);
         assert!(
             r.findings[0].message.contains("ui_contributions"),
             "the correct name must be in the message: {}",
             r.findings[0].message
         );
+        let m = r.manifest.expect("facts");
+        assert_eq!(m.capabilities, vec!["triggers"], "the unknown key is left out, the known one kept");
+    }
+
+    #[test]
+    fn only_unknown_capability_keys_are_struck_and_anything_else_the_crate_refuses_stays_refused() {
+        // Nothing to strike: every capability is known, so the retry never runs.
+        assert!(strip_unknown_capabilities(GOOD).is_none());
+        // A struck key leaves a manifest the crate still judges whole: an
+        // unknown capability beside an empty entry command is still refused.
+        let toml = GOOD
+            .replace("tools = true", "ui_panels = true")
+            .replace(r#"command = "./bin/dice_roller""#, r#"command = """#);
+        let r = probe(&req(&toml));
+        assert!(!r.ok, "{:?}", r.findings);
+        assert_eq!(codes(&r), vec!["E_ENTRY_COMMAND_MISSING"]);
     }
 
     /// Each of these asserts one arm of `classify` against a manifest that
