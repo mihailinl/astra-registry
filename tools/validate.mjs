@@ -82,6 +82,7 @@ import {
   CORPUS_RULE_IDS,
   LOCALE_CODES,
   deriveLocaleText,
+  HYGIENE,
   englishDigest,
   isLanguageExempt,
   isLatinScript,
@@ -1925,9 +1926,11 @@ function corpusIds(caseDir, ctx) {
   ];
   const ids = new Set();
   for (const f of findings) {
-    if (f.level !== "error") continue;
+    // RA (contract 7.0.0, R5) turned the locale rules into warnings that still publish. The corpus says which
+    // rule a case breaks, not whether the registry refuses it, so a mapped rule counts at either level.
     const id = CORPUS_RULE_IDS[f.code];
-    if (id) { ids.add(id); continue; }
+    if (id && (f.level === "error" || f.level === HYGIENE)) { ids.add(id); continue; }
+    if (f.level !== "error") continue;
     // A rule this repository enforces that the corpus has no id for, declared
     // as such in `CORPUS_NO_RULE_ID` with the reason. It contributes no id, so
     // the case's EXPECT file is unaffected — a fixture may provoke one of these
