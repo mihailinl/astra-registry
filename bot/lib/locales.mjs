@@ -488,7 +488,7 @@ export const CORPUS_NOT_IMPLEMENTED = {
  * it visible.
  *
  * `checkLocaleCorpusCoverage` in `tools/validate.mjs` now enumerates this
- * module's `add("error", …)` calls and holds every one to being in exactly one
+ * module's `add("error", …)` and `add(HYGIENE, …)` calls and holds every one to being in exactly one
  * of the three maps. A new rule therefore arrives as a one-line answer to
  * *"which fixture proves this still fires?"* rather than as an absence.
  *
@@ -538,6 +538,20 @@ const MAX_PER_CODE = LOCALE_CODES.length;
  *          languageExempt?: boolean}} input
  * @returns {{i18n: object|undefined, findings: {level: string, code: string, where?: string, message: string}[]}}
  */
+/**
+ * The level of a card-language rule that guards no one (step R5, contract
+ * 7.0.0, OD-36: «any user can build any plugin»): an English-only summary,
+ * translation parity, a locale file Astra cannot select, `en.json` disagreeing
+ * with `plugin.toml`, an over-long translated card string. Each one is a
+ * WARNING that still publishes — the store falls back to English, an unknown
+ * file is read by nothing, a long string is dropped from its block — and the
+ * code keeps its row in the vocabulary (the token file embeds titles and
+ * remedies). What stays an error here is what can hurt a reader or the
+ * catalogue: unsafe display text, a malformed or oversized locale file, the
+ * per-listing translation budget.
+ */
+export const HYGIENE = "warn";
+
 export function deriveLocaleText({ files = [], facts = {}, limits = {}, summarise, languageExempt = false }) {
   const findings = [];
   // ── every rule here is per-FILE, and the file count is a stranger's ───────
@@ -558,8 +572,8 @@ export function deriveLocaleText({ files = [], facts = {}, limits = {}, summaris
   // loop is deliberate: a rule added next year is bounded without its author
   // having to remember, and forgetting is what this failure was.
   //
-  // The collapsed finding keeps the rule's own code and level, so it still
-  // blocks, still reaches "What to do", and still names a file to open.
+  // The collapsed finding keeps the rule's own code and level, so an error
+  // still blocks, a warning still publishes, and both name a file to open.
   const heldBack = new Map();
   const add = (level, code, where, message) => {
     let seen = heldBack.get(code);
@@ -598,7 +612,7 @@ export function deriveLocaleText({ files = [], facts = {}, limits = {}, summaris
         `plugin.description is not in the Latin script, and this repository is on ` +
         `policy/listing-language-exemptions.json. Listed anyway, by a reviewed exception.`);
     } else {
-      add("error", "E_LISTING_NOT_ENGLISH", "metadata",
+      add(HYGIENE, "E_LISTING_NOT_ENGLISH", "metadata",
         `plugin.description is not in English: ${scriptReason(description)}.\n` +
         `  ${JSON.stringify(description.slice(0, 120))}\n` +
         "  The store card, the store search index, every client that predates localization, and " +
@@ -653,13 +667,13 @@ export function deriveLocaleText({ files = [], facts = {}, limits = {}, summaris
       // means the bundle was packed by something other than `astra-plugin
       // build` — worth saying, in the same words, because `Settings::validate`
       // refuses `qps` and it can never be selected.
-      add("error", "E_LOCALE_UNKNOWN_CODE", "locales/qps.json",
+      add(HYGIENE, "E_LOCALE_UNKNOWN_CODE", "locales/qps.json",
         "qps is the CLI's pseudo-locale, not a language: `Settings::validate` refuses it, so it " +
         "can never be selected. `astra-plugin build` refuses to pack one — a bundle that carries " +
         "it was not packed by the CLI. Delete it and re-release.");
       continue;
     }
-    add("error", "E_LOCALE_UNKNOWN_CODE", `locales/${file.code}.json`,
+    add(HYGIENE, "E_LOCALE_UNKNOWN_CODE", `locales/${file.code}.json`,
       `${file.code} is not a language Astra can be set to. Astra's languages are: ` +
       `${LOCALE_CODES.join(" ")} (AstraPlugins/spec/locales.yaml). Language matching is exact ` +
       "string equality and there are no region tags anywhere in this system — Chinese is `zh`, " +
@@ -670,7 +684,7 @@ export function deriveLocaleText({ files = [], facts = {}, limits = {}, summaris
   const en = parsed.find((f) => f.code === "en");
   if (!en) {
     if (parsed.length > 0) {
-      add("error", "E_LOCALE_NO_ENGLISH", "locales/",
+      add(HYGIENE, "E_LOCALE_NO_ENGLISH", "locales/",
         `locales/ holds ${parsed.length} file(s) and locales/en.json is not one of them: ` +
         `${preview(parsed.map((f) => `${f.code}.json`))}. English is the base every other ` +
         "language falls back to — the released daemon selects one whole locale map and then " +
@@ -691,7 +705,7 @@ export function deriveLocaleText({ files = [], facts = {}, limits = {}, summaris
     const ids = familyIds(file, families);
     const missing = [...enIds].filter((k) => !ids.has(k));
     if (missing.length) {
-      add("error", "E_LOCALE_KEY_MISSING", `locales/${file.code}.json`,
+      add(HYGIENE, "E_LOCALE_KEY_MISSING", `locales/${file.code}.json`,
         `${missing.length} key(s) that locales/en.json declares are missing: ${preview(missing)}. ` +
         "Astra's released daemon falls back per FILE, not per key — it picks one whole locale map " +
         "and then resolves — so a key missing here is not filled in from English; the user reads " +
@@ -700,7 +714,7 @@ export function deriveLocaleText({ files = [], facts = {}, limits = {}, summaris
     }
     const extra = [...ids].filter((k) => !enIds.has(k));
     if (extra.length) {
-      add("error", "E_LOCALE_KEY_EXTRA", `locales/${file.code}.json`,
+      add(HYGIENE, "E_LOCALE_KEY_EXTRA", `locales/${file.code}.json`,
         `${extra.length} key(s) are declared that locales/en.json does not: ${preview(extra)}. ` +
         "en.json is the base, so a key that is not in it can never be reached from any other " +
         "language and is dead weight in every bundle.");
@@ -715,7 +729,7 @@ export function deriveLocaleText({ files = [], facts = {}, limits = {}, summaris
     const theirs = en.keys[key];
     if (theirs === undefined) continue;
     if (theirs !== value) {
-      add("error", "E_LISTING_TEXT_MISMATCH", "locales/en.json",
+      add(HYGIENE, "E_LISTING_TEXT_MISMATCH", "locales/en.json",
         `"${key}" does not match plugin.toml's ${field}.\n` +
         `    plugin.toml:  ${JSON.stringify(value ?? null)}\n` +
         `    en.json:      ${JSON.stringify(theirs)}\n` +
@@ -771,7 +785,7 @@ export function deriveLocaleText({ files = [], facts = {}, limits = {}, summaris
         continue;
       }
       if (cap !== undefined && [...value].length > cap) {
-        add("error", "E_LOCALE_CARD_TOO_LONG", `locales/${code}.json`,
+        add(HYGIENE, "E_LOCALE_CARD_TOO_LONG", `locales/${code}.json`,
           `"${key}" is ${[...value].length} characters, over the cap of ${cap}. The block is ` +
           "refused, so this language's card falls back to English.");
         continue;

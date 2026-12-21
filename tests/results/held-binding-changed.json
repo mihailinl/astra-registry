@@ -23,7 +23,5 @@
   "fingerprint": "476e6975802d8801",
   "repository_id": "1203676452",
   "repository_owner_id": "193032699",
-  "objection_window": 21600,
-  "owner_file_commit": "9999999999999999999999999999999999999999",
-  "owner_file_pull_request": true
+  "objection_window": 21600
 }

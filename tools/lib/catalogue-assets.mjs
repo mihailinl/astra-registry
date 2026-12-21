@@ -6,8 +6,11 @@
 //   "readme_file": {"path": "assets/<sha256>.md",             "sha256": "<hex>", "size": N}
 //
 // WHY. The catalogue is one signed document every install fetches whole, and
-// every client refuses it over 1,048,576 bytes (SERVE-49/50, and the desktop's
-// CATALOGUE_MAX_BYTES). Inlined icons and READMEs were most of it. A member
+// client refuses it over its own cap: SERVE-49/50 hold it to 2,097,152 bytes
+// (1,048,576 before contract 6.55.0), the desktop's CATALOGUE_MAX_BYTES is 4 MiB
+// since Astra 0.2.8 and was 1 MiB, and until 0.2.8 is the floor the registry
+// keeps it within 1,048,576 (SERVE-49's legacy line). Inlined icons and READMEs
+// were most of it. A member
 // that names a file by its SHA-256 lets a client fetch the bytes beside the
 // index and still hold them to the signature: the digest is inside `signed`.
 // The inline `icon_url` and `readme` stay beside the pair until a MAJOR

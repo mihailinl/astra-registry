@@ -21,7 +21,7 @@ const OUT = path.join(REPO_ROOT, "docs", "BOT-CHECKS.md");
 
 const STAGES = [
   ["submission", "The two facts a person types", "The repository and the release tag. Nothing else is typed, so nothing else can be typed wrongly."],
-  ["trust", "The anchor", "The reusable-workflow allowlist comes out of a `trust.json` a root key signed. Without a root, the bot has no basis for any conclusion and stops here."],
+  ["trust", "The anchor", "A `trust.json` a root key signed. Without a root, the bot has no basis for any conclusion and stops here."],
   ["ownership", "Who is asking", "Proved against the repository itself, live, at the moment of the request. See \"Ownership\" below for the one file this asks you to create."],
   ["release", "The release and its assets", "That the release exists, that the URLs belong to the repository being listed, and that the bytes are the bytes the release advertised."],
   ["attestation", "Who built the bytes", "The half that makes the registry a trust boundary rather than a consistency checker."],
@@ -297,7 +297,7 @@ const FOOTER = `## Where each check lives
 |---|---|
 | \`bot/ingest.mjs\` | The pipeline and the order of it |
 | \`bot/manifest-probe/\` | \`plugin.toml\`, parsed by \`astra-plugin-manifest\` — the daemon's crate, linked, not reimplemented |
-| \`bot/lib/attestation.mjs\` | \`gh attestation verify\`, and the root-signed workflow allowlist |
+| \`bot/lib/attestation.mjs\` | \`gh attestation verify\`, and the root-signed trust document |
 | \`bot/lib/ownership.mjs\` | \`.well-known/astra-plugin-owner\`, and the two methods that cannot replace it |
 | \`bot/lib/bundle.mjs\` | The archive, read in memory and never extracted |
 | \`bot/lib/names.mjs\` | Typosquatting and trademarks |

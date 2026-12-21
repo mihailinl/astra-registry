@@ -456,20 +456,6 @@ export const CHECKS = [
     owner_codes: ["BOT_92_SHADOW_RUNS"],
   },
   {
-    name: "deadline-watch",
-    party: "registry",
-    workflow: "deadline-watch.yml",
-    // Created disarmed, and armed by its first heartbeat: dispatched run
-    // 35963496422 on main posted it at 2026-09-24T06:15:47Z, and the commit
-    // that uncommented `.github/workflows/deadline-watch.yml`'s daily cron
-    // recorded that time here, in the same change (the workflow's header).
-    source: "M-T5.4 (ROLL-63), .github/workflows/deadline-watch.yml",
-    interval_seconds: 86400,
-    created_disarmed: true,
-    armed_at: "2026-09-24T06:15:47Z",
-    signals: ["success"],
-  },
-  {
     name: "baseline-names",
     party: "registry",
     workflow: "baseline.yml",

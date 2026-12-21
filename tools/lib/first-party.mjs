@@ -1,8 +1,9 @@
 // Astra's own GitHub accounts, by numeric id (policy/first-party.json, contract
 // 6.32.0). The one reader of that file: `tools/build-index.mjs` grants the
 // `astra_team` tier from it, `tools/validate.mjs` refuses a record claiming
-// that tier for any other id, and `bot/lib/service-decide.mjs` skips MIG-10's
-// `R_FIRST_BINDING` hold for a repository owner in it.
+// that tier for any other id, and `bot/lib/service-decide.mjs` lets a rename
+// inside one of these accounts publish (`sameAccountRename`). Until contract
+// 7.0.0 it also skipped `R_FIRST_BINDING` for them; that hold is gone.
 //
 // Never a login. A login is a name its holder can give away; a numeric id is
 // never reissued. `isFirstPartyId` therefore takes only §0.7's canonical

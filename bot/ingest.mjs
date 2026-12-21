@@ -14,15 +14,15 @@
 // The submitter supplies **two facts**: a repository and a release tag. The bot
 // then, in order:
 //
-//   1. reads the reusable-workflow allowlist out of a ROOT-SIGNED trust.json,
-//      and stops here if there is no root (which is today's state, on purpose);
+//   1. verifies a ROOT-SIGNED trust.json, and stops here if there is no root;
 //   2. proves the submitter controls the repository;
 //   3. finds the release and its `.astraplugin` assets, and checks each URL
 //      sits under that repository's release namespace;
 //   4. HEADs, downloads under a cap, and hashes;
-//   5. verifies the build attestation against the repository AND the pinned
-//      reusable-workflow commit — the second is what makes the first mean
-//      something;
+//   5. verifies the build attestation: issued to the repository being listed,
+//      covering these bytes, built from the tag. Which commit of the release
+//      workflow ran is no longer held to a list (R4a, 2026-12-20: the owner
+//      retired the pinned build workflow; `bot/lib/attestation.mjs`);
 //   6. and only then opens the archive, because until step 5 the bytes are a
 //      stranger's and nothing read out of them is worth anything.
 //
@@ -44,9 +44,8 @@ import path from "node:path";
 
 import { runValidation } from "../tools/validate.mjs";
 import { loadSources, loadPolicy, REPO_ROOT } from "../tools/lib/sources.mjs";
-import { isFirstPartyId, loadFirstParty } from "../tools/lib/first-party.mjs";
 import { parseSemver } from "../tools/lib/semver.mjs";
-import { SUPPORTED_KEYS } from "../tools/lib/platform.mjs";
+import { RESERVED_KEYS, SUPPORTED_KEYS } from "../tools/lib/platform.mjs";
 import { TAG_PATTERN } from "../tools/lib/tags.mjs";
 import { ijsonProblems } from "../tools/lib/canonical.mjs";
 
@@ -59,12 +58,10 @@ import { checkBundlesAgree } from "./lib/certificate.mjs";
 import {
   applyIdentity,
   checkDownloadRepository,
-  compareActor,
   idAndVersionFromAssetName,
   identityFromCertificate,
 } from "./lib/identity.mjs";
 import { readBindingLine } from "./lib/binding.mjs";
-import { OWNER_FILE } from "./lib/ownership.mjs";
 import { artifactDigests, submissionFingerprint } from "./lib/policy/release.mjs";
 import { readSignedHistory, versionStanding } from "../tools/lib/signed-versions.mjs";
 import { localeSignature } from "./lib/locales.mjs";
@@ -78,24 +75,18 @@ const REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const TAG_RE = new RegExp(TAG_PATTERN);
 
 /**
- * The reusable workflow every listed plugin is built by, in the form
- * `gh attestation verify --signer-workflow` wants.
+ * AstraPlugins' reusable release workflow, in the form `gh attestation verify
+ * --signer-workflow` wants.
  *
- * Pinning the *path* here and the *commit* in root-signed trust.json is
- * deliberate: the path is public knowledge and changing it is a code review,
- * while the commit is the thing an attacker would want to move and changing it
- * is a root-key ceremony.
- *
- * **It has to be the real filename.** This once read `release-plugin.yml`, and
- * the file in AstraPlugins is `plugin-release.yml` — every other reference in
- * this repository already said so. `gh attestation verify --signer-workflow`
- * matches on that path, so a transposed name matches no attestation at all:
- * every honest submission would have come back `E_ATTESTATION_MISSING`, telling
- * the author to add an attestation they already had, and 3.3's headline claim —
- * two facts become a listing with no human — would have been unreachable for
- * every plugin. The basename is asserted against
- * `AstraPlugins/.github/workflows/` by `the-signer-workflow-pin-names-a-file-
- * that-exists`, so the pair cannot drift again.
+ * **Not a condition of listing any more** (step R4, contract 7.0.0): ingest
+ * accepts a release built by any workflow in the listing's own repository, or
+ * uploaded by hand, and `verifyAttestation` asks `gh` for any GitHub workflow.
+ * Two readers keep it: `tools/release-canary.mjs`, whose subject IS this
+ * workflow, and `bot/baseline.mjs`'s once-only MIG-20 survey of the catalogue
+ * as it was built. **It has to be the real filename** — it once read
+ * `release-plugin.yml`, matched no attestation at all, and every honest
+ * submission came back as unattested — so the basename is asserted against
+ * `AstraPlugins/.github/workflows/` by a test.
  */
 export const DEFAULT_SIGNER_WORKFLOW =
   "mihailinl/AstraPlugins/.github/workflows/plugin-release.yml";
@@ -207,8 +198,7 @@ export function unholdableStrings(derived) {
 
 /**
  * @param {{repo: string, tag: string, submitter: string|null, root?: string,
- *          trustFile?: string, signerWorkflow?: string,
- *          hostAstraVersion?: string|null}} opts
+ *          trustFile?: string, hostAstraVersion?: string|null}} opts
  * @param {object} deps injection seam for the tests; production passes nothing.
  *   `deps.rootKeys` is where a test's `tools/testkeys` root set comes in. It
  *   is a DEP and not an opt, and moving it there was the point of B-T1.5:
@@ -221,7 +211,6 @@ export async function ingest(opts, deps = {}) {
   const root = opts.root ?? REPO_ROOT;
   const policy = loadPolicy(REPO_ROOT);
   const trademarks = loadTrademarks();
-  const signerWorkflow = opts.signerWorkflow ?? DEFAULT_SIGNER_WORKFLOW;
 
   const fetchRelease = deps.fetchRelease ?? gh.fetchRelease;
   const headAsset = deps.headAsset ?? gh.headAsset;
@@ -239,7 +228,7 @@ export async function ingest(opts, deps = {}) {
   }
   if (f.errors.length) return finish(f, null, opts);
 
-  // ── 1. the allowlist, from a root-signed document ─────────────────────────
+  // ── 1. the trust document, root-signed ────────────────────────────────────
   //
   // First, not last. Every later check is cheaper to skip than to run, and more
   // importantly: if there is no root, the bot has no basis for any of its
@@ -261,7 +250,7 @@ export async function ingest(opts, deps = {}) {
     return finish(f, null, opts);
   }
   f.pass("E_TRUST_UNPROVISIONED", "trust",
-    `trust.json serial ${trust.serial}, signed by ${trust.key_id}, allows ${trust.allowlist.length} release-workflow commit(s)`);
+    `trust.json serial ${trust.serial}, signed by ${trust.key_id}`);
 
   // ── 2. the release ────────────────────────────────────────────────────────
   let release;
@@ -368,8 +357,6 @@ export async function ingest(opts, deps = {}) {
       att = await attest({
         file: spilled.file,
         repo: opts.repo,
-        signerWorkflow,
-        allowlist: trust.allowlist,
         artifactSha256: digest,
         // ID-28 row .14: the ref that built these bytes is the tag being
         // listed. Only this function knows which tag was submitted.
@@ -384,9 +371,13 @@ export async function ingest(opts, deps = {}) {
     }
     f.absorb(att.findings, where);
     if (att.findings.some((x) => x.level === "error")) continue;
-    f.pass("E_ATTESTATION_MISSING", where,
-      `built by ${att.facts?.signerUri ?? signerWorkflow} at ${att.facts?.signerDigest?.slice(0, 12) ?? "?"}…, ` +
-      `source ${att.facts?.sourceDigest?.slice(0, 12) ?? "?"}…, subject sha256:${digest.slice(0, 12)}…`);
+    // Step R4: an attestation is a badge. With none, the bundle was uploaded
+    // by its author and nothing is said; with one, it verified.
+    if (att.attested !== false) {
+      f.pass("E_ATTESTATION_INVALID", where,
+        `built on GitHub by ${att.facts?.signerUri ?? "?"} from ` +
+        `${att.facts?.sourceDigest?.slice(0, 12) ?? "?"}…, subject sha256:${digest.slice(0, 12)}…`);
+    }
 
     // ── the archive ────────────────────────────────────────────────────────
     const inspected = inspectBundle(bytes, { id: null, version: null, platformKey: null }, policy.limits);
@@ -409,8 +400,9 @@ export async function ingest(opts, deps = {}) {
 
     const key = inspected.platformKey;
     if (!SUPPORTED_KEYS.includes(key)) {
-      f.error("E_PLATFORM_UNSUPPORTED", where,
-        `the bundle targets ${key}, and Astra ships a daemon for ${SUPPORTED_KEYS.join(", ")} only`);
+      // A warning since step R5: the bundle is left out, the rest publish.
+      f.warn("E_PLATFORM_UNSUPPORTED", where,
+        `the bundle targets ${key}, and Astra ships a daemon for ${SUPPORTED_KEYS.join(", ")} only; it is left out of the listing`);
       continue;
     }
     if (artifacts[key]) {
@@ -476,11 +468,13 @@ export async function ingest(opts, deps = {}) {
     // platform: a Windows build whose ru.json says something the Linux build's
     // does not is a store card that describes the software half the users are
     // running. No extra download — these bytes are already in hand.
+    // A warning since step R5 (contract 7.0.0): the card is drawn from the
+    // first bundle, and translation parity across platforms guards no one.
     if (localeSignature(b.files, policy.limits) !== firstSignature) {
-      f.error("E_LOCALE_BUNDLE_MISMATCH", b.where,
+      f.warn("E_LOCALE_BUNDLE_MISMATCH", b.where,
         `this bundle's locale files disagree with ${first.where}'s — a different set of languages, ` +
         "or different `listing.name`/`listing.description` in one of them. The store card is " +
-        "derived from one bundle and every platform installs its own, so the two would describe " +
+        "derived from one bundle and every platform installs its own, so the two describe " +
         "different plugins. Build every platform from the same tree.");
     }
   }
@@ -675,8 +669,16 @@ export async function ingest(opts, deps = {}) {
  * taken or older version, and for the same bytes again — which the decide job
  * answers `published` from BOT-74 before it reads a single finding, so the
  * author never sees that one as a refusal.
+ *
+ * `repeatIsNoOp` (the service path, step R5 of contract 7.0.0): a version
+ * `main` lists that is taken — published with other bytes, or a staging,
+ * yanked or reviewed entry — is a WARNING, and `bot/lib/service-decide.mjs`
+ * answers it as a no-op naming the listed version's record: nothing is
+ * written over the listed version and nothing is refused. A version older
+ * than one listed, or one published and since removed from `main`, is still
+ * refused: there is no listed record for a no-op to name.
  */
-function judgeVersion(f, { facts, artifacts, existing, signed }) {
+function judgeVersion(f, { facts, artifacts, existing, signed, repeatIsNoOp = false }) {
   const standing = versionStanding({
     id: facts.id,
     version: facts.version,
@@ -686,7 +688,9 @@ function judgeVersion(f, { facts, artifacts, existing, signed }) {
   });
   if (standing.verdict === "new") return;
   if (standing.verdict === "replace") f.pass("E_VERSION_NOT_NEW", "version", standing.message);
-  else f.error("E_VERSION_NOT_NEW", "version", standing.message);
+  else if (repeatIsNoOp && standing.verdict === "taken" && standing.onMain) {
+    f.warn("E_VERSION_NOT_NEW", "version", `${standing.message} This release changes nothing: the listed version stands.`);
+  } else f.error("E_VERSION_NOT_NEW", "version", standing.message);
 }
 
 /**
@@ -1055,7 +1059,7 @@ function describeThrow(e) {
  * same batch for the same reason.
  *
  * @param {{ids: string[], leases: object, assetsDir: string, root?: string, trustFile?: string,
- *   signerWorkflow?: string, log?: (line: string) => void}} opts
+ *   log?: (line: string) => void}} opts
  * @param {object} deps the seam `verifyFacts` takes
  */
 export async function verifyBatch(opts, deps = {}) {
@@ -1066,7 +1070,7 @@ export async function verifyBatch(opts, deps = {}) {
     if (!lease) throw new Error(`claim reported ${id} and handed on no lease for it`);
     try {
       verified[id] = await verifyFacts({
-        lease, root: opts.root, assetsDir: opts.assetsDir, trustFile: opts.trustFile, signerWorkflow: opts.signerWorkflow,
+        lease, root: opts.root, assetsDir: opts.assetsDir, trustFile: opts.trustFile,
       }, deps);
     } catch (e) {
       // Cleared of any bytes the throw left behind before anything is said:
@@ -1094,34 +1098,14 @@ export async function verifyBatch(opts, deps = {}) {
  * no verifiable bundle; the result is a refusal, and its record carries no
  * identity value, because none was established).
  *
- * @param {{lease: object, root?: string, assetsDir: string, trustFile?: string,
- *   signerWorkflow?: string}} opts
+ * @param {{lease: object, root?: string, assetsDir: string, trustFile?: string}} opts
  * @param {object} deps the same seam `ingest` takes, plus the by-id readers
  */
-
-/**
- * Contract 6.32.0: the owner file's history for MIG-10 (c) — each commit with
- * its linked author, signature verdict and pull-request answer — or null when
- * any read fails or the history is longer than the bot reads.
- */
-async function ownerFileHistory(repositoryId, attested, deps = {}) {
-  const all = await (deps.commitsTouching ?? gh.commitsTouching)(repositoryId, attested, OWNER_FILE);
-  if (all?.status !== "found" || all.truncated || !Array.isArray(all.commits) || !all.commits.length) return null;
-  const out = [];
-  for (const c of all.commits) {
-    if (!c.commit) return null;
-    const pulls = await (deps.pullsForCommit ?? gh.pullsForCommit)(repositoryId, c.commit);
-    if (pulls?.status !== "found") return null;
-    out.push({ commit: c.commit, author_id: c.author_id ?? null, committer_id: c.committer_id ?? null, verified: c.verified === true, pull_request: pulls.pulls.length > 0 });
-  }
-  return out;
-}
 
 export async function verifyFacts(opts, deps = {}) {
   const { lease } = opts;
   const root = opts.root ?? REPO_ROOT;
   const policy = loadPolicy(REPO_ROOT);
-  const signerWorkflow = opts.signerWorkflow ?? DEFAULT_SIGNER_WORKFLOW;
   const fetchRelease = deps.fetchRelease ?? gh.fetchRelease;
   const headAsset = deps.headAsset ?? gh.headAsset;
   const downloadAsset = deps.downloadAsset ?? gh.downloadAsset;
@@ -1167,9 +1151,24 @@ export async function verifyFacts(opts, deps = {}) {
   // not part of the release: refused as a bundle that is not there yet,
   // E_NO_BUNDLE_ASSETS, a pre-release refusal (FLOW-4(b)) — not as a HEAD
   // that 404s, E_ASSET_HEAD_FAILED, which holds the tag for good.
-  const bundles = (release.assets ?? []).filter((a) => typeof a?.name === "string" && a.name.endsWith(".astraplugin") &&
+  const uploaded = (release.assets ?? []).filter((a) => typeof a?.name === "string" && a.name.endsWith(".astraplugin") &&
     (a.state === undefined || a.state === "uploaded"));
-  if (bundles.length === 0) return refuse("E_NO_BUNDLE_ASSETS", "release", `${lease.repo}@${lease.tag} carries no uploaded .astraplugin asset`);
+  // A bundle for a host Astra ships no daemon for (`RESERVED_KEYS`: Intel Mac,
+  // arm64 Linux and Windows) is left out with a warning since step R5
+  // (contract 7.0.0); the other platforms publish. The catalogue cannot carry
+  // one — the key is reserved in the client's wire — so leaving it out is the
+  // only way to publish the rest. It is never downloaded.
+  const bundles = [];
+  for (const a of uploaded) {
+    const reserved = RESERVED_KEYS.find((k) => a.name.endsWith(`-${k}.astraplugin`));
+    if (reserved) {
+      findings.push({ level: "warn", code: "E_PLATFORM_UNSUPPORTED", where: assetNameTooLong(a.name) ? clippedName(a.name) : a.name,
+        message: `Astra ships no daemon for ${reserved}; this bundle is left out and the release's other platforms are listed` });
+    } else {
+      bundles.push(a);
+    }
+  }
+  if (bundles.length === 0) return refuse("E_NO_BUNDLE_ASSETS", "release", `${lease.repo}@${lease.tag} carries no uploaded .astraplugin asset Astra can install`);
   // Every name, before any asset is fetched: this job refuses a release whole
   // at its first refusal, so a name no release can carry is decided before a
   // byte of any bundle beside it reaches the disk.
@@ -1238,9 +1237,12 @@ export async function verifyFacts(opts, deps = {}) {
     fs.writeFileSync(file, bytes);
 
     const att = await attest({
-      file, repo: lease.repo, signerWorkflow, allowlist: trust.allowlist, artifactSha256: digest,
+      file, repo: lease.repo, artifactSha256: digest,
       tag: lease.tag, runner: deps.ghRunner,
     });
+    // Step R4: no attestation is an upload by the author, and accepted. Only
+    // an attestation that is THERE is held to anything below.
+    const attested = att.attested !== false;
     for (const x of att.findings) {
       // A certificate naming another repository is a RENAME when the ids agree
       // with the download repository's (TRUST-23; ID-41), and an alert when
@@ -1259,8 +1261,10 @@ export async function verifyFacts(opts, deps = {}) {
       if (code === "E_ATTESTATION_UNCHECKED") return out("wait", { code, reason: blocking[0].message });
       return out("refuse", { code });
     }
-    certificates.push({ where, fields: att.facts?.fields ?? {} });
-    sourceDigest = sourceDigest ?? att.facts?.sourceDigest ?? null;
+    if (attested) {
+      certificates.push({ where, fields: att.facts?.fields ?? {} });
+      sourceDigest = sourceDigest ?? att.facts?.sourceDigest ?? null;
+    }
     if (assets.some((a) => a.platform === named.platformKey)) {
       return refuse("E_MANIFEST_PLATFORM_MISMATCH", where, `two bundles claim ${named.platformKey}`);
     }
@@ -1276,39 +1280,19 @@ export async function verifyFacts(opts, deps = {}) {
   for (const x of agree) findings.push({ ...x, where: x.where ?? "provenance" });
   if (agree.some((x) => x.level === "error")) return out("refuse", { code: agree.find((x) => x.level === "error").code });
 
-  const identity = identityFromCertificate(certificates[0].fields);
-  if (!identity.ok) {
-    return out("alert", { code: "E_ATTESTATION_INVALID", reason: `the certificate is missing ${identity.missing.join(", ")}` });
-  }
-
-  // BOT-21: `.15` against the id of the repository the bytes came from.
+  // Where the bytes came from: the certificate when an attestation was
+  // attached, the repository GitHub serves them from when none was (R4).
   const download = await repoIds(lease.repo);
-  const checked = checkDownloadRepository({
-    identity,
-    downloadRepoIds: download?.status === "found"
-      ? { status: "found", id: download.id, owner_id: download.owner_id, full_name: download.full_name }
-      : { status: download?.status ?? "transient", reason: download?.reason ?? "no answer" },
-  });
-  if (checked.outcome === "wait") return out("wait", { code: checked.code, reason: checked.reason });
-  if (checked.outcome === "alert") return out("alert", { code: checked.code, reason: checked.reason });
-  if (certRepoMismatch) {
-    // The certificate names another repository than the lease, and the ids
-    // agree with the repository the bytes were downloaded from: the name moved
-    // between signing and now. That is a rename, and TRUST-23 or ID-41 rules
-    // on it — never this job, and never by refusing here.
-    findings.push({ level: "note", code: "E_ATTESTATION_REPO_MISMATCH", where: "provenance", message: "the ids agree and the name differs: a rename, which the identity comparison decides" });
+  const built = certificates.length
+    ? builtOnGitHub({ certificates, download, release, sourceDigest, certRepoMismatch, findings })
+    : await uploadedByAuthor({ lease, download, release, tagCommit: deps.tagCommit ?? gh.tagCommit });
+  if (built.outcome !== "ok") {
+    if (built.outcome === "refuse") return refuse(built.code, "provenance", built.reason);
+    return out(built.outcome, { code: built.code, reason: built.reason });
   }
+  const { identity, commit: attested, renamed, provenance } = built;
 
-  const attested = identity.commit && /^[0-9a-f]{40}$/.test(identity.commit) ? identity.commit : sourceDigest;
-  if (!attested || !/^[0-9a-f]{40}$/.test(attested)) {
-    return out("alert", { code: "E_ATTESTATION_INVALID", reason: "the certificate names no source commit (.13)" });
-  }
-  const releaseCommit = /^[0-9a-f]{40}$/.test(release.target_commitish ?? "") ? release.target_commitish : null;
-  if (releaseCommit && releaseCommit !== attested) {
-    return refuse("E_RELEASE_COMMIT_MISMATCH", "provenance", `the Release names ${releaseCommit} and the attestation names ${attested}`);
-  }
-
-  // ID-22: the binding line at the ATTESTED commit, by repository id.
+  // ID-22: the binding line at the release's commit, by repository id.
   const line = await readBindingLine({ repositoryId: identity.repository_id, commit: attested, deps: deps.binding ?? {} });
   const binding = {
     outcome: line.outcome,
@@ -1319,54 +1303,12 @@ export async function verifyFacts(opts, deps = {}) {
     reason: line.reason ?? null,
   };
 
-  // ID-63 and MIG-31: read only where a binding line makes them matter.
-  let ownerFile = null;
-  let actor = null;
-  if (binding.outcome === "one") {
-    const last = await (deps.lastCommitTouching ?? gh.lastCommitTouching)(identity.repository_id, attested, OWNER_FILE);
-    if (last.status !== "found") return out("wait", { code: "W_GITHUB_RATE_LIMITED", reason: `ID-63: ${last.reason}` });
-    let pr = null;
-    if (last.commit) {
-      const pulls = await (deps.pullsForCommit ?? gh.pullsForCommit)(identity.repository_id, last.commit);
-      if (pulls.status !== "found") return out("wait", { code: "W_GITHUB_RATE_LIMITED", reason: `ID-63: ${pulls.reason}` });
-      pr = pulls.pulls.length > 0;
-    }
-    ownerFile = { commit: last.commit, pull_request: pr, author_id: last.author_id ?? null, committer_id: last.committer_id ?? null, verified: last.verified === true };
-    // Contract 6.32.0 (MIG-10 (c)): for a first-party owner, every commit of
-    // the owner file, each with its pull-request answer, so one stranger
-    // anywhere in that history keeps the hold. Read only where it can matter;
-    // anything unread, partial or past ten commits is `history: null`, which
-    // holds as before rather than waiting.
-    if (last.commit && isFirstPartyId(identity.repository_owner_id, (deps.firstParty ?? loadFirstParty(REPO_ROOT).ids))) {
-      ownerFile.history = await ownerFileHistory(identity.repository_id, attested, deps);
-    }
-    if (identity.run_id) {
-      const run = await (deps.workflowRun ?? gh.workflowRun)(identity.repository_id, identity.run_id);
-      const found = run?.status === "found" ? { status: "found", triggering_actor_id: run.triggering_actor_id } : { status: "transient", reason: run?.reason };
-      // MIG-31 since 6.7.0: a check, not a floor. Asked only when the account
-      // is not the owner: its permission on the repository, and public
-      // membership of the organisation the repository's name says owns it.
-      let permission = null;
-      let membership = null;
-      if (found.status === "found" && found.triggering_actor_id && found.triggering_actor_id !== identity.repository_owner_id) {
-        const login = run.triggering_actor_login ?? null;
-        permission = login
-          ? await (deps.collaboratorPermission ?? gh.collaboratorPermission)(identity.repository_id, login)
-          : { status: "transient", reason: "the run names no login for its triggering actor" };
-        membership = login
-          ? await (deps.publicOrgMember ?? gh.publicOrgMember)(identity.repository_owner_id, login)
-          : { status: "transient", reason: "the run names no login for its triggering actor" };
-      }
-      const cmp = compareActor({ identity, actor: found, permission, membership });
-      if (cmp.outcome === "wait") return out("wait", { code: cmp.code, reason: cmp.reason });
-      actor = {
-        triggering_actor_id: run.triggering_actor_id,
-        // 6.32.0: the run's original actor, for MIG-10 (c); null when unread.
-        actor_id: run.actor_id ?? null,
-        floor_days: 0, privileged: cmp.privileged === true, basis: cmp.basis,
-      };
-    }
-  }
+  // Contract 7.0.0 (step RA): nothing about the owner file's commits or the
+  // run's actor is read any more. Until then ID-63 read who committed the
+  // owner file and whether a pull request carried it, and MIG-31 read the
+  // run's triggering actor and its permission, all to decide whether a first
+  // binding was held `R_FIRST_BINDING`. The binding line at the attested
+  // commit and the service's `pass` for this repository id are the one proof.
 
   const digests = assets.map((a) => `${a.platform}:${a.sha256}`).sort();
   const [pluginId] = ids;
@@ -1381,13 +1323,92 @@ export async function verifyFacts(opts, deps = {}) {
     repo: identity.repo,
     repository_id: identity.repository_id,
     repository_owner_id: identity.repository_owner_id,
-    renamed: Boolean(checked.renamed),
+    renamed: Boolean(renamed),
+    provenance,
     published_at: normaliseTime(release.published_at),
     assets: assets.map(({ id: _i, version: _v, ...a }) => a),
     binding,
-    owner_file: ownerFile,
-    actor,
   });
+}
+
+/**
+ * The identity of a release built on GitHub, from its attestation's
+ * certificate (BOT-21): `.12`, `.15` and `.17`, held by id to the repository
+ * the bytes were downloaded from (TRUST-23), and `.13` to the Release.
+ *
+ * @returns {{outcome: "ok", identity: object, commit: string, renamed: boolean, provenance: object} |
+ *           {outcome: "wait"|"alert"|"refuse", code: string, reason: string}}
+ */
+function builtOnGitHub({ certificates, download, release, sourceDigest, certRepoMismatch, findings }) {
+  const identity = identityFromCertificate(certificates[0].fields);
+  if (!identity.ok) {
+    return { outcome: "alert", code: "E_ATTESTATION_INVALID", reason: `the certificate is missing ${identity.missing.join(", ")}` };
+  }
+  // BOT-21: `.15` against the id of the repository the bytes came from.
+  const checked = checkDownloadRepository({
+    identity,
+    downloadRepoIds: download?.status === "found"
+      ? { status: "found", id: download.id, owner_id: download.owner_id, full_name: download.full_name }
+      : { status: download?.status ?? "transient", reason: download?.reason ?? "no answer" },
+  });
+  if (checked.outcome !== "ok") return { outcome: checked.outcome, code: checked.code, reason: checked.reason };
+  if (certRepoMismatch) {
+    // The certificate names another repository than the download, and the ids
+    // agree: the name moved between signing and now. That is a rename, and
+    // TRUST-23 or ID-41 rules on it — never this job, and never by refusing.
+    findings.push({ level: "note", code: "E_ATTESTATION_REPO_MISMATCH", where: "provenance", message: "the ids agree and the name differs: a rename, which the identity comparison decides" });
+  }
+  const commit = identity.commit && /^[0-9a-f]{40}$/.test(identity.commit) ? identity.commit : sourceDigest;
+  if (!commit || !/^[0-9a-f]{40}$/.test(commit)) {
+    return { outcome: "alert", code: "E_ATTESTATION_INVALID", reason: "the certificate names no source commit (.13)" };
+  }
+  const releaseCommit = /^[0-9a-f]{40}$/.test(release.target_commitish ?? "") ? release.target_commitish : null;
+  if (releaseCommit && releaseCommit !== commit) {
+    return { outcome: "refuse", code: "E_RELEASE_COMMIT_MISMATCH", reason: `the Release names ${releaseCommit} and the attestation names ${commit}` };
+  }
+  return {
+    outcome: "ok", identity, commit, renamed: Boolean(checked.renamed),
+    // "Built on GitHub from repo@commit" — the badge, for whatever shows it.
+    provenance: { kind: "github_attestation", repo: identity.repo, commit },
+  };
+}
+
+/**
+ * The identity of a release that carries no attestation (step R4, contract
+ * 7.0.0: an author builds with their own CI or by hand): the repository GitHub
+ * serves the assets from, by its ids, and the commit the tag points at, read
+ * by that id. The digest and the tag still bind it: the bytes are hashed here
+ * and the commit is the tag's, never a name the submission supplied.
+ *
+ * @returns {Promise<{outcome: "ok", identity: object, commit: string, renamed: boolean, provenance: object} |
+ *           {outcome: "wait"|"refuse", code: string, reason: string}>}
+ */
+async function uploadedByAuthor({ lease, download, release, tagCommit }) {
+  if (!download || download.status === "transient" || (download.status !== "found" && download.status !== "not_found")) {
+    return { outcome: "wait", code: "W_GITHUB_RATE_LIMITED", reason: `GitHub did not answer for ${lease.repo} (${download?.reason ?? "no answer"})` };
+  }
+  if (download.status === "not_found") {
+    return { outcome: "refuse", code: "E_RELEASE_NOT_FOUND", reason: `GitHub has no repository at ${lease.repo}, which the assets were downloaded from` };
+  }
+  const identity = {
+    ok: true, repo: download.full_name, repository_id: download.id, repository_owner_id: download.owner_id, missing: [],
+  };
+  const tagged = await tagCommit(download.id, lease.tag);
+  if (tagged?.status === "not_found") {
+    return { outcome: "refuse", code: "E_RELEASE_NOT_FOUND", reason: `${lease.repo} has no tag ${lease.tag} that names a commit` };
+  }
+  if (tagged?.status !== "found" || !/^[0-9a-f]{40}$/.test(String(tagged.sha ?? ""))) {
+    return { outcome: "wait", code: "W_GITHUB_RATE_LIMITED", reason: `the commit of ${lease.tag} could not be read (${tagged?.reason ?? "no answer"})` };
+  }
+  const releaseCommit = /^[0-9a-f]{40}$/.test(release.target_commitish ?? "") ? release.target_commitish : null;
+  if (releaseCommit && releaseCommit !== tagged.sha) {
+    return { outcome: "refuse", code: "E_RELEASE_COMMIT_MISMATCH", reason: `the Release names ${releaseCommit} and ${lease.tag} points at ${tagged.sha}` };
+  }
+  return {
+    outcome: "ok", identity, commit: tagged.sha, renamed: Boolean(download.renamed),
+    // "Uploaded by the author" — no build attestation was attached.
+    provenance: { kind: "author_upload" },
+  };
 }
 
 /**
@@ -1492,7 +1513,7 @@ export async function checkFacts(opts, deps = {}) {
   for (const b of perBundle.slice(1)) {
     if (b.facts.id !== first.facts.id) f.error("E_MANIFEST_ID_MISMATCH", b.where, "the bundles name two plugins");
     if (b.facts.version !== first.facts.version) f.error("E_VERSION_INCONSISTENT", b.where, "the bundles name two versions");
-    if (localeSignature(b.files, policy.limits) !== firstSignature) f.error("E_LOCALE_BUNDLE_MISMATCH", b.where, "the bundles' locale files disagree");
+    if (localeSignature(b.files, policy.limits) !== firstSignature) f.warn("E_LOCALE_BUNDLE_MISMATCH", b.where, "the bundles' locale files disagree; the card is drawn from the first");
   }
   if (f.errors.length) return write(null);
 
@@ -1506,7 +1527,7 @@ export async function checkFacts(opts, deps = {}) {
   const repo = typeof v.repo === "string" ? v.repo : null;
   const repoOwner = repo ? repo.split("/")[0] : "";
   f.absorb(checkNames({ id: facts.id, name: facts.name, repoOwner }, catalogue, { flagDistance: policy.limits.typosquat_flag_distance, trademarks }), "names");
-  if (existing) judgeVersion(f, { facts, artifacts, existing, signed: (deps.signedHistory ?? readSignedHistory)(root) });
+  if (existing) judgeVersion(f, { facts, artifacts, existing, signed: (deps.signedHistory ?? readSignedHistory)(root), repeatIsNoOp: true });
   for (const b of perBundle) {
     f.absorb(scanHostRpcs(b.files, { capabilities: b.facts.capabilities, permissions: b.manifest.permissions }), b.where);
   }
@@ -1556,7 +1577,7 @@ export function parseArgs(argv) {
   // own set in through `deps.rootKeys`, which no command line can reach.
   const opts = {
     repo: null, tag: null, submitter: null, root: REPO_ROOT,
-    trustFile: null, signerWorkflow: null, out: null,
+    trustFile: null, out: null,
     hostAstraVersion: null,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -1566,7 +1587,6 @@ export function parseArgs(argv) {
     else if (a === "--submitter") opts.submitter = String(argv[++i]).replace(/^@/, "");
     else if (a === "--registry-dir") opts.root = path.resolve(argv[++i]);
     else if (a === "--trust") opts.trustFile = path.resolve(argv[++i]);
-    else if (a === "--signer-workflow") opts.signerWorkflow = argv[++i];
     else if (a === "--astra-version") opts.hostAstraVersion = argv[++i];
     else if (a === "--out") opts.out = path.resolve(argv[++i]);
     else throw new Error(`unknown argument: ${a}`);

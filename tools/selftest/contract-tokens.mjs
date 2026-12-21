@@ -68,8 +68,7 @@ import { isShallow } from "../coverage/git.mjs";
 import { REPO_ROOT, loadPublishers, loadRecords, loadSources, publisherRecords } from "../lib/sources.mjs";
 import { stagingListingId } from "../lib/reserved.mjs";
 import { AUTHOR_CODES } from "../../bot/lib/compile-decision.mjs";
-import { NOTICE_DIR, NOTICE_NAME } from "../validate.mjs";
-import { CUTOVER_FILE, DEADLINE_FILE } from "../../bot/lib/listing-state.mjs";
+import { CUTOVER_FILE } from "../../bot/lib/listing-state.mjs";
 import { holdEntryPath } from "../../bot/moderation-run.mjs";
 import { WITHHELD_BASENAME, readWithheld, withheldPath } from "../lib/withheld.mjs";
 import { test, assert, assertEqual, neverAsk, tmp } from "./harness.mjs";
@@ -1817,7 +1816,10 @@ const RECORD_LOADERS = {
   "astra.registry.identity/1": (root, sources) => recordsOf(root, sources).identities,
   "astra.registry.decision/1": (root, sources) => recordsOf(root, sources).decisions,
   "astra.registry.queue/1": (root, sources) => recordsOf(root, sources).queue,
-  "astra.registry.deadline/1": (root) => oneFile(root, DEADLINE_FILE),
+  // Contract 7.0.0 (OD-36 (c), step RA): no binding deadline, so no record of
+  // this kind is committed any more. The schema stays while the token file
+  // (generated from the contract) still names it.
+  "astra.registry.deadline/1": () => [],
   "astra.registry.cutover/1": (root) => oneFile(root, CUTOVER_FILE),
   // Contract 6.52.0: `plugins/<id>/withheld.json`, read as the generator
   // reads it (tools/lib/withheld.mjs); one that does not read is a failure,
@@ -1830,11 +1832,14 @@ const RECORD_LOADERS = {
       return { file: withheldPath(d), doc: r.doc };
     });
   },
+  // Contract 7.0.0 (step RA): MIG-13's notices are gone with the deadline, so
+  // no marker is written any more; the two rounds already sent stay on `main`
+  // as records (`log/**` is append-only), and are still read here.
   "astra.registry.migration-notice/1": (root) => {
-    const dir = path.join(root, NOTICE_DIR);
+    const dir = path.join(root, "log");
     if (!fs.existsSync(dir)) return [];
-    return fs.readdirSync(dir).filter((f) => NOTICE_NAME.test(f)).sort()
-      .map((f) => ({ file: `${NOTICE_DIR}/${f}`, doc: JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) }));
+    return fs.readdirSync(dir).filter((f) => /^migration-notice-\d+\.json$/.test(f)).sort()
+      .map((f) => ({ file: `log/${f}`, doc: JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) }));
   },
 };
 

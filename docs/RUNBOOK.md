@@ -36,8 +36,9 @@ anything any more (DEC-12, BOT-49). The git history of this file keeps it.
 **Where the work arrives.** A submission reaches this registry through the
 plugins service (FLOW-2), and the bot's decision is published as a decision
 record under `log/decisions/`. Since contract 3.0.0 (DEC-19) the bot holds
-only a change of hands on a listing that already exists — `R_IDENTITY_CHANGED`,
-`R_BINDING_CHANGED` or `R_FIRST_BINDING` (`docs/POLICY.md` §3) — and that waits
+only a change of hands on a listing that already exists — `R_IDENTITY_CHANGED`
+or `R_BINDING_CHANGED` (`docs/POLICY.md` §3; `R_FIRST_BINDING` is not raised
+since contract 7.0.0) — and that waits
 for a moderator **in Minice's panel**, at <https://astra.minice.ai/plugins>.
 Everything else publishes at once, marked not reviewed. A release that would
 have waited before 3.0.0 carries `P_REVIEW_PRIORITY`: read those first, and mark
@@ -979,7 +980,7 @@ page lists each stale run with its age, each workflow with no successful run
 inside its bound (`tools/run-watchdog-data.mjs`: 16 h ingest and moderation, 12 h
 coverage, signer, detectors and the index, 36 h served-set and the daily ones),
 and the known ghosts. A workflow that computes its own alert verdict and ends its
-run red on purpose when the verdict is red (Deadline watch, Moderation coverage,
+run red on purpose when the verdict is red (Moderation coverage and
 Detectors: the `verdict` of their rows in that file) is alive when its newest run
 inside the bound reached the verdict, red or not: it is listed apart as "alive,
 own verdict red" and its own alert pages for the verdict, so it is neither

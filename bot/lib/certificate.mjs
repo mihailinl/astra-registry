@@ -385,32 +385,25 @@ export function repoFromUri(uri) {
 /**
  * ID-28's rows, against one bundle's fields.
  *
- * Which rows are ENFORCED here, and why now: B-T1.1 makes `.9`, `.10`, `.11`,
- * `.13`, `.14` and `.20` blocking "only if the survey found every listing
- * passing" (ID-29). It did — 18/18, 2026-09-19 — so they block. `.15`, `.17`
- * and `.12`'s name are READ here and compared from R3 (B-T3.2, B-T3.3a),
- * because the thing to compare them against (MIG-20's baseline, an identity
- * record) does not exist until then.
+ * Every field must be PRESENT — "we could not read which repository built
+ * this" is never "the right one did" — and each one something compares must
+ * have its shape. Beyond that one row binds the build to the listing: `.14`,
+ * the tag. `.13` is compared with the Release at ingest, and `.12`/`.15` with
+ * the listing's repository there and in `verifyAttestation`.
  *
- * `.10` is not re-checked here: `verifyAttestation` holds it against the
- * root-signed allowlist, which is the only place that knows the allowlist, and
- * two checks emitting `E_WORKFLOW_NOT_ALLOWED` would be two answers to one
- * question. `.13` is compared with the Release at ingest step 10, where the
- * Release is. This function owns the rows nothing else was checking: presence,
- * `.9`, `.11`, `.14` and `.20`.
+ * **What it no longer holds a build to** (step R4, contract 7.0.0, OD-36 (d):
+ * an author builds with their own CI or by hand, and a release with no
+ * attestation at all is accepted): the workflow's path (`.9`, which named
+ * AstraPlugins' `plugin-release.yml`), a GitHub-hosted runner (`.11`) and a
+ * `push` event (`.20`). Refusing an attestation from the author's own
+ * workflow, a self-hosted runner or a release-event build while accepting a
+ * release with none would refuse the author who told us more. `.10` has been
+ * held to no list since R4a.
  *
- * **`.9`'s suffix is a commit, and this matcher does not say so.** The survey
- * measured every bundle in the catalogue: the suffix after `@` is always a
- * 40-hex SHA, never a symbolic ref. ID-28's row says "@ any ref" and a matcher
- * written `@refs/…` would refuse all 18 listings — so the rule stays "any
- * suffix", the observation is recorded here, and the fixture below pins the
- * shape that exists today without making it the rule.
- *
- * @param {{fields: Record<string, string|null>, tag: string|null,
- *          signerWorkflow: string}} opts
+ * @param {{fields: Record<string, string|null>, tag: string|null}} opts
  * @returns {{level: string, code: string, message: string}[]}
  */
-export function checkCertificateRows({ fields, tag, signerWorkflow }) {
+export function checkCertificateRows({ fields, tag }) {
   const findings = [];
   const invalid = (message) => findings.push({ level: "error", code: "E_ATTESTATION_INVALID", message });
 
@@ -427,26 +420,6 @@ export function checkCertificateRows({ fields, tag, signerWorkflow }) {
     );
   }
 
-  // .9 — the reusable workflow's path, at any ref.
-  if (fields.job_workflow_ref !== null) {
-    const expected = `https://github.com/${signerWorkflow}@`;
-    if (!fields.job_workflow_ref.startsWith(expected)) {
-      invalid(
-        `job_workflow_ref (.9) is ${fields.job_workflow_ref}, and a listed build is signed by ` +
-        `${expected}<ref>. gh was asked for that workflow, so a value that disagrees means the ` +
-        "certificate and the verification policy are reading two different fields.",
-      );
-    }
-  }
-
-  // .11 — a self-hosted runner is a runner the registry cannot reason about.
-  if (fields.runner_environment !== null && fields.runner_environment !== "github-hosted") {
-    invalid(
-      `runner_environment (.11) is ${JSON.stringify(fields.runner_environment)} and a listed build runs ` +
-      "`github-hosted`. A self-hosted runner is a machine the registry knows nothing about.",
-    );
-  }
-
   // .14 — the ref that built it is the tag being listed.
   if (fields.ref !== null && tag) {
     const expected = `refs/tags/${tag}`;
@@ -457,15 +430,6 @@ export function checkCertificateRows({ fields, tag, signerWorkflow }) {
         "from the tag its artifacts were built at.",
       );
     }
-  }
-
-  // .20 — a push of that tag, not a dispatch somebody typed.
-  if (fields.event_name !== null && fields.event_name !== "push") {
-    invalid(
-      `event_name (.20) is ${JSON.stringify(fields.event_name)} and a listed build is produced by a ` +
-      "`push` of the tag. A `workflow_dispatch` build is one somebody started by hand against an " +
-      "arbitrary ref.",
-    );
   }
 
   // .13 and .15/.17 are shaped here even though they are compared elsewhere: a

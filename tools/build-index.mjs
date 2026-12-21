@@ -528,6 +528,18 @@ function maxIndexBytes(root) {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).max_index_bytes : null;
 }
 
+/**
+ * Contract 7.3.0, BOT-109 (c): `omit_inline_readmes` in the tree's
+ * `policy/limits.json`. When it is `true`, the generator omits every inline
+ * README that has a `readme_file`, whatever the size. It is read from the tree
+ * being built, like the cap above (TRUST-4: the regeneration decides the same).
+ * A tree without the key, every fixture among them, keeps rules (a) and (b) only.
+ */
+function omitInlineReadmes(root) {
+  const file = path.join(root, "policy", "limits.json");
+  return fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8")).omit_inline_readmes === true;
+}
+
 export function buildIndex(opts = {}) {
   return buildCatalogue(opts).doc;
 }
@@ -762,7 +774,7 @@ export function buildCatalogue({ root = REPO_ROOT, serial, floorReadsReadmeFile 
   // After the Unicode check, because catalogueStringify refuses what that names.
   applyReadmeRule(doc, {
     cap: maxIndexBytes(root),
-    floorReads: floorReadsReadmeFile,
+    floorReads: floorReadsReadmeFile || omitInlineReadmes(root),
     stringify: catalogueStringify,
   });
   return { doc, assets };

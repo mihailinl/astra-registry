@@ -78,7 +78,7 @@ import { pathToFileURL } from "node:url";
 import { loadRecords, loadSources, REPO_ROOT } from "../../tools/lib/sources.mjs";
 import { TIME_RE } from "../../tools/lib/time.mjs";
 import { runUrl } from "./alert-verdict.mjs";
-import { listingStateAt, readMarkers } from "./listing-state.mjs";
+import { listingStateAt } from "./listing-state.mjs";
 import { SEEN_FILE } from "./notify.mjs";
 import {
   BOT_87_CODES,
@@ -276,12 +276,10 @@ export function readReleasesSeen(root = REPO_ROOT) {
 }
 
 /** The listings the poll and the sweep read, by MIG-1's state (BOT-41, MIG-30). */
-export function listingsFor(root = REPO_ROOT, now = new Date()) {
+export function listingsFor(root = REPO_ROOT) {
   const sources = loadSources(root);
   const records = loadRecords(root, sources);
-  const markers = readMarkers(root);
-  const at = iso(now);
-  const stateOf = (id) => listingStateAt(root, id, { now: at, markers });
+  const stateOf = (id) => listingStateAt(root, id);
   return { ...pollableListings({ sources, records, stateOf }), errors: [...sources.errors, ...(records.errors ?? [])] };
 }
 
@@ -571,7 +569,7 @@ function cmdLoad(env) {
   const now = new Date();
   const key = { [STATE_KEY_ENV]: input("load", env, STATE_KEY_ENV) };
   const { memory: opened, discarded, fresh } = loadMemory({ file: MEMORY_FILE, env: key, now });
-  const { listings, skipped, errors } = listingsFor(REPO_ROOT, now);
+  const { listings, skipped, errors } = listingsFor(REPO_ROOT);
   for (const e of errors) console.log(`note  ${e.file}: ${e.message}`);
   for (const s of skipped) console.log(`skip  ${s.id}: ${s.why}`);
   console.log(`ok    ${listings.length} listing(s) in ${new Set(listings.map((l) => repoKey(l.repo))).size} repositories are polled`);

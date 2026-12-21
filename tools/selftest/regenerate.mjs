@@ -23,7 +23,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fixtureEnv } from "../lib/git-env.mjs";
 
 import { buildCatalogue, buildIndex, indexContent } from "../build-index.mjs";
-import { FLOOR_READS_README_FILE, applyReadmeRule, omitReadmeLine } from "../lib/index-budget.mjs";
+import {
+  FLOOR_READS_2MIB_CATALOGUE, FLOOR_READS_README_FILE, applyReadmeRule, omitReadmeLine, readmeCeiling,
+} from "../lib/index-budget.mjs";
 import { isShallow } from "../coverage/git.mjs";
 import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
 import { validate as validateSchema } from "../lib/jsonschema.mjs";
@@ -78,7 +80,11 @@ function fixtureClone(name) {
     fs.cpSync(path.join(FIXTURE, rel), path.join(dir, rel), { recursive: true });
   }
   // `max_index_bytes`, which the generator's README rule (contract 6.38.0) reads.
-  fs.copyFileSync(path.join(REPO_ROOT, "policy", "limits.json"), path.join(dir, "policy", "limits.json"));
+  // Without contract 7.3.0's `omit_inline_readmes`: the fixture models rules
+  // (a) and (b), and one test below sets the switch itself.
+  const { omit_inline_readmes: _omit, omit_inline_readmes_note: _omitNote, ...limits } =
+    JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
+  fs.writeFileSync(path.join(dir, "policy", "limits.json"), JSON.stringify(limits, null, 2) + "\n");
   git("add", "-A");
   git("commit", "-qm", "the fixture tree");
   return { dir, git, head: () => git("rev-parse", "HEAD") };
@@ -702,6 +708,42 @@ export async function run() {
     assertEqual(floor.signed.plugins.filter((p) => p.readme !== undefined).length, 1, "(a) kept a README that has a readme_file");
   });
 
+  // ── contract 6.55.0 (SERVE-49's legacy line): the README line does not follow the cap up to 2 MiB ──
+  await test("the README rule at the 2 MiB cap: the line stays at 90% of 1,048,576 until the floor reads 2 MiB, then it is 90% of the cap", () => {
+    assertEqual(FLOOR_READS_2MIB_CATALOGUE, false, "the floor ships false until the oldest supported Astra reads a 2 MiB catalogue");
+    const cap = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8")).max_index_bytes;
+    assertEqual(cap, 2097152, "this test is about the 2 MiB cap policy/limits.json now holds");
+    assertEqual(readmeCeiling(cap), 1048576, "the ceiling at the 2 MiB cap while the floor is false");
+    assertEqual(omitReadmeLine(readmeCeiling(cap)), 943719, "the README line at the 2 MiB cap is still 943,719");
+    assertEqual(omitReadmeLine(readmeCeiling(cap, true)), 1887437, "with the floor true it is 90% of 2 MiB");
+    assertEqual(readmeCeiling(null), null, "a tree with no limits.json has no line, floor or not");
+    assertEqual(readmeCeiling(1000), 1000, "a cap under the legacy line is its own");
+    const make = () => ({
+      signed: { plugins: [
+        { id: "a", readme: "# a", readme_file: { path: "assets/x.md", sha256: "0".repeat(64), size: 3 } },
+        { id: "c", readme: "# c" },
+      ] },
+    });
+    const sized = (n) => () => "x".repeat(n);
+    const run = (n, extra = {}) => {
+      const doc = make();
+      const r = applyReadmeRule(doc, { cap, floorReads: false, stringify: sized(n), ...extra });
+      return { omitted: r.omitted, readmes: doc.signed.plugins.map((p) => p.readme).join("|") };
+    };
+    // Floor false (the default): fires at 943,719, one byte under keeps, and 1,887,437 is not the line.
+    assertEqual(run(943718).omitted, false, "one byte under 943,719 omitted at the 2 MiB cap");
+    assertEqual(run(943719).omitted, true, "943,719 did not omit at the 2 MiB cap: the catalogue would keep READMEs past what 0.2.7 reads");
+    assertEqual(run(943719).readmes, "|# c", "all-or-none, and the listing without readme_file keeps its README");
+    assertEqual(run(1048577).omitted, true, "a catalogue over 1,048,576 kept its READMEs");
+    assertEqual(run(1887437).omitted, true, "1,887,437 kept its READMEs");
+    // Floor true: the line is 90% of the cap and nothing earlier fires.
+    assertEqual(run(943719, { floorReads2MiB: true }).omitted, false, "floor true: 943,719 still omitted");
+    assertEqual(run(1887436, { floorReads2MiB: true }).omitted, false, "floor true: one byte under 90% of 2 MiB omitted");
+    assertEqual(run(1887437, { floorReads2MiB: true }).omitted, true, "floor true: 90% of 2 MiB did not omit");
+    // The caps this suite's fixtures use, under 1 MiB, are not touched by the legacy line.
+    assertEqual(run(900, { cap: 1000 }).omitted, true, "a cap under the legacy line stopped being its own line");
+  });
+
   await test("the generator measures the build WITH every inline README, and omits only at the line", () => {
     const full = buildCatalogue({ root: FIXTURE, serial: 1 }).doc;
     assert(full.signed.plugins.every((p) => p.readme_file && typeof p.readme === "string"), "the fixture stopped carrying both members");
@@ -716,7 +758,8 @@ export async function run() {
       fs.cpSync(FIXTURE, dir, { recursive: true });
       fs.mkdirSync(path.join(dir, "policy"), { recursive: true });
       const limits = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
-      fs.writeFileSync(path.join(dir, "policy", "limits.json"), JSON.stringify({ ...limits, max_index_bytes: n }));
+      const { omit_inline_readmes: _o, omit_inline_readmes_note: _on, ...rest } = limits;
+      fs.writeFileSync(path.join(dir, "policy", "limits.json"), JSON.stringify({ ...rest, max_index_bytes: n }));
       return buildCatalogue({ root: dir, serial: 1 }).doc;
     };
     const omitted = withCap(cap);
@@ -725,6 +768,25 @@ export async function run() {
     assert(kept.signed.plugins.every((p) => typeof p.readme === "string"), "one byte under the line a README was omitted");
     assert(buildCatalogue({ root: FIXTURE, serial: 1, floorReadsReadmeFile: true }).doc.signed.plugins.every((p) => p.readme === undefined),
       "(a) did not omit");
+  });
+
+  await test("contract 7.3.0 (c): omit_inline_readmes in the tree's limits.json omits every README below the line; false or absent keeps them", () => {
+    const withSwitch = (value) => {
+      const dir = fs.mkdtempSync(path.join(tmp, "readme-switch-"));
+      fs.cpSync(FIXTURE, dir, { recursive: true });
+      fs.mkdirSync(path.join(dir, "policy"), { recursive: true });
+      const { omit_inline_readmes: _o, omit_inline_readmes_note: _on, ...rest } =
+        JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
+      fs.writeFileSync(path.join(dir, "policy", "limits.json"),
+        JSON.stringify(value === undefined ? rest : { ...rest, omit_inline_readmes: value }));
+      return buildCatalogue({ root: dir, serial: 1 }).doc.signed.plugins;
+    };
+    assert(withSwitch(true).every((p) => p.readme === undefined && p.readme_file), "the switch on did not omit every README that has a readme_file");
+    assert(withSwitch(false).every((p) => typeof p.readme === "string"), "the switch off omitted a README below the line");
+    assert(withSwitch("yes").every((p) => typeof p.readme === "string"), "a non-boolean switch counted as on");
+    assert(withSwitch(undefined).every((p) => typeof p.readme === "string"), "an absent switch omitted a README below the line");
+    const real = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
+    assertEqual(real.omit_inline_readmes, true, "the registry's own tree is meant to carry the switch on (contract 7.3.0)");
   });
 
   await test("the regeneration applies the README rule: agrees with a correct candidate, exits 1 on a wrong omission and a wrong keep", () => {

@@ -64,7 +64,8 @@ export default {
   //
   // `verdict: { job, step, red }` is for a workflow that computes an alert
   // verdict and then turns its run red on purpose when the verdict is red
-  // (2026-12-20: Deadline watch ran every day and ended red on a real
+  // (2026-12-20: Deadline watch, since deleted with the deadline (contract
+  // 7.0.0), ran every day and ended red on a real
   // DEADLINE_ROUND3_UNFIT, so "no successful run" paged it as silent every two
   // minutes for 20 days). `job` is the job's id (the test fails when the job
   // sets a `name:` of its own), `step` the step that computes the verdict, `red`
@@ -90,8 +91,6 @@ export default {
     { workflow: "Asset check", file: "asset-check.yml", max_minutes: 2160, crons: ["23 3 * * *"] },
     { workflow: "publisher re-check", file: "publisher-recheck.yml", max_minutes: 2160, crons: ["41 4 * * *"] },
     { workflow: "Migration baseline", file: "baseline.yml", max_minutes: 2160, crons: ["17 4 * * *"] },
-    { workflow: "Deadline watch", file: "deadline-watch.yml", max_minutes: 2160, crons: ["17 5 * * *"],
-      verdict: { job: "check", step: "The deadline, the markers and the banner, compared", red: "A red watch is a red run" } },
   ],
 
   // Scheduled, and deliberately not bounded.

@@ -200,9 +200,9 @@ export const FIXTURE_SIGNER_WORKFLOW =
 /**
  * A `gh attestation verify` that answers the way GitHub does.
  *
- * `signerDigest` is what the whole check turns on: the resolved commit of the
- * reusable workflow. A test that wants `E_WORKFLOW_NOT_ALLOWED` changes this
- * one string and nothing else.
+ * `signerDigest` is the resolved commit of the reusable workflow (`.10`).
+ * Since R4a (2026-12-20) the bot holds it to no allowlist, only requires it
+ * present; `null` is a certificate without one.
  *
  * **`--signer-workflow` is read, not ignored.** It used to be: this stub looked
  * at `--repo` and nothing else, so the 95-test ingest suite and the 45-test
@@ -365,17 +365,6 @@ export function fakeGh({
       e.stderr = `no attestations found for ${asked}`;
       throw e;
     }
-    const widx = args.indexOf("--signer-workflow");
-    const askedWorkflow = widx >= 0 ? args[widx + 1] : null;
-    if (askedWorkflow !== null && askedWorkflow !== signerWorkflow) {
-      const message =
-        `no attestations found for ${asked} matching --signer-workflow ` +
-        `${askedWorkflow} (this build was signed by ${signerWorkflow})`;
-      const e = new Error(message);
-      e.stderr = message;
-      throw e;
-    }
-
     const fields = {
       job_workflow_ref: signerUri ?? `https://github.com/${signerWorkflow}@${"c".repeat(40)}`,
       job_workflow_sha: signerDigest,
@@ -388,6 +377,27 @@ export function fakeGh({
       event_name: eventName,
       run: `https://github.com/${repo}/actions/runs/${runId}`,
     };
+
+    // The identity matcher, the way gh builds it: `--signer-workflow` pins a
+    // path, `--cert-identity-regex` a pattern, and with neither gh derives
+    // `^https://github.com/<repo>/` from `--repo` — which a build through a
+    // reusable workflow in another repository fails, with gh's one-line
+    // policy refusal that names no check (B-T1.2's survey, 12 of 18).
+    const flag = (name) => (args.indexOf(name) >= 0 ? args[args.indexOf(name) + 1] : null);
+    const askedWorkflow = flag("--signer-workflow");
+    const askedRegex = flag("--cert-identity-regex");
+    const san = fields.job_workflow_ref ?? "";
+    const matches = askedWorkflow !== null
+      ? askedWorkflow === signerWorkflow
+      : askedRegex !== null
+        ? new RegExp(askedRegex).test(san)
+        : san.startsWith(`https://github.com/${asked}/`);
+    if (!matches) {
+      const message = 'Error: verifying with issuer "sigstore.dev"';
+      const e = new Error(message);
+      e.stderr = message;
+      throw e;
+    }
 
     const certificate = {};
     for (const [name, value] of Object.entries(fields)) {

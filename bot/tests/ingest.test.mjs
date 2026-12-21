@@ -148,7 +148,6 @@ async function run({
   signerDigest = ALLOWED_WORKFLOW_SHA, attestRepo = repo, ghFail = null,
   ownershipOk = true, signerUri = undefined, subjectOverride = null, certRepo = null,
   rootKeys = TEST_ROOT_KEYS, trustFile = TRUST_FILE,
-  signerWorkflow = DEFAULT_SIGNER_WORKFLOW,
   // ID-28's other rows, so a test can move one field of the certificate and
   // leave the rest of a healthy release alone (registry plan B-T1.1).
   cert = {},
@@ -165,7 +164,7 @@ async function run({
   // asset it is looking at the way `gh` does: by digest.
   const nameByDigest = new Map(assets.map((a) => [crypto.createHash("sha256").update(a.bytes).digest("hex"), a.name]));
   const result = await ingest(
-    { repo, tag, submitter, root, trustFile, signerWorkflow },
+    { repo, tag, submitter, root, trustFile },
     {
       rootKeys,
       ...(signedHistory === undefined ? {} : { signedHistory: () => signedHistory }),
@@ -204,6 +203,17 @@ async function run({
 
 const codes = (r) => r.findings.map((i) => i.code);
 const errorCodes = (r) => r.findings.filter((i) => i.level === "error").map((i) => i.code);
+/**
+ * Step R5 (contract 7.0.0): a hygiene rule is a warning that still publishes.
+ * The code is reported at level `warn`, and nothing it says blocks. Watched
+ * failing for each caller: with that rule's level put back to `error`.
+ */
+function assertWarnedWith(r, code) {
+  assert(r.findings.some((i) => i.code === code && i.level === "warn"),
+    `expected ${code} as a warning; got ${JSON.stringify(r.findings.map((i) => `${i.level}:${i.code}`))}`);
+  assert(!errorCodes(r).includes(code), `${code} still refuses: ${JSON.stringify(errorCodes(r))}`);
+  assert(!r.blocked || errorCodes(r).length > 0, "blocked with no error at all");
+}
 function assertBlockedWith(r, code) {
   assert(r.blocked, `expected a block; got ${JSON.stringify(r.findings.map((i) => `${i.level}:${i.code}`))}`);
   assert(errorCodes(r).includes(code),
@@ -553,9 +563,8 @@ await test("with no signed trust.json, nothing is listed and the reason says so"
   // ["E_WORKFLOW_NOT_ALLOWED"]`. That is the run getting further, correctly:
   // the test was asserting a state of the world, not a behaviour.
   //
-  // What it exists for survives. With nothing delegated there is no allowlist
-  // to check an attestation against, and the bot must stop at the anchor rather
-  // than proceed on a catalogue nobody vouched for.
+  // What it exists for survives. With no root-signed trust.json the bot must
+  // stop at the anchor rather than proceed on a catalogue nobody vouched for.
   const r = await run({
     assets: [conformingAsset()],
     // The COMPILED roots, which is what production uses: `rootKeys` is left
@@ -579,7 +588,8 @@ await test("the published trust.json delegates a non-empty allowlist", () => {
   assert(verdict.ok, verdict.message ?? "the committed trust.json does not verify under the roots");
   assert(
     verdict.allowlist.length > 0,
-    "it verifies but delegates no reusable-workflow commit, so every release ingest would stop at E_WORKFLOW_NOT_ALLOWED",
+    "it verifies but delegates no reusable-workflow commit, so tools/release-canary.mjs has nothing to canary " +
+      "(ingest no longer reads the list: R4a, 2026-12-20)",
   );
 });
 
@@ -718,9 +728,13 @@ await test("E_ARTIFACT_TOO_LARGE — refused from the HEAD, before the download"
 
 section("provenance");
 
-await test("E_ATTESTATION_MISSING — a hand-built bundle", async () => {
+// Step R4 (contract 7.0.0): an attestation is a badge. These two were
+// `E_ATTESTATION_MISSING` refusals; turned round, not deleted. Watched failing:
+// with the 404 branch of `verifyAttestation` raising again, both block.
+await test("R4: a hand-built bundle with no attestation is listed, and nothing raises E_ATTESTATION_MISSING", async () => {
   const r = await run({ assets: [conformingAsset()], ghFail: "no attestations found for a-stranger/dice-roller" });
-  assertBlockedWith(r, "E_ATTESTATION_MISSING");
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
+  assert(!codes(r).includes("E_ATTESTATION_MISSING"), "a retired refusal was raised");
 });
 
 await test("E_ATTESTATION_INVALID — the verification failed for some other reason", async () => {
@@ -733,12 +747,13 @@ await test("E_ATTESTATION_SUBJECT_MISMATCH — attested bytes that are not these
   assertBlockedWith(r, "E_ATTESTATION_SUBJECT_MISMATCH");
 });
 
-await test("E_ATTESTATION_REPO_MISMATCH — built somewhere other than the listed repository", async () => {
+await test("R4: an attestation stored under another repository is not this release's badge, and it is listed unattested", async () => {
+  // gh looks attestations up under `--repo`, so one made in another
+  // repository answers 404 here: the release has no badge, and is listed as
+  // the author's upload. One FOUND here that names another repository is the
+  // refusal (below).
   const r = await run({ assets: [conformingAsset()], attestRepo: "someone-else/other" });
-  // `gh --repo` would refuse it too; the bot checks the certificate itself so
-  // the answer does not depend on which flags a future gh honours.
-  assert(r.blocked, JSON.stringify(codes(r)));
-  assert(errorCodes(r).some((c) => c.startsWith("E_ATTESTATION")), JSON.stringify(errorCodes(r)));
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
 });
 
 await test("E_ATTESTATION_REPO_MISMATCH — a certificate naming another repository", async () => {
@@ -746,11 +761,40 @@ await test("E_ATTESTATION_REPO_MISMATCH — a certificate naming another reposit
   assertBlockedWith(r, "E_ATTESTATION_REPO_MISMATCH");
 });
 
-await test("E_WORKFLOW_NOT_ALLOWED — a valid attestation from a workflow nobody pinned", async () => {
-  const r = await run({ assets: [conformingAsset()], signerDigest: "c".repeat(40) });
-  assertBlockedWith(r, "E_WORKFLOW_NOT_ALLOWED");
-  const finding = r.findings.find((i) => i.code === "E_WORKFLOW_NOT_ALLOWED");
-  assert(finding.message.includes("c".repeat(40)), "the comment names the commit that was refused");
+// R4a (owner, 2026-12-20): there is no pinned build workflow. This was the
+// `E_WORKFLOW_NOT_ALLOWED` test, and it is turned round rather than deleted:
+// the commit it names is the one `plugin-release/v1` points at today, which
+// the served trust.json serial 6 does not list, and every fresh
+// `astra-plugin init-ci` pinned it and was refused. Watched failing: with the
+// `.10`-against-allowlist branch restored in `verifyAttestation`, both runs
+// block with E_WORKFLOW_NOT_ALLOWED.
+const PLUGIN_RELEASE_V1 = "b43526241b57e9ee0fda27933662f7cba2285209";
+
+await test("R4a: a valid attestation from a workflow commit nobody allowlisted is listed", async () => {
+  for (const sha of [PLUGIN_RELEASE_V1, "c".repeat(40)]) {
+    const r = await run({
+      assets: [conformingAsset()],
+      signerDigest: sha,
+      signerUri: `https://github.com/${DEFAULT_SIGNER_WORKFLOW}@${sha}`,
+    });
+    assert(!r.blocked, `${sha} was refused: ${JSON.stringify(r.findings.filter((i) => i.level === "error"))}`);
+    assert(!codes(r).includes("E_WORKFLOW_NOT_ALLOWED"), "a retired code was emitted");
+  }
+});
+
+await test("R4a: an unlisted workflow commit does not excuse a certificate from another repository", async () => {
+  const r = await run({ assets: [conformingAsset()], signerDigest: PLUGIN_RELEASE_V1, certRepo: "someone-else/other" });
+  assertBlockedWith(r, "E_ATTESTATION_REPO_MISMATCH");
+});
+
+await test("R4a: a certificate with no .10 at all is still refused", async () => {
+  // `.10` is held to no list, but it must still be THERE: ID-28's presence
+  // row is untouched, and "we could not read which commit signed this" is
+  // not "any commit may sign this".
+  const r = await run({ assets: [conformingAsset()], signerDigest: null });
+  assertBlockedWith(r, "E_ATTESTATION_INVALID");
+  assert(r.findings.some((i) => i.code === "E_ATTESTATION_INVALID" && i.message.includes("job_workflow_sha")),
+    JSON.stringify(r.findings.filter((i) => i.level === "error")));
 });
 
 await test("the default signer-workflow pin names a file that actually exists", () => {
@@ -780,16 +824,15 @@ await test("the default signer-workflow pin names a file that actually exists", 
     `AstraPlugins/.github/workflows/ contains ${JSON.stringify(names)}`);
 });
 
-await test("E_ATTESTATION_MISSING — a pin that matches no attestation", async () => {
-  // The class the transposition belonged to, made catchable: `gh` is asked
-  // about a workflow path the build was not signed by, and answers the way the
-  // real one does. Before `fakeGh` read `--signer-workflow` this test passed
-  // whatever the constant said.
+// Step R4: any workflow in the listing's own repository is accepted. Watched
+// failing: with `--signer-workflow` passed again, the run blocks
+// E_ATTESTATION_INVALID (gh's policy refusal).
+await test("R4: a build by the author's own workflow, in its own repository, is listed", async () => {
   const r = await run({
     assets: [conformingAsset()],
-    signerWorkflow: "mihailinl/AstraPlugins/.github/workflows/release-plugin.yml",
+    signerUri: `https://github.com/${REPO}/.github/workflows/build.yml@refs/tags/${TAG}`,
   });
-  assertBlockedWith(r, "E_ATTESTATION_MISSING");
+  assert(!r.blocked, JSON.stringify(r.findings.filter((i) => i.level === "error")));
 });
 
 await test("an attestation carrying no resolved signer commit proves nothing", () => {
@@ -808,13 +851,14 @@ await test("an attestation carrying no resolved signer commit proves nothing", (
 // 18/18. Enforcing a row the catalogue fails would have delisted the
 // catalogue; the survey is why these are errors and not notes.
 
-await test("ID-28 .9 — a build signed by some other workflow's path", async () => {
+// Step R4: `.9`, `.11` and `.20` hold a build to nothing. These were three
+// refusals; watched failing with each row restored in `checkCertificateRows`.
+await test("R4 .9 — a build signed by some other workflow's path is listed", async () => {
   const r = await run({
     assets: [conformingAsset()],
     signerUri: `https://github.com/mihailinl/AstraPlugins/.github/workflows/something-else.yml@${"c".repeat(40)}`,
   });
-  assertBlockedWith(r, "E_ATTESTATION_INVALID");
-  assert(r.findings.some((i) => i.message.includes("job_workflow_ref (.9)")), JSON.stringify(errorCodes(r)));
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
 });
 
 await test("ID-28 .9 — the suffix is a commit today, and the matcher still takes any ref", async () => {
@@ -832,10 +876,9 @@ await test("ID-28 .9 — the suffix is a commit today, and the matcher still tak
   }
 });
 
-await test("ID-28 .11 — a self-hosted runner is a machine the registry knows nothing about", async () => {
+await test("R4 .11 — a build on a self-hosted runner is listed", async () => {
   const r = await run({ assets: [conformingAsset()], cert: { runnerEnvironment: "self-hosted" } });
-  assertBlockedWith(r, "E_ATTESTATION_INVALID");
-  assert(r.findings.some((i) => i.message.includes("runner_environment (.11)")), JSON.stringify(errorCodes(r)));
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
 });
 
 await test("ID-28 .14 — built from a ref that is not the tag being listed", async () => {
@@ -844,10 +887,11 @@ await test("ID-28 .14 — built from a ref that is not the tag being listed", as
   assert(r.findings.some((i) => i.message.includes("ref (.14)")), JSON.stringify(errorCodes(r)));
 });
 
-await test("ID-28 .20 — a dispatch somebody typed is not a tag push", async () => {
-  const r = await run({ assets: [conformingAsset()], cert: { eventName: "workflow_dispatch" } });
-  assertBlockedWith(r, "E_ATTESTATION_INVALID");
-  assert(r.findings.some((i) => i.message.includes("event_name (.20)")), JSON.stringify(errorCodes(r)));
+await test("R4 .20 — a build from a release event or a dispatch is listed; the tag (.14) still binds it", async () => {
+  for (const eventName of ["release", "workflow_dispatch"]) {
+    const r = await run({ assets: [conformingAsset()], cert: { eventName } });
+    assert(!r.blocked, `${eventName}: ${JSON.stringify(errorCodes(r))}`);
+  }
 });
 
 await test("ID-28 — a missing field is refused by name, one row at a time", async () => {
@@ -868,7 +912,7 @@ await test("ID-28 .15/.17 — the two ids reach the caller, as base-10 strings",
   assert(!r.blocked, JSON.stringify(errorCodes(r)));
   const facts = extractSignerFacts(JSON.parse((await fakeGh({
     repo: REPO, signerDigest: ALLOWED_WORKFLOW_SHA, subjectDigest: "d".repeat(64), tag: TAG,
-  })(["attestation", "verify", "x", "--repo", REPO])).stdout), "d".repeat(64));
+  })(["attestation", "verify", "x", "--repo", REPO, "--cert-identity-regex", "^https://github\\.com/"])).stdout), "d".repeat(64));
   assertEqual(facts.fields.repository_id, FIXTURE_REPOSITORY_ID, ".15 is read from the certificate");
   assertEqual(facts.fields.repository_owner_id, FIXTURE_OWNER_ID, ".17 is read from the certificate");
   assertEqual(typeof facts.fields.repository_id, "string", "SCOPE-5: base-10 STRINGS, never numbers");
@@ -989,15 +1033,17 @@ await test("gh's policy refusal is not a missing attestation", async () => {
   assertBlockedWith(r, "E_ATTESTATION_INVALID");
   assert(!errorCodes(r).includes("E_ATTESTATION_MISSING"), "a policy refusal is not an absence");
   const finding = r.findings.find((i) => i.code === "E_ATTESTATION_INVALID");
-  assert(finding.message.includes("NOT a missing attestation"), finding.message);
+  assert(finding.message.includes("names no check"), finding.message);
 });
 
-await test("a 404 is the only thing that means there is no attestation", async () => {
+await test("a 404 is the only thing that means there is no attestation, and since R4 it is listed", async () => {
   const r = await run({
     assets: [conformingAsset()],
     ghFail: "Error: HTTP 404: Not Found (https://api.github.com/repos/a-stranger/dice-roller/attestations/sha256:abc)",
   });
-  assertBlockedWith(r, "E_ATTESTATION_MISSING");
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
+  const other = await run({ assets: [conformingAsset()], ghFail: "signature verification failed" });
+  assertBlockedWith(other, "E_ATTESTATION_INVALID");
 });
 
 await test("the two functions bot/baseline.mjs refuses to run without", async () => {
@@ -1010,7 +1056,7 @@ await test("the two functions bot/baseline.mjs refuses to run without", async ()
   // like an unstarted task, on a file whose comment says the task is done.
   const bundle = JSON.parse((await fakeGh({
     repo: REPO, signerDigest: ALLOWED_WORKFLOW_SHA, subjectDigest: "e".repeat(64), tag: TAG,
-  })(["attestation", "verify", "x", "--repo", REPO])).stdout);
+  })(["attestation", "verify", "x", "--repo", REPO, "--cert-identity-regex", "^https://github\\.com/"])).stdout);
   const ids = certificateIds({ bundle, artifactSha256: "e".repeat(64) });
   assertEqual(ids.repository_id, FIXTURE_REPOSITORY_ID, "base-10 string or null, and this one is the string");
   assertEqual(ids.repository_owner_id, FIXTURE_OWNER_ID, "the same for .17");
@@ -1161,49 +1207,6 @@ await test("an id past 2^53 comes out of the response text, not out of JSON.pars
   assert(String(JSON.parse(body).id) !== answer.id, "the parse really does lose it — the premise holds");
 });
 
-await test("ID-63's two reads: the owner-file commit, and whether a pull request carried it", async () => {
-  const listUrl = `${API}/repositories/1203676452/commits` +
-    `?sha=${"a".repeat(40)}&path=.well-known%2Fastra-plugin-owner&per_page=1`;
-  const withPull = stubFetch({
-    [listUrl]: { status: 200, body: JSON.stringify([{ sha: "b".repeat(40), author: { id: 193032699 }, committer: { id: 19864447 } }]) },
-    [`${API}/repositories/1203676452/commits/${"b".repeat(40)}/pulls`]: {
-      status: 200, body: JSON.stringify([{ number: 17 }]),
-    },
-  });
-  const last = await gh.lastCommitTouching(1203676452, "a".repeat(40), ".well-known/astra-plugin-owner", { fetchImpl: withPull });
-  assertEqual(last.status, "found", last.reason);
-  assertEqual(last.commit, "b".repeat(40), "the newest commit touching the file up to the attested one");
-  // re-review of #512, blocker 1: the signer is read beside the linked author, as a separate id
-  assertEqual(`${last.author_id}/${last.committer_id}`, "193032699/19864447", "the linked author and the committer (the signer)");
-  const pulls = await gh.pullsForCommit(1203676452, "b".repeat(40), { fetchImpl: withPull });
-  assertEqual(pulls.status, "found", pulls.reason);
-  assertEqual(pulls.pulls.join(","), "17", "GitHub ties it to #17");
-
-  const noPull = await gh.pullsForCommit(1203676452, "c".repeat(40), {
-    fetchImpl: stubFetch({
-      [`${API}/repositories/1203676452/commits/${"c".repeat(40)}/pulls`]: { status: 200, body: "[]" },
-    }),
-  });
-  assertEqual(noPull.status, "found", noPull.reason);
-  assertEqual(noPull.pulls.length, 0, "tied to no pull request is an answer");
-});
-
-await test("a transient read reports no pull request — it reports that it did not read", async () => {
-  // The distinction the record has to keep. "GitHub was rate-limited" and
-  // "this commit reached the default branch with nobody reviewing it" look
-  // the same to anyone reading `pull_request: false`, and only one of them is
-  // evidence. `pulls` is null, never an empty list, when the read failed.
-  const answer = await gh.pullsForCommit(1203676452, "d".repeat(40), {
-    fetchImpl: stubFetch({
-      [`${API}/repositories/1203676452/commits/${"d".repeat(40)}/pulls`]: {
-        status: 403, headers: { "retry-after": "60" },
-      },
-    }),
-  });
-  assertEqual(answer.status, "transient", answer.reason);
-  assertEqual(answer.pulls, null, "an unread list is null, never []");
-});
-
 await test("a file is read at the attested commit, by repository id", async () => {
   // ID-22: at the attested commit, whatever the default branch says today.
   const url = `${API}/repositories/1203676452/contents/.well-known/astra-plugin-owner?ref=${"a".repeat(40)}`;
@@ -1217,21 +1220,6 @@ await test("a file is read at the attested commit, by repository id", async () =
     fetchImpl: stubFetch({ [url]: { status: 404 } }),
   });
   assertEqual(absent.status, "not_found", "no file is a fact; a rate limit is not");
-});
-
-await test("the run's triggering actor, for MIG-31's comparison with .17", async () => {
-  const answer = await gh.workflowRun("mihailinl/AstraPlugins", "32409258885", {
-    fetchImpl: stubFetch({
-      [`${API}/repos/mihailinl/AstraPlugins/actions/runs/32409258885`]: {
-        status: 200,
-        body: JSON.stringify({ id: 32409258885, actor: { id: 1 }, triggering_actor: { login: "mihailinl", id: 193032699 } }),
-      },
-    }),
-  });
-  assertEqual(answer.status, "found", answer.reason);
-  assertEqual(answer.triggering_actor_id, "193032699", "read as a base-10 string, and from triggering_actor");
-  // The live value: run 32409258885 of text-utils 0.1.3 was triggered by
-  // account 193032699, which is `.17` on that same certificate.
 });
 
 await test("a repository id that is not an id is refused before a request is made", async () => {
@@ -1337,8 +1325,17 @@ await test("the trademark table catches spot1fy as well as sp0tify", () => {
   assert(byId.some((i) => i.code === "E_TRADEMARK"), JSON.stringify(byId));
 });
 
-await test("E_TRADEMARK — a plugin named for somebody else's service", async () => {
+await test("R5 warns: E_TRADEMARK — a plugin named for somebody else's service", async () => {
   const r = await run({ assets: [conformingAsset({ id: "spotify-tools", name: "Spotify Tools" })] });
+  assertWarnedWith(r, "E_TRADEMARK");
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
+});
+
+// The one mark that stays a refusal: Astra's own (an `allow_repo_owners`
+// entry), the display-name half of the reserved `astra-` prefix. Watched
+// failing: with `trademarkLevel` answering `warn` for every mark, it lists.
+await test("R5: a stranger's card named for Astra itself is still refused E_TRADEMARK", async () => {
+  const r = await run({ assets: [conformingAsset({ name: "Astra Tools" })] });
   assertBlockedWith(r, "E_TRADEMARK");
 });
 
@@ -1395,9 +1392,9 @@ await test("E_METADATA_TOO_LONG — a display name past the card's width", async
   assertBlockedWith(r, "E_METADATA_TOO_LONG");
 });
 
-await test("E_CAPABILITY_UNKNOWN — the capability that drifted", async () => {
+await test("R5 warns: E_CAPABILITY_UNKNOWN — the capability that drifted", async () => {
   const r = await run({ assets: [conformingAsset({ capabilities: ["ui_panels"] })] });
-  assertBlockedWith(r, "E_CAPABILITY_UNKNOWN");
+  assertWarnedWith(r, "E_CAPABILITY_UNKNOWN");
   assert(r.findings.find((i) => i.code === "E_CAPABILITY_UNKNOWN").message.includes("ui_contributions"),
     "the daemon's crate names the correct spelling and the bot passes it through");
 });
@@ -1659,7 +1656,7 @@ await test("a bundle's Kazakh card reaches the listing, because Astra can be set
   assertEqual(r.derived.plugin.i18n.kk.summary, KK_CARD["listing.description"], "nor the summary");
 });
 
-await test("E_LOCALE_UNKNOWN_CODE — Kazakh's two near-misses are still refused, and `kk` is not", async () => {
+await test("R5 warns: E_LOCALE_UNKNOWN_CODE — Kazakh's two near-misses are still refused, and `kk` is not", async () => {
   // `kz` is Kazakhstan's country code and its domain, which makes it the
   // likeliest wrong name for this file; `kk-KZ` is what a translation tool
   // exports. Neither can reach a plugin — matching is exact string equality and
@@ -1675,10 +1672,10 @@ await test("E_LOCALE_UNKNOWN_CODE — Kazakh's two near-misses are still refused
       ],
     })],
   });
-  assertBlockedWith(r, "E_LOCALE_UNKNOWN_CODE");
+  assertWarnedWith(r, "E_LOCALE_UNKNOWN_CODE");
   const refused = r.findings.filter((i) => i.code === "E_LOCALE_UNKNOWN_CODE").map((i) => i.where).sort();
   assertEqual(JSON.stringify(refused), JSON.stringify(["locales/kk-KZ.json", "locales/kz.json"]),
-    "each near-miss must be refused by the file the author has to rename, and the real code must not be");
+    "each near-miss must be named by the file the author has to rename, and the real code must not be");
 });
 
 await test("a locale block is never half a block — the missing half comes from English", async () => {
@@ -1751,12 +1748,12 @@ await test("a block that says exactly what the English card says is not emitted"
     "a French block identical to the English card renders identically to no block, and costs every user its bytes");
 });
 
-await test("E_LOCALE_NO_ENGLISH — translations with nothing to fall back to", async () => {
+await test("R5 warns: E_LOCALE_NO_ENGLISH — translations with nothing to fall back to", async () => {
   const r = await run({ assets: [conformingAsset({ extraFiles: [locale("ru", RU_CARD)] })] });
-  assertBlockedWith(r, "E_LOCALE_NO_ENGLISH");
+  assertWarnedWith(r, "E_LOCALE_NO_ENGLISH");
 });
 
-await test("E_LOCALE_UNKNOWN_CODE — the region tag that exists nowhere in this system", async () => {
+await test("R5 warns: E_LOCALE_UNKNOWN_CODE — the region tag that exists nowhere in this system", async () => {
   // `zh-CN` is the spelling this project used in its own documentation tree for
   // months. Astra's Chinese is `zh`, matching is exact string equality, and a
   // file named anything else is packed, digested, signed, installed and read by
@@ -1764,7 +1761,7 @@ await test("E_LOCALE_UNKNOWN_CODE — the region tag that exists nowhere in this
   const r = await run({
     assets: [conformingAsset({ extraFiles: [locale("en", EN_CARD), locale("zh-CN", EN_CARD)] })],
   });
-  assertBlockedWith(r, "E_LOCALE_UNKNOWN_CODE");
+  assertWarnedWith(r, "E_LOCALE_UNKNOWN_CODE");
   assertEqual(r.findings.find((i) => i.code === "E_LOCALE_UNKNOWN_CODE").where, "locales/zh-CN.json",
     "the finding must name the file, not the stage");
 });
@@ -1781,20 +1778,20 @@ await test("E_LOCALE_MALFORMED — the nested shape the daemon drops whole, sile
   assertBlockedWith(r, "E_LOCALE_MALFORMED");
 });
 
-await test("E_LOCALE_KEY_MISSING and E_LOCALE_KEY_EXTRA — parity, in both directions", async () => {
+await test("R5 warns: E_LOCALE_KEY_MISSING and E_LOCALE_KEY_EXTRA — parity, in both directions", async () => {
   const missing = await run({
     assets: [conformingAsset({
       extraFiles: [locale("en", { ...EN_CARD, greeting: "Hello" }), locale("ru", RU_CARD)],
     })],
   });
-  assertBlockedWith(missing, "E_LOCALE_KEY_MISSING");
+  assertWarnedWith(missing, "E_LOCALE_KEY_MISSING");
 
   const extra = await run({
     assets: [conformingAsset({
       extraFiles: [locale("en", EN_CARD), locale("ru", { ...RU_CARD, extra: "Лишний" })],
     })],
   });
-  assertBlockedWith(extra, "E_LOCALE_KEY_EXTRA");
+  assertWarnedWith(extra, "E_LOCALE_KEY_EXTRA");
 });
 
 await test("parity is over plural FAMILIES, or it fires on a file the CLI itself wrote", async () => {
@@ -1817,13 +1814,13 @@ await test("parity is over plural FAMILIES, or it fires on a file the CLI itself
   assert(!r.blocked, `the four Russian plural rows were refused: ${JSON.stringify(errorCodes(r))}`);
 });
 
-await test("E_LISTING_TEXT_MISMATCH — the card and the manifest saying two things", async () => {
+await test("R5 warns: E_LISTING_TEXT_MISMATCH — the card and the manifest saying two things", async () => {
   const r = await run({
     assets: [conformingAsset({
       extraFiles: [locale("en", { ...EN_CARD, "listing.name": "Something Else" })],
     })],
   });
-  assertBlockedWith(r, "E_LISTING_TEXT_MISMATCH");
+  assertWarnedWith(r, "E_LISTING_TEXT_MISMATCH");
 });
 
 await test("W_LOCALE_NO_CARD_TEXT — a plugin that translates its interface and not its card", async () => {
@@ -1836,7 +1833,7 @@ await test("W_LOCALE_NO_CARD_TEXT — a plugin that translates its interface and
   assertEqual(r.derived.plugin.i18n, undefined, "nothing to put on a card is not something to put on a card");
 });
 
-await test("E_LISTING_NOT_ENGLISH — the failure this whole feature was filed from", async () => {
+await test("R5 warns: E_LISTING_NOT_ENGLISH — the failure this whole feature was filed from", async () => {
   // The live one, word for word: a listing published through the correct
   // zero-touch path, in Russian, because nothing in this system had ever asked
   // what language a listing was in.
@@ -1845,7 +1842,7 @@ await test("E_LISTING_NOT_ENGLISH — the failure this whole feature was filed f
       description: "Шахматы против локального бота или выбранной модели Astra с игровым чатом.",
     })],
   });
-  assertBlockedWith(r, "E_LISTING_NOT_ENGLISH");
+  assertWarnedWith(r, "E_LISTING_NOT_ENGLISH");
   const message = r.findings.find((i) => i.code === "E_LISTING_NOT_ENGLISH").message;
   assert(message.includes("SCRIPT check"),
     "a gate that overstates its reach is one people route around: the message has to say it cannot tell English from French");
@@ -1869,7 +1866,7 @@ await test("W_LISTING_NAME_NOT_LATIN — a product name is not prose, and is not
   assert(codes(r).includes("W_LISTING_NAME_NOT_LATIN"), JSON.stringify(codes(r)));
 });
 
-await test("E_TRADEMARK — an honest English card and an impersonating Russian one", async () => {
+await test("R5 warns: E_TRADEMARK — an honest English card and an impersonating Russian one", async () => {
   // The hole that mattered most. `checkNames` ran exactly once, on the English
   // name out of plugin.toml, so a bundle whose en.json said `Dice Roller` and
   // whose ru.json said `Telegram` would have put a card named Telegram in front
@@ -1884,7 +1881,7 @@ await test("E_TRADEMARK — an honest English card and an impersonating Russian 
     })],
     root: registryWith({}),
   });
-  assertBlockedWith(r, "E_TRADEMARK");
+  assertWarnedWith(r, "E_TRADEMARK");
   assertEqual(r.findings.find((i) => i.code === "E_TRADEMARK").where, "locales/ru.json",
     "the finding has to name the language, or the author reads the English name and sees nothing wrong");
 });
@@ -2022,7 +2019,7 @@ await test("…and a lock that matches today's English is not stale", async () =
   assertEqual(r.derived.plugin.i18n.ru.name, "Бросок костей", "a fresh translation must survive");
 });
 
-await test("E_LOCALE_CARD_TOO_LONG — a name past the card's width, in one language", async () => {
+await test("R5 warns: E_LOCALE_CARD_TOO_LONG — a name past the card's width, in one language", async () => {
   const r = await run({
     assets: [conformingAsset({
       extraFiles: [
@@ -2031,7 +2028,7 @@ await test("E_LOCALE_CARD_TOO_LONG — a name past the card's width, in one lang
       ],
     })],
   });
-  assertBlockedWith(r, "E_LOCALE_CARD_TOO_LONG");
+  assertWarnedWith(r, "E_LOCALE_CARD_TOO_LONG");
 });
 
 await test("E_LOCALE_TOO_LARGE — refused before the parse, not after it", async () => {
@@ -2048,7 +2045,7 @@ await test("E_LOCALE_TOO_LARGE — refused before the parse, not after it", asyn
   assertBlockedWith(r, "E_LOCALE_TOO_LARGE");
 });
 
-await test("E_LOCALE_BUNDLE_MISMATCH — one release, two platforms, two different cards", async () => {
+await test("R5 warns: E_LOCALE_BUNDLE_MISMATCH — one release, two platforms, two different cards", async () => {
   // `deriveListing` is handed the FIRST bundle's files, with a comment saying
   // the icon and the README are one picture across platforms. True for those.
   // False for locale files, which reach the installed plugin per platform.
@@ -2068,7 +2065,7 @@ await test("E_LOCALE_BUNDLE_MISMATCH — one release, two platforms, two differe
     ],
     root: registryWith({}),
   });
-  assertBlockedWith(r, "E_LOCALE_BUNDLE_MISMATCH");
+  assertWarnedWith(r, "E_LOCALE_BUNDLE_MISMATCH");
 });
 
 await test("a plugin that ships no locales/ is not asked about any of this", async () => {
@@ -2393,14 +2390,16 @@ await test("a hostile file count collapses per rule, and an honest ten-locale bu
   const limits = loadPolicy(REPO_ROOT).limits;
   const mk = (n) => {
     const files = [];
+    // Malformed, so the collapse is over an ERROR rule (E_LOCALE_MALFORMED);
+    // the unknown code beside it is a warning since step R5.
     for (let i = 0; i < n; i++) {
-      files.push({ name: `locales/xx${i}.json`, bytes: Buffer.from(JSON.stringify({ "listing.name": "N" })) });
+      files.push({ name: `locales/xx${i}.json`, bytes: Buffer.from("{") });
     }
     return deriveLocaleText({ files, facts: { name: "Demo", description: "A demo" }, limits, summarise }).findings;
   };
   const many = mk(500);
   assert(many.length < 20, `500 files produced ${many.length} findings; the collapse did not run`);
-  const collapsed = many.filter((i) => /more file\(s\) with the same problem/.test(i.message));
+  const collapsed = many.filter((i) => /more file\(s\) with the same problem/.test(i.message) && i.code === "E_LOCALE_MALFORMED");
   assert(collapsed.length > 0, "the collapse must leave a finding saying how many were held back");
   assertEqual(collapsed[0].level, "error",
     "a collapsed error is still an error — bounding the report must not unblock the release");
@@ -3291,15 +3290,10 @@ const svcLease = { submission_id: SVC_SID, repo: REPO, tag: TAG, trigger: "poll"
 
 /** One `verify` run against a world assembled from the arguments. */
 async function verifyRun({
-  assets, certRepo = null, repoIds = null, ghFail = null, ownerFile = null, spy = null, fail = {}, actorId = FIXTURE_OWNER_ID,
-  // MIG-31 since 6.7.0: what GitHub says of an account that is not the owner.
-  permission = { status: "unreadable", reason: "HTTP 403: Must have push access to view collaborator permission.", permission: null },
-  membership = { status: "not_found", reason: "HTTP 404" },
-  asked = null,
-  // Contract 6.32.0: MIG-10 (c)'s inputs — the first-party set and the owner file's history.
-  firstParty = new Set(), commitsTouching = null,
+  assets, certRepo = null, repoIds = null, ghFail = null, ownerFile = null, spy = null, fail = {}, extraReads = null,
+  signerUri = undefined, onGh = null, tagCommit = null, targetCommitish = undefined,
 } = {}) {
-  const github = fakeGitHub({ repo: REPO, tag: TAG, assets });
+  const github = fakeGitHub({ repo: REPO, tag: TAG, assets, ...(targetCommitish ? { commit: targetCommitish } : {}) });
   const assetsDir = fs.mkdtempSync(path.join(os.tmpdir(), "astra-svc-assets-"));
   scratch.push(assetsDir);
   const v = await verifyFacts({ lease: svcLease, root: REPO_ROOT, assetsDir, trustFile: TRUST_FILE }, {
@@ -3319,24 +3313,21 @@ async function verifyRun({
     },
     ghRunner: (args) => {
       spy?.ghFiles.push(path.basename(args[2]));
+      onGh?.(args);
       return fakeGh({
-        repo: REPO, signerDigest: ALLOWED_WORKFLOW_SHA, certRepo, fail: ghFail, tag: TAG,
+        repo: REPO, signerDigest: ALLOWED_WORKFLOW_SHA, certRepo, fail: ghFail, tag: TAG, signerUri,
         subjectDigest: crypto.createHash("sha256").update(fs.readFileSync(args[2])).digest("hex"),
       })(args);
     },
+    ...(tagCommit ? { tagCommit } : {}),
     fetchRepositoryIds: async () => repoIds ?? { status: "found", id: FIXTURE_REPOSITORY_ID, owner_id: FIXTURE_OWNER_ID, full_name: REPO },
     binding: {
       commitInRepository: async () => ({ status: "found", reason: "HTTP 200" }),
       fileAtCommit: async () => (ownerFile === null ? { status: "not_found", reason: "HTTP 404" } : { status: "found", reason: "HTTP 200", content: ownerFile }),
     },
-    lastCommitTouching: async () => ({ status: "found", reason: "HTTP 200", commit: "9".repeat(40) }),
-    pullsForCommit: async () => ({ status: "found", reason: "HTTP 200", pulls: [4] }),
-    workflowRun: async () => ({ status: "found", reason: "HTTP 200", triggering_actor_id: actorId, actor_id: actorId, triggering_actor_login: "a-pusher" }),
-    firstParty,
-    commitsTouching: commitsTouching ?? (async () => ({ status: "found", reason: "HTTP 200", truncated: false,
-      commits: [{ commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID, committer_id: FIXTURE_OWNER_ID, verified: true }, { commit: "8".repeat(40), author_id: "700000555", committer_id: "700000556", verified: false }] })),
-    collaboratorPermission: async () => permission,
-    publicOrgMember: async (...args) => { asked?.push(args); return membership; },
+    // The readers verify used until contract 7.0.0 (ID-63's owner-file commit
+    // and MIG-31's actor). Handed in so a test can prove none is called.
+    ...(extraReads ?? {}),
   });
   return { v, assetsDir };
 }
@@ -3364,10 +3355,41 @@ await test("verify: companion-cat 0.1.8's shape — linux-x64, macos-arm64 and w
   assertEqual(v.plugin_id, "dice-roller", "the id comes from the attested asset names");
 });
 
-await test("verify: a certificate naming another repository id than the download's writes nothing and alerts (BOT-21)", async () => {
+// Step R4: an attestation from another repository is refused, by repository
+// id (~TRUST-23). Until R4 this wrote nothing and paged an operator; it is the
+// author's to fix (build in the listed repository, or attach none), so it is
+// a refusal with its code. Watched failing: with `checkDownloadRepository`
+// answering `alert` again, the outcome is `alert`.
+await test("verify: R4 — an attestation built in another repository (by id) is refused E_ATTESTATION_REPO_MISMATCH", async () => {
   const { v } = await verifyRun({ assets: [conformingAsset()], repoIds: { status: "found", id: "999", owner_id: FIXTURE_OWNER_ID, full_name: REPO } });
-  assertEqual(v.outcome, "alert", JSON.stringify(v));
+  assertEqual(v.outcome, "refuse", JSON.stringify(v));
   assertEqual(v.code, "E_ATTESTATION_REPO_MISMATCH", "the two repositories cannot both have produced one artifact");
+});
+
+await test("verify: R4 — gh refusing a certificate from another source repository is E_ATTESTATION_REPO_MISMATCH", async () => {
+  const { v } = await verifyRun({
+    assets: [conformingAsset()],
+    ghFail: 'Error: verifying with issuer "sigstore.dev": expected SourceRepositoryURI to be "https://github.com/a-stranger/dice-roller", got "https://github.com/someone-else/fork"',
+  });
+  assertEqual(v.outcome, "refuse", JSON.stringify(v));
+  assertEqual(v.code, "E_ATTESTATION_REPO_MISMATCH");
+});
+
+await test("verify: R4 — another workflow in the listing's own repository verifies; gh is asked for any GitHub workflow", async () => {
+  const asked = [];
+  const { v } = await verifyRun({
+    assets: [conformingAsset()],
+    signerUri: `https://github.com/${REPO}/.github/workflows/my-build.yml@refs/tags/${TAG}`,
+    onGh: (args) => asked.push(args),
+  });
+  assertEqual(v.outcome, "ok", JSON.stringify(v.findings.filter((f) => f.level === "error")));
+  assertEqual(v.provenance.kind, "github_attestation", "the badge: built on GitHub from repo@commit");
+  assertEqual(v.provenance.commit, "a".repeat(40));
+  for (const args of asked) {
+    assert(!args.includes("--signer-workflow"), `no workflow is pinned: ${args.join(" ")}`);
+    assertEqual(args[args.indexOf("--cert-identity-regex") + 1], "^https://github\\.com/");
+    assertEqual(args[args.indexOf("--repo") + 1], REPO);
+  }
 });
 
 await test("verify: agreeing ids under another name are a rename for the identity comparison, not a refusal", async () => {
@@ -3376,14 +3398,47 @@ await test("verify: agreeing ids under another name are a rename for the identit
   assertEqual(v.repo, "a-stranger/dice-roller-old", "`.12` is what the listing will be compared under (TRUST-23; ID-41)");
 });
 
-await test("verify: no attestation is a refusal; a transient id read is a wait (FLOW-72)", async () => {
-  const missing = await verifyRun({ assets: [conformingAsset()], ghFail: "HTTP 404: Not Found (no attestations found)" });
-  assertEqual(missing.v.outcome, "refuse", JSON.stringify(missing.v));
-  assertEqual(missing.v.code, "E_ATTESTATION_MISSING", "the author's fix, named");
+// Step R4: a release uploaded by hand, with no attestation, publishes. Its
+// identity is the repository GitHub serves the assets from, by id, and its
+// commit is the tag's, read by that id. Watched failing: with the 404 branch
+// of `verifyAttestation` raising E_ATTESTATION_MISSING again, it refuses.
+await test("verify: R4 — a hand upload with no attestation verifies, from the download repository's ids and the tag's commit", async () => {
+  const asked = [];
+  const { v, assetsDir } = await verifyRun({
+    assets: [conformingAsset()],
+    ghFail: "HTTP 404: Not Found (no attestations found)",
+    tagCommit: async (id, tag) => { asked.push([id, tag]); return { status: "found", reason: "HTTP 200", sha: "a".repeat(40) }; },
+  });
+  assertEqual(v.outcome, "ok", JSON.stringify(v));
+  assert(!v.findings.some((f) => f.code === "E_ATTESTATION_MISSING"), "a retired refusal was raised");
+  assertEqual(v.repo, REPO);
+  assertEqual(v.repository_id, FIXTURE_REPOSITORY_ID);
+  assertEqual(v.repository_owner_id, FIXTURE_OWNER_ID);
+  assertEqual(v.commit, "a".repeat(40), "the tag's commit");
+  assertEqual(v.provenance.kind, "author_upload", "the badge: uploaded by the author");
+  assertEqual(JSON.stringify(asked), JSON.stringify([[FIXTURE_REPOSITORY_ID, TAG]]), "the tag is read by repository id");
+  const onDisk = fs.readdirSync(path.join(assetsDir, SVC_SID)).filter((n) => n.endsWith(".astraplugin"));
+  assertEqual(onDisk.length, 1, "the verified bytes are left for check");
+  // The tag still binds it: a Release naming another commit than the tag is refused.
+  const moved = await verifyRun({
+    assets: [conformingAsset()], ghFail: "HTTP 404: Not Found (no attestations found)",
+    targetCommitish: "c".repeat(40),
+    tagCommit: async () => ({ status: "found", reason: "HTTP 200", sha: "b".repeat(40) }),
+  });
+  assertEqual(moved.v.code, "E_RELEASE_COMMIT_MISMATCH", JSON.stringify(moved.v));
+  // A tag GitHub cannot read is a wait; a tag that is not there refuses.
+  const unread = await verifyRun({
+    assets: [conformingAsset()], ghFail: "HTTP 404: Not Found (no attestations found)",
+    tagCommit: async () => ({ status: "transient", reason: "HTTP 502", sha: null }),
+  });
+  assertEqual(unread.v.outcome, "wait", JSON.stringify(unread.v));
+});
+
+await test("verify: a transient id read is a wait (FLOW-72), and leaves no bytes for check", async () => {
   const transient = await verifyRun({ assets: [conformingAsset()], repoIds: { status: "transient", reason: "HTTP 403 with rate-limit headers" } });
   assertEqual(transient.v.outcome, "wait", JSON.stringify(transient.v));
   assertEqual(transient.v.code, "W_GITHUB_RATE_LIMITED", "a read that did not happen is not a difference");
-  const left = fs.readdirSync(path.join(missing.assetsDir, SVC_SID)).filter((n) => n.endsWith(".astraplugin"));
+  const left = fs.readdirSync(path.join(transient.assetsDir, SVC_SID)).filter((n) => n.endsWith(".astraplugin"));
   assertEqual(left.join(","), "", "no unverified bytes are left for the check job to open");
 });
 
@@ -3443,138 +3498,24 @@ await test("github: release and asset reads throw GitHubUnanswered for everythin
   assertEqual(await outcome(() => gh.downloadAsset("https://github.com/o/r/releases/download/v1/a", 0, answer(200))), "refused", "over the cap is a finding, not a hiccup");
 });
 
-await test("verify: a binding line at the attested commit, with ID-63's and MIG-31's reads beside it", async () => {
+// Contract 7.0.0 (step RA): the binding line at the attested commit is read,
+// and nothing about who committed the owner file or who ran the build. Until
+// then ID-63 read the owner file's commit and pull request, and MIG-31 the
+// run's actor, to decide `R_FIRST_BINDING`. Watched failing: with the
+// `lastCommitTouching` read restored in `verifyFacts`, `called` is not empty.
+await test("verify: 7.0.0 — an unsigned owner file's binding line is read, and no owner-file commit or actor is", async () => {
   const token = "Abcdefghijklmnopqrstuv0123";
-  const { v } = await verifyRun({ assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n` });
+  const called = [];
+  const record = (name) => async () => { called.push(name); return { status: "found", reason: "HTTP 200" }; };
+  const { v } = await verifyRun({
+    assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n`,
+    extraReads: Object.fromEntries(["lastCommitTouching", "pullsForCommit", "commitsTouching", "workflowRun", "collaboratorPermission", "publicOrgMember"].map((n) => [n, record(n)])),
+  });
+  assertEqual(v.outcome, "ok", JSON.stringify(v.findings.filter((f) => f.level === "error")));
   assertEqual(v.binding.outcome, "one", JSON.stringify(v.binding));
   assertEqual(v.binding.token_hash, crypto.createHash("sha256").update(token).digest("hex").slice(0, 16), "§0.7's token_hash");
-  assertEqual(v.owner_file.commit, "9".repeat(40), "ID-63's owner-file commit");
-  assertEqual(v.owner_file.pull_request, true, "and whether a pull request carried it");
-  assertEqual(v.actor.triggering_actor_id, FIXTURE_OWNER_ID, "MIG-31's actor");
-});
-
-// Contract 6.32.0 (MIG-10 (c); review of #512, H1): for a first-party owner,
-// verify reads the owner file's WHOLE history, each commit with its pull
-// request answer, and the run's original actor; for anyone else it reads
-// neither history nor more calls. A partial history is none.
-await test("verify: a first-party owner's owner-file history and original actor are read; anyone else's are not", async () => {
-  const token = "Abcdefghijklmnopqrstuv0123";
-  const own = await verifyRun({ assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n`, firstParty: new Set([FIXTURE_OWNER_ID]) });
-  assertEqual(JSON.stringify(own.v.owner_file.history), JSON.stringify([
-    { commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID, committer_id: FIXTURE_OWNER_ID, verified: true, pull_request: true },
-    { commit: "8".repeat(40), author_id: "700000555", committer_id: "700000556", verified: false, pull_request: true },
-  ]), "the owner file's history, every commit, with its signer (re-review of #512, blocker 1)");
-  assertEqual(own.v.actor.actor_id, FIXTURE_OWNER_ID, "the run's original actor");
-  let asked = 0;
-  const other = await verifyRun({ assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n`,
-    commitsTouching: async () => { asked += 1; return { status: "found", commits: [], truncated: false }; } });
-  assertEqual(asked, 0, "the history was read for an owner outside the first-party set");
-  assertEqual("history" in other.v.owner_file, false);
-  const partial = await verifyRun({ assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n`, firstParty: new Set([FIXTURE_OWNER_ID]),
-    commitsTouching: async () => ({ status: "found", commits: [{ commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID, verified: true }], truncated: true }) });
-  assertEqual(partial.v.owner_file.history, null, "a history longer than the bot reads was judged in part");
-});
-
-// `compareActor` (bot/lib/identity.mjs) builds a `reason` that NAMES the
-// account for its "floor" outcome ("the build was started by account …").
-// `verify` is its one caller, and reads `cmp.reason` only on `cmp.outcome ===
-// "wait"` — the floor outcome falls through, and only `triggering_actor_id`
-// and `floor_days` survive into `v.actor`. This drives that call with a
-// mismatched account end to end and walks the WHOLE verify result for the
-// id, so a future edit that starts handing `cmp.reason` on instead of
-// `cmp.floor_days` is a red test rather than a quiet leak into a facts file
-// or, through `decideSubmission`'s `verified.actor`, into a record.
-await test("MIG-31: a mismatched triggering actor's id reaches only `v.actor.triggering_actor_id`, never a reason or a finding", async () => {
-  const LEAK_ACTOR = "424242424242";
-  const identity = await import("../lib/identity.mjs");
-  const { v } = await verifyRun({ assets: [conformingAsset()], ownerFile: "astra-binding: Abcdefghijklmnopqrstuv0123\n", actorId: LEAK_ACTOR });
-  assertEqual(v.outcome, "ok", JSON.stringify(v.findings ?? v));
-  assertEqual(v.actor.triggering_actor_id, LEAK_ACTOR, "the mismatched id still reaches the typed field");
-  assertEqual(v.actor.floor_days, 0, "no floor since 6.7.0, and a number is not the account id");
-  assertEqual(v.actor.privileged, false, "an account GitHub shows nothing privileged about is a moderator's");
-  const leaks = [];
-  const walk = (value, keyPath) => {
-    if (value == null) return;
-    if (typeof value === "string") { if (value.includes(LEAK_ACTOR)) leaks.push(keyPath); return; }
-    if (Array.isArray(value)) { value.forEach((x, i) => walk(x, `${keyPath}[${i}]`)); return; }
-    if (typeof value === "object") {
-      for (const [k, x] of Object.entries(value)) {
-        // The typed fields allowed to carry it: the triggering actor, and since
-        // contract 6.32.0 the run's original actor (MIG-10 (c)), which is the
-        // same account in this fixture.
-        if (k === "triggering_actor_id" || k === "actor_id") continue;
-        walk(x, `${keyPath}.${k}`);
-      }
-    }
-  };
-  walk(v, "v");
-  assertEqual(leaks.join(", "), "", `the account id leaked outside its typed field: ${leaks.join(", ")}`);
-
-});
-
-// MIG-31 since contract 6.7.0, end to end through `verify`: the floor that
-// hit every organisation's repository is a check. Watched red: verify not
-// asking the permission (the admin case reads as not privileged); verify
-// treating a transient read as an answer.
-await test("MIG-31 (6.7.0): verify — an org repo's admin publishes with no floor, a non-admin is a moderator's, a failed read waits", async () => {
-  const OTHER = "424242424243";
-  const binding = "astra-binding: Abcdefghijklmnopqrstuv0123\n";
-  const admin = await verifyRun({ assets: [conformingAsset()], ownerFile: binding, actorId: OTHER, permission: { status: "found", permission: "admin" } });
-  assertEqual(admin.v.outcome, "ok", JSON.stringify(admin.v));
-  assertEqual(JSON.stringify([admin.v.actor.privileged, admin.v.actor.floor_days, admin.v.actor.basis]), JSON.stringify([true, 0, "admin"]));
-  const asked = [];
-  const member = await verifyRun({ assets: [conformingAsset()], ownerFile: binding, actorId: OTHER, membership: { status: "found", reason: "HTTP 204" }, asked });
-  assertEqual(member.v.actor.privileged, true, "a public member of the owning organisation is privileged");
-  assertEqual(JSON.stringify(asked), JSON.stringify([[FIXTURE_OWNER_ID, "a-pusher"]]),
-    "membership was asked of something other than the repository's owner BY ID (review of #480)");
-  const writer = await verifyRun({ assets: [conformingAsset()], ownerFile: binding, actorId: OTHER, permission: { status: "found", permission: "write" } });
-  assertEqual(JSON.stringify([writer.v.outcome, writer.v.actor.privileged, writer.v.actor.floor_days]), JSON.stringify(["ok", false, 0]),
-    "a non-admin is a moderator's decision: no floor, no wait");
-  const failed = await verifyRun({ assets: [conformingAsset()], ownerFile: binding, actorId: OTHER, permission: { status: "transient", reason: "HTTP 502" } });
-  assertEqual(failed.v.outcome, "wait", "a permission read that failed decided something");
-});
-
-await test("the owner file's newest commit names the GitHub account it is linked to, or none (ID-63; MIG-10's self path)", async () => {
-  const url = `${API}/repositories/${FIXTURE_REPOSITORY_ID}/commits?sha=${"a".repeat(40)}&path=.well-known%2Fastra-plugin-owner&per_page=1`;
-  const ask = (body) => gh.lastCommitTouching(FIXTURE_REPOSITORY_ID, "a".repeat(40), ".well-known/astra-plugin-owner", { fetchImpl: stubFetch({ [url]: { status: 200, body } }) });
-  const linked = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "x", email: "x@example.invalid" }, verification: { verified: true, reason: "valid" } }, author: { login: "owner", id: 280318216 }, committer: { id: 19864447 } }]));
-  assertEqual(JSON.stringify([linked.commit, linked.author_id, linked.verified]), JSON.stringify(["9".repeat(40), "280318216", true]), "the linked account, not the committer, and the signature verdict");
-  // Re-review of #480: the owner's noreply e-mail on an unsigned commit maps
-  // to the owner's account, and is not verified.
-  const forged = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "owner", email: "280318216+owner@users.noreply.github.com" }, verification: { verified: false, reason: "unsigned" } }, author: { login: "owner", id: 280318216 } }]));
-  assertEqual(JSON.stringify([forged.author_id, forged.verified]), JSON.stringify(["280318216", false]), "an unsigned commit read as verified");
-  const odd = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { verification: { verified: "true" } }, author: { id: 280318216 } }]));
-  assertEqual(odd.verified, false, "a signature verdict that is not exactly true read as verified");
-  const unlinked = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "x" } }, author: null, committer: { id: 19864447 } }]));
-  assertEqual(unlinked.author_id, null, "a commit linked to no account must not borrow the committer's id");
-});
-
-await test("the collaborator permission and public membership reads: admin, push-access 403, rate limit, 204 and 404", async () => {
-  const url = `${API}/repositories/${FIXTURE_REPOSITORY_ID}/collaborators/a-pusher/permission`;
-  const ask = (route) => gh.collaboratorPermission(FIXTURE_REPOSITORY_ID, "a-pusher", { fetchImpl: stubFetch({ [url]: route }) });
-  const admin = await ask({ status: 200, body: JSON.stringify({ permission: "admin", role_name: "admin" }) });
-  assertEqual(JSON.stringify([admin.status, admin.permission]), JSON.stringify(["found", "admin"]));
-  const refused = await ask({ status: 403, body: JSON.stringify({ message: "Must have push access to view collaborator permission." }) });
-  assertEqual(refused.status, "unreadable", "GitHub's push-access refusal is an answer, not a transient failure");
-  const limited = await ask({ status: 403, headers: { "x-ratelimit-remaining": "0" }, body: JSON.stringify({ message: "API rate limit exceeded" }) });
-  assertEqual(limited.status, "transient", "a rate limit is not an answer");
-  const other403 = await ask({ status: 403, body: JSON.stringify({ message: "Resource not accessible by integration" }) });
-  assertEqual(other403.status, "transient", "a 403 that is not the push-access answer waits");
-  // Review of #480: the organisation is the repository's owner BY ID, read
-  // first, never the name in the repository's path.
-  const orgOwner = { status: 200, body: JSON.stringify({ login: "MINICE-AI", id: 280318216, type: "Organization" }) };
-  const m = (status, owner = orgOwner) => gh.publicOrgMember("280318216", "a-pusher", { fetchImpl: stubFetch({
-    [`${API}/user/280318216`]: owner,
-    [`${API}/orgs/MINICE-AI/public_members/a-pusher`]: { status },
-  }) });
-  assertEqual((await m(204)).status, "found");
-  assertEqual((await m(404)).status, "not_found");
-  assertEqual((await m(502)).status, "transient");
-  assertEqual((await m(204, { status: 200, body: JSON.stringify({ login: "someone", id: 280318216, type: "User" }) })).status, "not_found",
-    "a user-owned repository has no organisation to be a member of");
-  assertEqual((await m(204, { status: 200, body: JSON.stringify({ login: "MINICE-AI", id: 1, type: "Organization" }) })).status, "transient",
-    "an owner answer naming another id is not read as the owner");
-  assertEqual((await m(204, { status: 502 })).status, "transient", "an unread owner waits");
+  assertEqual("owner_file" in v || "actor" in v, false, "verify reports no owner-file commit and no actor");
+  assertEqual(JSON.stringify(called), "[]", "verify called a provenance reader");
 });
 
 await test("check: the facts file carries codes and levels and nothing that names anything; the card is derived under `.12`", async () => {
@@ -3588,6 +3529,42 @@ await test("check: the facts file carries codes and levels and nothing that name
   assertEqual(written.plugin_id, "dice-roller", "facts.json on disk");
   const plugin = JSON.parse(fs.readFileSync(path.join(out, "listing", "plugins", "dice-roller", "plugin.json"), "utf8"));
   assertEqual(plugin.source.repo, REPO, "the card is derived under verify's name");
+});
+
+// Step R5 (contract 7.0.0): a version `main` lists, submitted again with other
+// bytes, is a WARNING on the service path (the decide job answers it as a
+// no-op naming the listed record); older versions are still refused. Watched
+// failing: with `repeatIsNoOp` dropped from checkFacts' `judgeVersion` call,
+// the first case is an error.
+await test("check: R5 — a listed version with other bytes is E_VERSION_NOT_NEW at `warn`; an older one stays an error", async () => {
+  const { v, assetsDir } = await verifyRun({ assets: [conformingAsset()] });
+  const facts = async (root, signed) => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "astra-svc-check-"));
+    scratch.push(out);
+    return (await checkFacts({ submissionId: SVC_SID, assetsDir: path.join(assetsDir, SVC_SID), verified: v, out, root },
+      { signedHistory: () => signed })).facts.findings.filter((f) => f.code === "E_VERSION_NOT_NEW");
+  };
+  const repeat = await facts(registryWith({ version: "0.2.0", sha256: OLD_BYTES }), signedListing([["0.2.0", OLD_BYTES]]));
+  assertEqual(JSON.stringify(repeat), JSON.stringify([{ code: "E_VERSION_NOT_NEW", level: "warn" }]));
+  const older = await facts(registryWith({ version: "0.3.0", sha256: OLD_BYTES }), signedListing([["0.3.0", OLD_BYTES]]));
+  assertEqual(JSON.stringify(older), JSON.stringify([{ code: "E_VERSION_NOT_NEW", level: "error" }]));
+});
+
+// Step R5: a bundle for a host Astra ships no daemon for is left out with a
+// warning, and the release's other platforms verify. Watched failing: with the
+// reserved-key skip removed from `verifyFacts`, it refuses E_ASSET_FILENAME.
+await test("verify: R5 — a bundle for an unsupported platform is left out with E_PLATFORM_UNSUPPORTED at `warn`", async () => {
+  const spy = { downloads: [], ghFiles: [] };
+  const { v } = await verifyRun({
+    assets: [conformingAsset(), { name: "dice-roller-0.2.0-linux-arm64.astraplugin", bytes: makeBundle() }],
+    spy,
+  });
+  assertEqual(v.outcome, "ok", JSON.stringify(v.findings));
+  assertEqual(v.assets.map((a) => a.platform).join(","), "linux-x64");
+  assert(v.findings.some((f) => f.code === "E_PLATFORM_UNSUPPORTED" && f.level === "warn"), JSON.stringify(v.findings));
+  assert(!spy.downloads.some((u) => u.includes("linux-arm64")), "the unsupported bundle was downloaded");
+  const only = await verifyRun({ assets: [{ name: "dice-roller-0.2.0-linux-arm64.astraplugin", bytes: makeBundle() }] });
+  assertEqual(only.v.code, "E_NO_BUNDLE_ASSETS", "a release with nothing Astra can install is still refused");
 });
 
 // ── review of #505, B1: a release asks for what ANY of its bundles asks for ──

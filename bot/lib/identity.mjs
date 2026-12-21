@@ -188,10 +188,13 @@ export function idAndVersionFromAssetName(name) {
  * Three outcomes, and the difference between them is the whole point:
  *
  *   * `ok` — the ids agree. The names may still differ, and `renamed` says so.
- *   * `alert` — `.15` is not the id of the repository the bytes came from.
- *     Nothing is written, no result is posted, and an operator is paged: the
- *     attestation and the download disagree about where the artifact came
- *     from, which no author action fixes and no listing should absorb.
+ *   * `refuse` — `.15` is not the id of the repository the bytes came from:
+ *     the attestation was built in another repository (TRUST-23, by id).
+ *     Since step R4 an attestation is a badge the author chose to attach, so
+ *     this is the author's to fix — build in the listed repository, or attach
+ *     none — and a refusal says so; until R4 it paged an operator instead.
+ *   * `alert` — GitHub has no repository at the download's name at all, which
+ *     no author action explains. Nothing is written and an operator is paged.
  *   * `wait` — the id could not be read. `transient` is never a difference.
  *
  * @param {{identity: object, downloadRepoIds: {status: string, id?: string|null,
@@ -217,12 +220,12 @@ export function checkDownloadRepository({ identity, downloadRepoIds }) {
   }
   if (downloadRepoIds.id !== identity.repository_id) {
     return {
-      outcome: "alert",
+      outcome: "refuse",
       code: "E_ATTESTATION_REPO_MISMATCH",
       reason:
-        `the certificate says the bytes were built in repository ${identity.repository_id} and the assets ` +
-        `were downloaded from repository ${downloadRepoIds.id} (${downloadRepoIds.full_name}). Nothing is ` +
-        "written and no result is posted: two different repositories cannot both have produced one artifact.",
+        `the attestation says the bytes were built in repository ${identity.repository_id} and the assets ` +
+        `were downloaded from repository ${downloadRepoIds.id} (${downloadRepoIds.full_name}): an attestation ` +
+        "from another repository is not this release's. Build it in the listed repository, or attach none.",
     };
   }
   const renamed = typeof downloadRepoIds.full_name === "string" &&
@@ -236,84 +239,6 @@ export function checkDownloadRepository({ identity, downloadRepoIds }) {
   };
 }
 
-/** The repository permissions that make the account that ran a build one that may act for the repository (MIG-31, 6.7.0). */
-export const PRIVILEGED_PERMISSIONS = Object.freeze(["admin", "maintain"]);
-
-/**
- * MIG-31 since contract 6.7.0: may the account that ran the build act for
- * the repository? A CHECK, where until 6.7.0 there was a 14-day floor.
- *
- * The floor hit every organisation's repository, because the account that
- * presses a button is never the organisation that owns the repository, and it
- * bought nothing a check cannot: it was a calendar wait to gain confidence,
- * which the owner's rule (2026-10-29) replaces with a test. The account is
- * privileged when it IS the owner, when it holds `admin` or `maintain` on the
- * repository, or when it is a public member of the organisation that owns it.
- * Otherwise the release gets no floor either: where a moderator decides (a
- * first binding is held `R_FIRST_BINDING`), the moderator's decision on the
- * site is the wait, and it takes effect when given.
- *
- * **A failed read waits.** A read that did not happen neither passes nor
- * holds: "GitHub did not answer" is not "somebody else pressed the button".
- * A read GitHub ANSWERED with "you may not see this" (`unreadable`: the
- * permission endpoint refuses every caller without push access) is an answer,
- * and shows nothing privileged.
- *
- * @param {{identity: object, actor: {status: string, triggering_actor_id?: string|null, reason?: string},
- *   permission?: {status: string, permission?: string|null, reason?: string}|null,
- *   membership?: {status: string, reason?: string}|null}} opts
- * @returns {{outcome: "ok"|"wait", privileged?: boolean, basis?: string, floor_days?: 0, code?: string, reason: string}}
- */
-export function compareActor({ identity, actor, permission = null, membership = null }) {
-  if (!actor || actor.status === "transient") {
-    return {
-      outcome: "wait",
-      code: IDENTITY_CODES.W_GITHUB_RATE_LIMITED,
-      reason: `the run's triggering actor could not be read (${actor?.reason ?? "no answer"}); this run decides nothing and asks again`,
-    };
-  }
-  if (actor.status === "not_found") {
-    return {
-      outcome: "wait",
-      code: IDENTITY_CODES.W_GITHUB_RATE_LIMITED,
-      reason: "GitHub has no such run. The certificate names it, so this is a disagreement to re-read rather than a fact about the author",
-    };
-  }
-  if (!actor.triggering_actor_id) {
-    return { outcome: "wait", code: IDENTITY_CODES.W_GITHUB_RATE_LIMITED, reason: "the run carries no triggering actor id" };
-  }
-  if (actor.triggering_actor_id === identity?.repository_owner_id) {
-    return { outcome: "ok", privileged: true, basis: "owner", floor_days: 0, reason: "the account that ran the build owns the repository" };
-  }
-  if (permission?.status === "found" && PRIVILEGED_PERMISSIONS.includes(permission.permission)) {
-    return { outcome: "ok", privileged: true, basis: permission.permission, floor_days: 0,
-      reason: `the account that ran the build holds \`${permission.permission}\` on the repository (MIG-31)` };
-  }
-  if (membership?.status === "found") {
-    return { outcome: "ok", privileged: true, basis: "org_member", floor_days: 0,
-      reason: "the account that ran the build is a public member of the organisation that owns the repository (MIG-31)" };
-  }
-  const unread = [
-    ...(!permission || permission.status === "transient" ? [`its permission (${permission?.reason ?? "not asked"})`] : []),
-    ...(!membership || membership.status === "transient" ? [`its organisation membership (${membership?.reason ?? "not asked"})`] : []),
-  ];
-  if (unread.length) {
-    return {
-      outcome: "wait",
-      code: IDENTITY_CODES.W_GITHUB_RATE_LIMITED,
-      reason: `the account that ran the build is not the repository's owner, and ${unread.join(" and ")} could not be read; ` +
-        "this run decides nothing and asks again (MIG-31)",
-    };
-  }
-  return {
-    outcome: "ok",
-    privileged: false,
-    basis: "not_shown",
-    floor_days: 0,
-    reason: "the account that ran the build is not the repository's owner, and GitHub shows it neither `admin` nor " +
-      "`maintain` on the repository nor public membership of its organisation; a moderator decides on the site (MIG-31)",
-  };
-}
 
 /**
  * BOT-15 / INV-37: the `publish` job composes from facts it re-reads, and a

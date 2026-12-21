@@ -126,7 +126,7 @@ function readers() {
     "bot/baseline.mjs the marker's `written_at`": (v) => markerProblems({ written_at: v }).some((p) => /written_at/.test(p)),
     "bot/export-issues.mjs `decided_at`": refused((v) => exportMembers({ decided_at: v })),
     "bot/lib/alert-checks.mjs `armed_at`": (v) => !isArmedAt(v),
-    "bot/lib/listing-state.mjs parseTime (deadline, cutover, `now`)": refused((v) => parseTime(v, "the value")),
+    "bot/lib/listing-state.mjs parseTime (the cutover marker)": refused((v) => parseTime(v, "the value")),
     "tools/validate.mjs the baseline marker's `written_at`": baselineMarkerRefuses,
   };
 }

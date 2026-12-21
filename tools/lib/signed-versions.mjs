@@ -115,7 +115,7 @@ function foldCatalogue(history, doc) {
 export const LIMITS = Object.freeze({
   /** Distinct catalogue blobs: 198 on 2026-12-17, one per signed commit that changed the catalogue. */
   maxCatalogues: 20_000,
-  /** One catalogue: SERVE-49's cap is 1 MiB; anything near this is not a catalogue. */
+  /** One catalogue: SERVE-49's cap is 2 MiB (1 MiB before contract 6.55.0); anything near this is not a catalogue. */
   maxCatalogueBytes: 16 * 1024 * 1024,
   /** Every catalogue together, read once each. */
   maxTotalBytes: 8 * 1024 * 1024 * 1024,

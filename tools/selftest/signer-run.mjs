@@ -169,7 +169,12 @@ function makeTree(name, { trustKeys = [KEY_A] } = {}) {
   write(SIGNED_FILES.trust, trustDelegating(trustKeys));
   write(SIGNED_FILES.root, ROOT_DOC);
   // The generator reads the README rule's cap from the tree it builds (contract 6.38.0).
-  write("policy/limits.json", fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
+  // Without contract 7.3.0's `omit_inline_readmes`: these fixtures model the README rule's (a) and (b).
+  {
+    const { omit_inline_readmes: _o, omit_inline_readmes_note: _on, ...limits } =
+      JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
+    write("policy/limits.json", JSON.stringify(limits, null, 2) + "\n");
+  }
   return { dir, git, write, commit, addListing, head: () => git("rev-parse", "HEAD") };
 }
 
@@ -566,7 +571,7 @@ export async function run() {
       `the refusal is not SERVE-95's: ${solo.codes.join(" ")}`);
   });
 
-  await test("the commit message carries D2's four trailers, and a carry keeps its Index-Source-Commit", async () => {
+  await test("the commit message carries D2's trailers, Built-From among them, and a carry keeps its Index-Source-Commit", async () => {
     // The trailers are not decoration: `tools/served-set/provenance.mjs` reads
     // `Run:` and `Source-Commit:` to decide whether a `signed` commit was made
     // by a signer run at all (SERVE-90), and `Index-Source-Commit` is what says
@@ -595,6 +600,56 @@ export async function run() {
       "a freshly generated catalogue's Index-Source-Commit is this run's Source-Commit");
     assert(commitMessage(record, run).includes("CARRY registry/v1/index.json"),
       "the carry is not in the commit message, so `git log signed` cannot say why a document stopped moving");
+
+    // Contract 6.56.0 (SERVE-50): `Built-From`, the full `main` sha the catalogue was built from, one line in the
+    // trailer block, under the subject that has always been `... at <sha12>`.
+    const FULL = /^[0-9a-f]{40}$/;
+    for (const [what, r, want] of [["carried", record, carriedFrom], ["fresh", fresh, source]]) {
+      const message = commitMessage(r, run);
+      assertEqual(trailersOf(message)["Built-From"], want, `${what}: Built-From is not the main commit the catalogue was built from`);
+      assert(FULL.test(trailersOf(message)["Built-From"]), `${what}: Built-From is not 40 lowercase hex`);
+      assertEqual(message.match(/^Built-From:/gm).length, 1, `${what}: Built-From is not exactly one line`);
+      assert(message.trimEnd().split("\n").at(-1).startsWith("Built-From: "), `${what}: Built-From is not in the trailer block, at its end`);
+      assertEqual(message.split("\n")[0], `signed: catalogue ${r.serials.index}, withdrawal list 3 at ${source.slice(0, 12)}`,
+        `${what}: the subject changed`);
+    }
+    // `--no-built-from` (`{ builtFrom: false }`) is the message the rehearsal cuts made before 6.56.0 have, byte for
+    // byte: their commit shas are pinned, so it is the same text with that one line gone and nothing else moved.
+    const legacy = commitMessage(fresh, run, { builtFrom: false });
+    assertEqual(legacy, commitMessage(fresh, run).replace(/^Built-From: .*\n/m, ""), "the legacy message differs by more than Built-From");
+    assert(!/Built-From/.test(legacy), "the legacy message still carries Built-From");
+    assert(legacy.endsWith(`Index-Source-Commit: ${source}\n`), "the legacy message does not end where it used to");
+  });
+
+  await test("contract 6.56.0: a signed commit a real run writes carries `Built-From`, the full sha of the main commit the catalogue was built from", async () => {
+    const t = makeTree("built-from");
+    t.addListing("dice-roller");
+    const m0 = t.commit("a listing");
+    const available = [signerFor(KEY_A)];
+    const delegatedAt = new Map([[KEY_A, "2026-09-01T00:00:00Z"]]);
+    const RUN_URL = "https://github.com/mihailinl/astra-registry/actions/runs/44";
+    const run = (sourceCommit, head, now) => signRun({ root: t.dir, sourceCommit, head, now, available, delegatedAt });
+    const written = (record, parent) => {
+      const sha = buildSignedCommit({ root: t.dir, files: record.files, parent, message: commitMessage(record, RUN_URL) });
+      return { sha, message: t.git("log", "-1", "--format=%B", sha),
+        head: headFrom({
+          index: JSON.parse(record.files[SIGNED_FILES.index]), revocations: JSON.parse(record.files[SIGNED_FILES.revocations]),
+          trust: JSON.parse(record.files[SIGNED_FILES.trust]), sha,
+        }) };
+    };
+    // Opening commit: no head, the catalogue is built from this run's Source-Commit.
+    const first = written(await run(m0, { present: false }, "2026-09-19T00:00:00Z"), null);
+    assertEqual(trailersOf(first.message)["Built-From"], m0, "the opening commit's Built-From is not its Source-Commit");
+    assert(/^[0-9a-f]{40}$/.test(trailersOf(first.message)["Built-From"]), "Built-From is not 40 lowercase hex in the commit git stored");
+    assertEqual(first.message.split("\n")[0], `signed: catalogue 1, withdrawal list 1 at ${m0.slice(0, 12)}`, "the subject changed");
+    // A later main commit that changes nothing under plugins/: a re-sign names it, and Built-From follows.
+    t.write("docs/notes.md", "a note\n");
+    const m1 = t.commit("a note, outside plugins/");
+    const second = written(await run(m1, first.head, "2026-09-20T00:00:00Z"), first.sha);
+    assertEqual(trailersOf(second.message)["Built-From"], m1, "a re-sign's Built-From is not the new Source-Commit");
+    assertEqual(trailersOf(second.message)["Source-Commit"], m1, "the fixture's Source-Commit is not the main commit it names");
+    assertEqual(trailersOf(second.message)["Built-From"], trailersOf(second.message)["Index-Source-Commit"],
+      "Built-From and Index-Source-Commit are one value under two names");
   });
 
   // ── the lineage guard (TRUST-43a, contract 3.5.0) ──────────────────────────
@@ -1110,7 +1165,7 @@ export async function run() {
   // Three listings with icons of known sizes, a head carrying two of them, and
   // a Source-Commit adding the third. The cap is chosen per case, from the
   // signed size this fixture measures, so each case sits on the side of the
-  // 75% line it claims to.
+  // 70% line it claims to.
   const budgetFixture = (name) => {
     const t = makeTree(name, { trustKeys: [KEY_A] });
     const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -1149,7 +1204,7 @@ export async function run() {
     return { t, head, sourceCommit, now, serial, served, run };
   };
 
-  await test("a catalogue that grows past 75% of the cap is published and pages, naming its three largest listings", async () => {
+  await test("a catalogue that grows past 70% of the cap is published and pages, naming its three largest listings", async () => {
     const f = budgetFixture("budget-grew-near");
     // 80% of the cap: over the line, under the wall.
     const limit = Math.ceil((f.served * 100) / 80);
@@ -1170,7 +1225,7 @@ export async function run() {
       `the budget line is missing from the notes: ${record.notes.join(" | ")}`);
   });
 
-  await test("under 75% of the cap there is a note and nothing else", async () => {
+  await test("under 70% of the cap there is a note and nothing else", async () => {
     const f = budgetFixture("budget-under");
     const limit = f.served * 2;
     const record = await f.run({ limit });
@@ -1750,7 +1805,7 @@ export async function run() {
     assert(refused?.includes("root code never builds one"), `signRun ran without a prepared catalogue: ${refused}`);
   });
 
-  await test("6.48.0 review F1/F2: a catalogue root cannot sign, or over SERVE-50 under a raised policy cap, is carried and the list still commits", async () => {
+  await test("6.48.0 review F1/F2: a catalogue root cannot sign, or over the knob or root's 16 MiB bound, is carried and the list still commits", async () => {
     // The withdrawal list must always go out. Each catalogue below reaches
     // signRun past readPrepared (as a bent prepare job's catalogueGate would
     // hand it in a suite), and each is carried at the head while the list,
@@ -1785,10 +1840,39 @@ export async function run() {
     // A schema signIndex refuses: the signing throws, and that refusal is the catalogue's alone.
     const schema = await carried("another schema", bend({ schema: "astra.registry.trust/1" }));
     assert(schema.alerts.some((a) => a.includes("could not be signed as built")), `no alert names the refused signing: ${schema.alerts.join(" | ")}`);
-    // F2: policy raised to 4 MiB, the catalogue over SERVE-50's 1 MiB: root's literal holds.
-    const big = bend({ plugins: gate.candidate.signed.plugins.map((p, i) => (i ? p : { ...p, description: "x".repeat(1_100_000) })) });
-    const over = await carried("over SERVE-50 under a 4 MiB policy cap", big, { limit: 4 * 1024 * 1024 });
-    assert(over.alerts.some((a) => a.includes("1048576")), `the carry does not name SERVE-50's cap: ${over.alerts.join(" | ").slice(0, 400)}`);
+    // F2, since contract 6.56.0: `max_index_bytes` is the one knob, and root holds no copy of it, only a 16 MiB
+    // memory-safety bound. A catalogue over the knob it is handed is carried, naming that number...
+    const wide = bend({ plugins: gate.candidate.signed.plugins.map((p, i) => (i ? p : { ...p, description: "x".repeat(2_200_000) })) });
+    const overKnob = await carried("over the 2 MiB knob", wide, { limit: 2 * 1024 * 1024 });
+    assert(overKnob.alerts.some((a) => a.includes("2097152")), `the carry does not name the knob: ${overKnob.alerts.join(" | ").slice(0, 400)}`);
+    // ...the same catalogue under a knob raised to the desktop's 4 MiB is signed, not carried...
+    const raised = await signPrepared({ ...opts, prepared: wide, limit: 4 * 1024 * 1024 });
+    assertEqual(`${raised.documents.index.decision} ${raised.commit}`, "changed true",
+      `a catalogue under the raised knob was not signed: ${raised.alerts.join(" | ").slice(0, 300)}`);
+    // ...and a knob above root's 16 MiB bound is cut to it, whatever policy/limits.json says.
+    const huge = bend({ plugins: gate.candidate.signed.plugins.map((p, i) => (i ? p : { ...p, description: "x".repeat(17_000_000) })) });
+    const overHard = await carried("over root's 16 MiB bound under a 64 MiB knob", huge, { limit: 64 * 1024 * 1024 });
+    assert(overHard.alerts.some((a) => a.includes("16777216")), `the carry does not name root's bound: ${overHard.alerts.join(" | ").slice(0, 400)}`);
+    assert(!overHard.alerts.some((a) => a.includes("LEGACY CLIENT LINE")),
+      "a carried catalogue was also called signed over the legacy line: the head's bytes are what is served");
+
+    // Contract 6.55.0: between 1 MiB and the 2 MiB knob it is SIGNED, and the run is red with an alert that says why.
+    const between = bend({ plugins: gate.candidate.signed.plugins.map((p, i) => (i ? p : { ...p, description: "x".repeat(1_100_000) })) });
+    const signedOver = await signPrepared({ ...opts, prepared: between });
+    assertEqual(`${signedOver.documents.index.decision} ${signedOver.commit}`, "changed true",
+      `a catalogue over the legacy line but under the knob was not signed: ${signedOver.alerts.join(" | ").slice(0, 300)}`);
+    const servedBytes = signedOver.files[SIGNED_FILES.index];
+    assert(Buffer.byteLength(servedBytes, "utf8") > 1048576 && Buffer.byteLength(servedBytes, "utf8") <= 2097152,
+      `the fixture is not between the legacy line and the knob: ${Buffer.byteLength(servedBytes, "utf8")}`);
+    const legacy = signedOver.alerts.filter((a) => a.startsWith("LEGACY CLIENT LINE"));
+    assertEqual(legacy.length, 1, `the legacy alert was raised ${legacy.length} times: ${signedOver.alerts.join(" | ").slice(0, 300)}`);
+    assert(legacy[0].includes("1,048,576") && legacy[0].includes("0.2.7"), `the alert does not say what it is: ${legacy[0]}`);
+    assertEqual(signedOver.status, "red", "the legacy alert did not turn the run red");
+    assertEqual(signedOver.refusals.length, 0, `the legacy line refused: ${signedOver.refusals.join(" | ")}`);
+    assert(commitMessage(signedOver, "https://example.invalid/run").includes("LEGACY CLIENT LINE"), "the commit message does not carry the alert");
+    // And the ordinary catalogue, under 1 MiB, raises none.
+    const ordinary = await signPrepared({ ...opts, prepared: gate });
+    assertEqual(ordinary.alerts.filter((a) => a.includes("LEGACY CLIENT LINE")).length, 0, "a catalogue under the legacy line alerted");
   });
 
   await test("6.48.0 re-check: any throw on the catalogue side is a carried catalogue, and the list commits; a null listing through the artifact too", async () => {

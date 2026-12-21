@@ -42,7 +42,7 @@
 // convenience.
 
 import { esc, href, page } from "../lib/html.mjs";
-import { DEFAULT_SIGNER_WORKFLOW } from "../../bot/ingest.mjs";
+import { ANY_GITHUB_WORKFLOW } from "../../bot/lib/attestation.mjs";
 
 /** Bytes, in the unit a person reads. */
 export function humanSize(n) {
@@ -188,34 +188,23 @@ full privileges.</strong></p>
  * declares `Verify { file }` and `commands/verify.rs` prints `artifact sha256`
  * over the whole file, which is the same number the `sha256` column above
  * carries and the same one the attestation covers. `gh attestation verify` with
- * `--repo` is the invocation `bot/lib/attestation.mjs:176` makes on every
- * ingest, so a reader running it is running the registry's own check.
+ * `--repo` is the invocation `verifyAttestation` (bot/lib/attestation.mjs) makes
+ * for every release that carries an attestation, so a reader running it is
+ * running the registry's own check.
  *
- * `--signer-workflow` used to be left off this command, on the reasoning that a
- * reader who has not read `trust.json` cannot supply the pinned value, and that
- * omitting it merely makes their check *weaker* than the registry's.
- *
- * **That reasoning was wrong, and measured wrong on 2026-09-20.** Without the
- * flag `gh` derives its certificate-identity matcher from `--repo`, and the SAN
- * in these certificates is the URI of the **reusable** workflow in
- * `mihailinl/AstraPlugins` — not of the plugin's own repository. So the short
- * command does not verify more loosely; it **fails**, with
- * `Error: verifying with issuer "sigstore.dev"`, naming no check. Run against a
- * real published artifact — dice-roller 0.1.3 out of
- * `mihailinl/astra-dice-roller` — it errors, and the same command with the flag
- * passes. A survey of every listing put the count at **12 of 18**.
- *
- * So for two thirds of this catalogue the page was telling a reader their good
- * artifact does not verify, in a block headed "Verify it yourself", with a
- * caption assuring them the result was merely weaker. The flag is on the
- * command now.
- *
- * The old objection stands and is answered rather than dismissed: the reader
- * cannot know the pinned value on their own, so the page prints it. Printing it
- * costs nothing — `trust.json` is public and root-signed, and the page already
- * tells the reader where it lives — and a reader who takes the workflow path
- * from this page and the pin from `trust.json` is doing exactly what the bot
- * does.
+ * **Since step R4 (contract 7.0.0) an attestation is a badge**: an author
+ * builds with their own CI, with AstraPlugins' reusable workflow, or by hand,
+ * and a release with no attestation is listed as uploaded by its author. So
+ * the command no longer names a workflow (`--signer-workflow` was printed from
+ * 2026-09-20 until R4). It still cannot be the bare `--repo` form: without an
+ * identity flag `gh` derives its matcher from `--repo`, and a build through a
+ * REUSABLE workflow in another repository — 12 of 18 listings in the
+ * 2026-09-20 survey — fails it with `Error: verifying with issuer
+ * "sigstore.dev"`. `--cert-identity-regex` with `ANY_GITHUB_WORKFLOW` is the
+ * pattern the bot passes: any GitHub workflow, while `--repo` holds the
+ * certificate's source repository to this plugin's. Step 3 says what a
+ * "no attestations found" answer means, so a reader of a hand-uploaded
+ * release is not told their good download is broken.
  */
 function verifyBlock(entry, release) {
   const rel = release.release ?? {};
@@ -246,25 +235,23 @@ the attestation, and in what the daemon hashes: one number in three places.</p>`
     ...(repo
       ? [
           ``,
-          `# 3. GitHub attests that this file came out of the reusable workflow`,
-          `#    this registry allows, in that repository`,
+          `# 3. if it was built on GitHub: the build attestation names this`,
+          `#    repository and covers these bytes ("no attestations found"`,
+          `#    means the author uploaded it themselves)`,
           `gh attestation verify ${art.filename} --repo ${repo} \\`,
-          `  --signer-workflow ${DEFAULT_SIGNER_WORKFLOW}`,
+          `  --cert-identity-regex '${ANY_GITHUB_WORKFLOW}'`,
         ]
       : []),
   ].join("\n");
 
   return `<h3>Verify it yourself</h3>
 <pre class="copy"><code>${esc(cmd)}</code></pre>
-<p class="thin">Step 3 is the check this registry ran before listing, less one thing: the bot
-pins <code>--signer-workflow</code> to a commit SHA out of the root-signed
-<code>trust.json</code>, while the command above names the workflow without a pin. That is the
-difference between &ldquo;the reusable workflow we allow built it&rdquo; and &ldquo;that workflow
-at whichever commit&rdquo;. To close it, read <code>reusable_workflow_shas</code> out of
-<a href="/registry/v1/trust.json"><code>trust.json</code></a> and append <code>@&lt;sha&gt;</code>.
-<strong>Do not drop the flag.</strong> Without it <code>gh</code> builds its identity matcher from
-<code>--repo</code>, and these certificates name the reusable workflow's repository rather than the
-plugin's, so the command fails on a perfectly good artifact.</p>`;
+<p class="thin">Step 3 is the check this registry runs when a release carries an attestation:
+any GitHub workflow may build it, and the certificate must name this plugin&rsquo;s repository and the
+bytes. A release without one is listed as uploaded by its author, and step 1 is then the whole check.
+<strong>Keep the identity flag.</strong> Without it <code>gh</code> builds its matcher from
+<code>--repo</code>, and a build through a reusable workflow in another repository fails that on a
+perfectly good artifact.</p>`;
 }
 
 /**

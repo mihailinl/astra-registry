@@ -1,28 +1,37 @@
 // Build provenance: who produced these bytes, and were they allowed to.
 //
-// This is the check that turns the bot from a consistency checker into a trust
-// boundary. Everything before it says "the listing describes the archive"; this
-// says "the archive came out of a GitHub Actions run, in the repository being
-// listed, executing a release workflow this registry has agreed to trust".
+// Everything before this check says "the listing describes the archive"; an
+// attestation, when the author attached one, adds "the archive came out of a
+// GitHub Actions run in the repository being listed, at the tag being listed".
 //
-// ── the two halves, and why the second one is not optional ──────────────────
+// ── what is pinned, and what stopped being pinned on 2026-12-20 ─────────────
 //
-// `gh attestation verify` alone proves that *some* workflow in *some*
-// repository built these bytes and that Sigstore recorded it. That is a real
-// fact and it is not enough: an attacker who can run any workflow in the
-// repository can produce a perfectly valid attestation for a bundle they built
-// by hand in a step called `curl | sh`. So the signer is pinned twice:
+// Since step R4 (contract 7.0.0, OD-36 (d)) an attestation is a BADGE: a
+// release with none is accepted as uploaded by its author, and only one that
+// is present is held to anything (`verifyAttestation`). What it is held to:
 //
-//   * `--repo` and `--signer-workflow` are passed to `gh`, which refuses the
-//     verification outright if the certificate names anything else;
-//   * the RESOLVED reusable-workflow commit SHA is read back out of the
-//     certificate and asserted against `reusable_workflow_shas` in the
-//     root-signed `trust.json`.
+//   * `--repo` and `--cert-identity-regex` (any GitHub workflow) are passed to
+//     `gh`, which refuses the verification if the certificate's source
+//     repository is another one;
+//   * the certificate's source repository is the listing's (TRUST-23,
+//     `E_ATTESTATION_REPO_MISMATCH`), by name here and by repository id in
+//     `bot/ingest.mjs`, its subject is these bytes, and it was built at the tag
+//     being listed (`bot/lib/certificate.mjs`).
 //
-// The second is what makes `@v1` unusable as a supply chain: a mutable tag can
-// be repointed at any commit, and the attestation would still say "release.yml
-// from the right repository". Changing the allowlist is a root-key ceremony
-// (PRODUCTION_PLAN §5.5), which is the property the whole arrangement is for.
+// Which workflow built it — AstraPlugins' `plugin-release.yml`, the author's
+// own, any other — is not asked any more: `--signer-workflow` and the `.9`
+// path row went with R4.
+//
+// It USED to hold a third thing: the resolved reusable-workflow commit (`.10`)
+// asserted against `reusable_workflow_shas` in the root-signed `trust.json`,
+// refused as `E_WORKFLOW_NOT_ALLOWED`. The owner retired that on 2026-12-20
+// (step R4a): there is no pinned build workflow, so an author's build is not
+// held to a commit a root ceremony blessed. What it cost when it stayed: the
+// `plugin-release/v1` tag moved to a commit (b4352624…) the served trust.json
+// did not list, and every fresh `astra-plugin init-ci` was refused. The field
+// stays in trust.json and its schema — root-signed, and the daemon never reads
+// it — and `tools/release-canary.mjs` still reads it to choose which commits
+// it canaries. Nothing on the ingest path compares `.10` with it any more.
 //
 // ── where the roots come from, and why not from a file ─────────────────────
 //
@@ -95,7 +104,12 @@ export function loadRootKeys(file) {
 }
 
 /**
- * Read the workflow allowlist out of a root-signed `trust.json`.
+ * Verify the root-signed `trust.json`, and read its workflow allowlist.
+ *
+ * Ingest calls it for the verdict alone — no root-signed trust document, no
+ * listing (`E_TRUST_UNPROVISIONED`) — and no longer holds a build to the
+ * `allowlist` it returns (R4a, 2026-12-20; see the head of this file). Its one
+ * reader is `tools/release-canary.mjs`, which canaries each listed commit.
  *
  * The signature is checked here rather than assumed, against the domain
  * constant this repository holds — never against the `schema` string inside the
@@ -115,7 +129,7 @@ export function loadWorkflowAllowlist({ trustFile, roots = compiledRootKeys() })
       code: "E_TRUST_UNPROVISIONED",
       message:
         `this verifier was given no root keys (status: ${roots.status}), so there is no key a signed ` +
-        "trust.json could be checked against and no reusable-workflow allowlist to hold a build to. " +
+        "trust.json could be checked against. " +
         "Nothing is listed until there is one.",
     };
   }
@@ -296,34 +310,47 @@ export function classifyGhFailure(e, argvValues = []) {
 const VERDICT_RE = /failed to verify|verification failed|signature (?:is )?(?:invalid|mismatch)|digest (?:mismatch|does not match)|subject digest|\bdoes not match\b/i;
 
 /**
+ * The certificate identity `gh` is asked to match: any workflow on github.com.
+ *
+ * Since step R4 (contract 7.0.0, OD-36 (d)) there is no pinned build workflow:
+ * an author builds with their own CI, with AstraPlugins' reusable workflow, or
+ * by hand. `gh` still needs SOME identity to match, and with `--repo` alone it
+ * derives one from the repository (`^https://github.com/<repo>/`), which a
+ * build through a REUSABLE workflow in another repository fails — measured on
+ * 12 of 18 listings by B-T1.2's survey, the reason `--signer-workflow` was
+ * passed until now. So the SAN is held to "a GitHub Actions workflow" and
+ * nothing more, and what binds the build to the listing is the source
+ * repository: `--repo` makes `gh` hold the certificate's `.12` to it, and this
+ * module and `bot/ingest.mjs` compare `.12` and `.15` again themselves.
+ * `site/templates/plugin.mjs` prints the same pattern in its verify command.
+ */
+export const ANY_GITHUB_WORKFLOW = "^https://github\\.com/";
+
+/**
  * Run `gh attestation verify` and check what it says.
  *
- * **The signer flag is not optional, and the reason is measured.** B-T1.2's
- * survey (O:notes/state.md, 2026-09-19) ran the obvious command —
- * `gh attestation verify <file> --repo <source.repo> --format json`, with no
- * signer flag — against all 18 listings and it FAILED on 12 of them, on
- * attestations that are perfectly good: gh derives its SAN matcher from
- * `--repo`, and the SAN is the REUSABLE workflow's URI, so only the six ids
- * released out of `mihailinl/AstraPlugins` itself match. What it says when it
- * refuses is `Error: verifying with issuer "sigstore.dev"` — exit 1, nothing
- * on stdout, and not one word about which check refused. A genuinely missing
- * attestation says `HTTP 404: Not Found (…/attestations/sha256:…)`. **The two
- * differ in the message and never in the exit code**, so this function
- * classifies on the text and never on the status, and the flags below are the
- * flags the survey verified all 18 pass under.
+ * **The attestation is a badge, not a condition** (step R4, contract 7.0.0).
+ * No attestation at all — a 404 — is an answer, not a finding: the release was
+ * uploaded by its author, and it is accepted (`attested: false`). An
+ * attestation that IS there is verified, and one that fails, names another
+ * repository, covers other bytes or another tag refuses, because an author who
+ * attached one meant it to be checked. `E_ATTESTATION_MISSING` stays in the
+ * vocabulary (the token file embeds it) and is no longer raised.
  *
- * @param {{file: string, repo: string, signerWorkflow: string, allowlist: string[],
- *          artifactSha256: string, tag?: string|null,
+ * gh classifies on the text and never on the exit code: a 404 and a policy
+ * refusal both exit 1, and `classifyGhFailure` reads which one it was.
+ *
+ * @param {{file: string, repo: string, artifactSha256: string, tag?: string|null,
  *          runner?: (args: string[]) => Promise<{stdout: string}>}} opts
- * @returns {Promise<{findings: {level: string, code: string, message: string}[], facts: object|null}>}
+ * @returns {Promise<{findings: {level: string, code: string, message: string}[], facts: object|null, attested: boolean}>}
  */
 export async function verifyAttestation(opts) {
-  const { file, repo, signerWorkflow, allowlist, artifactSha256 } = opts;
+  const { file, repo, artifactSha256 } = opts;
   const tag = opts.tag ?? null;
   const findings = [];
   const run = opts.runner ?? (async (args) =>
     // `gh` is given an argument array, never a shell string: the repository and
-    // the tag come from an issue form, and a bot that interpolates a stranger's
+    // the tag come from a stranger, and a bot that interpolates a stranger's
     // text into a shell is a bot with a command-injection hole in its most
     // security-critical step.
     execFileAsync("gh", args, { maxBuffer: 16 * 1024 * 1024, timeout: 120_000 }));
@@ -331,7 +358,7 @@ export async function verifyAttestation(opts) {
   const args = [
     "attestation", "verify", file,
     "--repo", repo,
-    "--signer-workflow", signerWorkflow,
+    "--cert-identity-regex", ANY_GITHUB_WORKFLOW,
     "--format", "json",
   ];
 
@@ -341,46 +368,28 @@ export async function verifyAttestation(opts) {
     parsed = JSON.parse(stdout);
   } catch (e) {
     const text = `${e.stderr ?? ""}${e.message ?? ""}`;
-    const { missing, policyRefusal, unavailable } = classifyGhFailure(e, [file, repo, signerWorkflow]);
-    // "no attestations found" is a different answer from "the attestation is
-    // wrong", and an author fixes them differently.
-    //
-    // The 404 is the only thing that means "there is no attestation", and it
-    // is matched on the text because the exit code says 1 either way. gh's
-    // policy refusal — `verifying with issuer "sigstore.dev"` — is deliberately
-    // NOT in this pattern: it means the flags and the certificate disagree,
-    // which is the registry's bug or the author's workflow, never "no
-    // attestation exists". Telling an author to add an attestation they
-    // already have is the failure B-T1.2's first pass made, on 12 of 18.
-    //
-    // "The verifier could not start" is not "the bytes are wrong", and telling
-    // an author the second when the first happened sends them to rebuild a
-    // release that was never broken. Seen in the wild: `gh` failed with
-    // "public good verifier is not available (initialization…)" — it could not
-    // fetch Sigstore's trust root — and the same bundle verified from another
-    // machine, unchanged, minutes later.
-    //
-    // Still blocking here, because an unverified artifact must not be listed.
-    // What changes is what it says and who it points at: retry, not rebuild.
-    //
-    // The three-way reading itself lives in `classifyVerifyFailure` above,
-    // because `bot/baseline.mjs` needs the same one and had a bare `catch`.
+    const { missing, policyRefusal, unavailable } = classifyGhFailure(e, [file, repo]);
+    // The 404 is the only thing that means "there is no attestation": an
+    // upload by hand, or a build that attested nothing. Accepted.
+    if (missing) return { findings, facts: null, attested: false };
+    // "The verifier could not start" is not "the bytes are wrong": a wait
+    // (FLOW-72), never a refusal. Anything else gh judged is a refusal.
     const first = text.trim().split("\n")[0] || "failed";
+    // gh holds the certificate's source repository to `--repo` and says so by
+    // the field's name when it refuses: that one refusal is TRUST-23's, built
+    // in another repository, and says so with its own code.
+    const otherRepo = policyRefusal && /SourceRepository(?:Owner)?URI/i.test(String(e?.stderr ?? ""));
     findings.push({
       level: "error",
-      code: missing
-        ? "E_ATTESTATION_MISSING"
-        : unavailable
-          ? "E_ATTESTATION_UNCHECKED"
-          : "E_ATTESTATION_INVALID",
+      code: unavailable ? "E_ATTESTATION_UNCHECKED" : otherRepo ? "E_ATTESTATION_REPO_MISMATCH" : "E_ATTESTATION_INVALID",
       message:
-        `gh attestation verify --repo ${repo} --signer-workflow ${signerWorkflow}: ${first}` +
-        (policyRefusal && !missing
+        `gh attestation verify --repo ${repo}: ${first}` +
+        (policyRefusal
           ? ". gh refuses with that one line whenever its verification policy and the certificate " +
-            "disagree, and names no check; it is NOT a missing attestation (the 404 is)."
+            "disagree, and names no check; the usual cause is a build in another repository."
           : ""),
     });
-    return { findings, facts: null };
+    return { findings, facts: null, attested: true };
   }
 
   const facts = extractSignerFacts(parsed, artifactSha256);
@@ -413,27 +422,12 @@ export async function verifyAttestation(opts) {
     }
   }
 
-  // ID-28's rows, from the certificate: presence of all ten, plus .9, .11,
-  // .14 and .20. `.10` is the next branch (only this function knows the
-  // allowlist) and `.13` is compared with the Release at ingest step 10 (only
-  // that function has the Release). `.15`, `.17` and `.12`'s name are read
-  // here and compared from R3.
-  findings.push(...checkCertificateRows({ fields: facts.fields, tag, signerWorkflow }));
+  // ID-28's rows, from the certificate: presence of all ten and `.14`, the
+  // tag. Since R4 no row holds the build to a workflow, a runner or an event
+  // (`checkCertificateRows`). `.13` is compared with the Release at ingest
+  // (only that function has the Release); `.15`, `.17` and `.12`'s name are
+  // read here and compared there.
+  findings.push(...checkCertificateRows({ fields: facts.fields, tag }));
 
-  // The pin that makes the rest mean something. Its ABSENCE is reported by the
-  // row check above, which states every missing field in one finding; this
-  // branch is about a signer commit that is present and not allowed.
-  if (facts.signerDigest && !allowlist.includes(facts.signerDigest)) {
-    findings.push({
-      level: "error",
-      code: "E_WORKFLOW_NOT_ALLOWED",
-      message:
-        `the build was signed by ${facts.signerUri ?? "an unnamed workflow"} at commit ` +
-        `${facts.signerDigest}, which is not in the root-signed allowlist ` +
-        `(${allowlist.length} entr${allowlist.length === 1 ? "y" : "ies"}). Pin the reusable ` +
-        "workflow by commit SHA rather than by tag.",
-    });
-  }
-
-  return { findings, facts };
+  return { findings, facts, attested: true };
 }

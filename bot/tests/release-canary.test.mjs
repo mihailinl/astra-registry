@@ -174,12 +174,14 @@ test("a healthy week is green: one release per allowlisted SHA, every bundle ver
     assert.equal(c.bundles, 2, `${c.tag}: both bundles verified`);
     assert.equal(c.binding, "one", `${c.tag}: the owner file's line parsed`);
   }
-  // `gh` was asked with the canary repository and the reusable workflow, once
+  // `gh` was asked with the canary repository and any GitHub workflow, once
   // per bundle, and never for SHA256SUMS.txt or the .sigstore.jsonl.
   assert.equal(w.calls.gh.length, SHAS.length * 2);
   for (const args of w.calls.gh) {
     assert.equal(args[args.indexOf("--repo") + 1], CANARY.repo);
-    assert.equal(args[args.indexOf("--signer-workflow") + 1], SIGNER_WORKFLOW);
+    // Step R4: no workflow is pinned on the gh call; any GitHub workflow.
+    assert.ok(!args.includes("--signer-workflow"), args.join(" "));
+    assert.equal(args[args.indexOf("--cert-identity-regex") + 1], "^https://github\\.com/");
     assert.match(path.basename(args[2]), /\.astraplugin$/);
   }
   // ID-22: at the ATTESTED commit (.13), by the certificate's repository id
@@ -194,14 +196,17 @@ test("a healthy week is green: one release per allowlisted SHA, every bundle ver
 
 // ── BOT-88's three fixtures ────────────────────────────────────────────────
 
-// Watched failing: with `runCanary` dropping the error findings
-// `verifyAttestation` returns (the `for` over `verified.findings` made to
-// push nothing), this is green-by-omission for E_WORKFLOW_NOT_ALLOWED and red.
-test("BOT-88: a release whose .10 is not allowlisted fails, E_WORKFLOW_NOT_ALLOWED", async () => {
+// Watched failing: with the `.10 === sha` comparison deleted from
+// `verifyBundle`, this is green. It used to expect E_WORKFLOW_NOT_ALLOWED from
+// `verifyAttestation`; since R4a (owner, 2026-12-20) ingest holds `.10` to no
+// allowlist, so the canary's own comparison is the only thing that sees a
+// release built through a commit it was not filed under.
+test("BOT-88: a release whose .10 is not allowlisted fails, RELEASE_CANARY_WRONG_SIGNER and no retired code", async () => {
   const [a] = SHAS;
   const report = await run(world({ cert: { [a]: { signerDigest: "f".repeat(40), signerUri: `https://github.com/${SIGNER_WORKFLOW}@${"f".repeat(40)}` } } }));
   assert.equal(report.status, "red");
-  assert.ok(findingsFor(report, a).some((f) => f.code === "E_WORKFLOW_NOT_ALLOWED"), JSON.stringify(report.findings));
+  assert.ok(findingsFor(report, a).some((f) => f.code === "RELEASE_CANARY_WRONG_SIGNER"), JSON.stringify(report.findings));
+  assert.ok(!findingsFor(report, a).some((f) => f.code === "E_WORKFLOW_NOT_ALLOWED"), "E_WORKFLOW_NOT_ALLOWED is retired; nothing emits it");
   const v = verdictOf(report, null);
   assert.ok(v.hexes.includes(a), "the alarm names the allowlisted commit whose canary failed");
 });
@@ -383,6 +388,26 @@ test("a verifier that could not run is red, E_ATTESTATION_UNCHECKED, and not an 
   const report = await run(world({ cert: { [a]: { fail: "public good verifier is not available (initialization failed)" } } }));
   assert.equal(report.status, "red");
   assert.ok(findingsFor(report, a).every((f) => f.code === "E_ATTESTATION_UNCHECKED"), JSON.stringify(report.findings));
+});
+
+// Step R4: the canary does not fail on a release built through a workflow
+// other than plugin-release.yml; `.10` against the commit it is filed under
+// is the canary's own question. Watched failing: with `--signer-workflow`
+// passed again by `verifyAttestation`, this week is red E_ATTESTATION_INVALID.
+test("R4: a canary release built through another workflow is not refused for its workflow's path", async () => {
+  const [a] = SHAS;
+  const report = await run(world({ cert: { [a]: { signerUri: `https://github.com/${CANARY.repo}/.github/workflows/other.yml@${a}` } } }));
+  assert.deepEqual(findingsFor(report, a), [], JSON.stringify(report.findings));
+});
+
+// Ingest accepts a release with no attestation since R4, so
+// `verifyAttestation` answers a 404 with no finding; the canary's release is
+// built to attest, and an absent attestation stays red there.
+test("R4: a canary release with no attestation is red, E_ATTESTATION_MISSING", async () => {
+  const [a] = SHAS;
+  const report = await run(world({ cert: { [a]: { fail: "HTTP 404: Not Found (no attestations found)" } } }));
+  assert.equal(report.status, "red");
+  assert.ok(findingsFor(report, a).length > 0 && findingsFor(report, a).every((f) => f.code === "E_ATTESTATION_MISSING"), JSON.stringify(report.findings));
 });
 
 test("an asset URL outside the canary's own release is refused before it is downloaded, E_ASSET_URL_FOREIGN", async () => {

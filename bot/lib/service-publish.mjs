@@ -36,7 +36,6 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { recordsOnMain, submissionKey, trailerLine, writeDecisionRecord } from "./decisions.mjs";
-import { OPERATOR_WINDOW_HOURS } from "./service-decide.mjs";
 import { recordAgreement, resultBody } from "./service-results.mjs";
 import { stableStringify } from "../../tools/lib/canonical.mjs";
 import { cleanEnv } from "../../tools/lib/git-env.mjs";
@@ -73,7 +72,7 @@ export function alertProblems(doc) {
   if (!RUN_RE.test(String(doc.run))) p.push("run");
   // 6.7.0: optional, because a record from before carries neither; the gate
   // reads a record carrying one and not the other as an alert about other
-  // bytes (`operatorWindow`), which errs toward a new alert.
+  // bytes (`alertName`), which errs toward a new alert.
   if ("digest" in doc && !/^[0-9a-f]{64}$/.test(String(doc.digest))) p.push("digest");
   if ("held_decision_id" in doc && !/^[0-9a-f]{32}$/.test(String(doc.held_decision_id))) p.push("held_decision_id");
   if ("token_hash" in doc && !/^[0-9a-f]{16}$/.test(String(doc.token_hash))) p.push("token_hash");
@@ -214,13 +213,13 @@ export function composePublication({ plans, root, listingsDir, reportsDir, deliv
       else if (!landed.record) landed.heldBack = "record_unreadable";
     }
 
-    if ((plan.kind === "wait" || (plan.kind === "state" && plan.state === "published")) && plan.alert && isTime(deliveredAt)) {
+    if (plan.kind === "state" && plan.state === "published" && plan.alert && isTime(deliveredAt)) {
       // TRUST-14: the alert went out in this run and the channel reported
-      // delivery, so the record TRUST-32's window counts from lands in this
-      // run's commit (BOT-73). Since contract 6.32.0 (no window) a published
-      // change of hands carries its alert too, and the record is what the
-      // deny and revert buttons are read against; without a reported delivery
-      // the release still publishes and no record is written.
+      // delivery, so its record lands in this run's commit (BOT-73). A
+      // published change of hands carries its alert (no window since 6.32.0,
+      // none for any code since 7.0.0's R5, so no wait carries one), and the
+      // record is what the deny and revert buttons are read against; without
+      // a reported delivery the release still publishes and no record is written.
       const doc = {
         schema: ALERT_SCHEMA,
         fingerprint: plan.alert.fingerprint,
@@ -351,7 +350,7 @@ async function main(argv) {
         if (fs.statSync(path.join(dir, f)).isFile()) console.log(`${path.basename(dir)}  ${f}`);
       }
     }
-    console.log(`composed ${pending.length} result(s) in ${reports.length} report(s); operator window ${OPERATOR_WINDOW_HOURS} h`);
+    console.log(`composed ${pending.length} result(s) in ${reports.length} report(s)`);
     return 0;
   }
   if (args.mode === "finalize") {

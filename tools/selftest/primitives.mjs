@@ -58,6 +58,21 @@ const SCHEMA_ABSENCES = {
       "is why `schema/` is not a directory entry: the token file is generated from this contract, so a directory " +
       "entry would make every contract version a shadow transition\"",
   },
+  // Contract 7.0.0 (OD-36 (c), registry step RA) retired both records: there is
+  // no binding deadline, and MIG-13's notices went with it. The schemas stay
+  // only while the token file names them.
+  "schema/deadline-v1.json": {
+    loaded:
+      "retired by contract 7.0.0: no binding deadline is committed and nothing judges one. The schema stays only " +
+      "because schema/contract-tokens-v1.json, generated from the contract, still names it with a `schema_path`; it " +
+      "goes when the token file is regenerated from a contract whose B.4 drops it",
+  },
+  "schema/migration-notice-v1.json": {
+    loaded:
+      "retired by contract 7.0.0 with MIG-13: no marker is written and no bot run judges one. The two markers sent " +
+      "stay on main as records, and tools/cutover-preflight.mjs reads this schema from the ref it judges. It stays " +
+      "while schema/contract-tokens-v1.json names it with a `schema_path`",
+  },
 };
 
 /**
@@ -80,7 +95,6 @@ const SCHEMA_LOADERS = [
   ["tools/lib/sources.mjs", "loadSchemas"],
   ["bot/lib/holds.mjs", "holdSchema"],
   ["bot/lib/holds.mjs", "holdRecordSchema"],
-  ["bot/lib/listing-state.mjs", "deadlineSchema"],
   ["bot/lib/listing-state.mjs", "cutoverSchema"],
   ["bot/moderation-run.mjs", "workSchema"],
   ["bot/moderation-run.mjs", "workSchemaV2"],

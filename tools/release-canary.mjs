@@ -15,9 +15,10 @@
 //
 // For every allowlisted commit it takes the newest canary Release built
 // through it, downloads and hashes each bundle, runs `gh attestation verify`
-// through the SAME `verifyAttestation` ingest uses — ID-28's ten fields, `.10`
-// against the root-signed allowlist, the subject digest, `.12` — and then asks
-// what only the canary can ask:
+// through the SAME `verifyAttestation` ingest uses — ID-28's ten fields, the
+// subject digest, `.12` — and then asks what only the canary can ask (since
+// R4a, 2026-12-20, ingest no longer holds `.10` to the allowlist at all, so the
+// first comparison below is the only place `.10` meets a commit):
 //
 //   * `.10` is THIS commit, not merely an allowlisted one. A caller whose pin
 //     moved to the other allowlisted commit builds a perfectly valid release
@@ -55,7 +56,7 @@
 // made the same move for the same reason, contract 2.5.0), outside the set,
 // and it IMPORTS every rule it must not hold a second copy of: the allowlist
 // loader, `verifyAttestation`, `checkBundlesAgree`, `readBindingLine`, the
-// asset download and the signer-workflow path.
+// asset download and the release workflow's path.
 //
 // ── the credential ─────────────────────────────────────────────────────────
 //
@@ -94,7 +95,13 @@ export const CANARY = Object.freeze({
   repository_owner_id: "193032699",
 });
 
-/** The reusable workflow every canary caller pins, the same path ingest verifies against. */
+/**
+ * The reusable workflow every canary caller pins: the canary's subject. Since
+ * step R4 ingest holds no build to it, and `verifyAttestation` asks gh for any
+ * GitHub workflow, so a canary release built through another workflow is not
+ * refused for that; `.10` against the commit it is filed under
+ * (`RELEASE_CANARY_WRONG_SIGNER`) is what says whether it built through this one.
+ */
 export const SIGNER_WORKFLOW = DEFAULT_SIGNER_WORKFLOW;
 
 /**
@@ -253,7 +260,7 @@ const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
  * One bundle: download, hash, verify, and the canary's own comparisons.
  * Returns its findings and, when the certificate was read, its fields.
  */
-async function verifyBundle({ sha, release, tagCommit, asset, allowlist, deps, dir }) {
+async function verifyBundle({ sha, release, tagCommit, asset, deps, dir }) {
   const out = [];
   const where = asset.name;
   const prefix = `https://github.com/${CANARY.repo}/releases/download/${release.tag_name}/`;
@@ -274,14 +281,19 @@ async function verifyBundle({ sha, release, tagCommit, asset, allowlist, deps, d
   const verified = await verifyAttestation({
     file,
     repo: CANARY.repo,
-    signerWorkflow: SIGNER_WORKFLOW,
-    allowlist,
     artifactSha256: sha256(bytes),
     tag: release.tag_name,
     runner: deps.ghRunner,
   });
   for (const f of verified.findings) {
     if (f.level === "error") out.push(finding(sha, f.code, f.message, where));
+  }
+  // Since step R4 ingest accepts a release with no attestation, so
+  // `verifyAttestation` answers a 404 with `attested: false` and no finding.
+  // The canary's release is built through the release workflow precisely to
+  // attest, so here the absence is the red it always was.
+  if (verified.attested === false) {
+    out.push(finding(sha, "E_ATTESTATION_MISSING", `${release.tag_name} carries no build attestation for ${asset.name}`, where));
   }
   const fields = verified.facts?.fields ?? null;
   if (!fields) return { findings: out, fields: null };
@@ -324,7 +336,7 @@ export async function runCanary({ allowlist, releases, tags, now, deps }) {
       const read = [];
       let verifiedCount = 0;
       for (const asset of bundles) {
-        const r = await verifyBundle({ sha, release, tagCommit, asset, allowlist, deps, dir });
+        const r = await verifyBundle({ sha, release, tagCommit, asset, deps, dir });
         findings.push(...r.findings);
         if (r.fields) read.push({ where: asset.name, fields: r.fields });
         if (r.fields && r.findings.length === 0) verifiedCount++;
