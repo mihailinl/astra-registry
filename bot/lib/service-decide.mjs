@@ -563,21 +563,23 @@ export function firstPartyRename({ identity, record, versions = [], records = []
 
 // ── the approval (BOT-26) ───────────────────────────────────────────────────
 
-/** Is the owner file's newest commit the repository owner's own direct commit (ID-63; MIG-10's self path)? */
+/**
+ * Is the owner file's newest commit the repository owner's own direct commit
+ * (ID-63; MIG-10's self path)? Linked to the owner, committed by the owner,
+ * and tied to no pull request. Since contract 6.58.0 no signature is asked:
+ * a commit through GitHub's contents API by the owner or the owner's agent
+ * (author and committer both the owner) is unsigned by nature and binds.
+ */
 function ownFile(ownerFile, ids) {
   // The linked author alone is GitHub's mapping of the git author's EMAIL,
   // which a write collaborator can set to the owner's noreply address, so the
-  // commit must also carry a signature GitHub verified (re-review of #480).
-  // An unsigned owner's first binding is a moderator's, on the site.
+  // committer must be the owner too (re-review of #512, blocker 1). A web-UI
+  // commit (committer web-flow) is a moderator's.
   return Boolean(ownerFile)
     && typeof ownerFile.commit === "string" && /^[0-9a-f]{40}$/.test(ownerFile.commit)
     && ownerFile.pull_request === false
     && isStr(ownerFile.author_id) && ownerFile.author_id === ids?.repository_owner_id
-    // GitHub verifies the COMMITTER's signature, never the author's (re-review
-    // of #512, blocker 1): the signer must be the owner too. A web-UI commit
-    // (committer web-flow) is a moderator's.
-    && isStr(ownerFile.committer_id) && ownerFile.committer_id === ids?.repository_owner_id
-    && ownerFile.verified === true;
+    && isStr(ownerFile.committer_id) && ownerFile.committer_id === ids?.repository_owner_id;
 }
 
 /**
@@ -587,10 +589,10 @@ function ownFile(ownerFile, ids) {
  * is in the binding's history: the run's original actor is read and first
  * party (and its triggering actor, when read, too), and every commit of the
  * owner file (`owner_file.history`, which verify reads only for a first-party
- * owner) carries a signature GitHub verified, from a first-party COMMITTER (the
- * signer; the author link alone is an e-mail mapping), is linked to a first-party id and is
- * tied to no pull request (ID-63: a stranger's merged pull request can carry
- * a token the stranger minted). Never by login: `knice`
+ * owner) is from a first-party COMMITTER (the author link alone is an e-mail
+ * mapping), is linked to a first-party id and is tied to no pull request
+ * (ID-63: a stranger's merged pull request can carry a token the stranger
+ * minted). No signature is asked (since 6.58.0). Never by login: `knice`
  * (36719) is a stranger's account. Anything unread, or any third party, holds
  * as before.
  */
@@ -603,15 +605,16 @@ export function firstPartyBinding({ ids, actor = null, ownerFile = null, firstPa
   if (!isFirstPartyId(actor?.actor_id, set)) return false;
   if (actor?.triggering_actor_id != null && !isFirstPartyId(actor.triggering_actor_id, set)) return false;
   // EVERY commit of the owner file, not only the newest: a token a stranger
-  // committed before a transfer keeps the hold. Each is signed and verified
-  // (the author link is GitHub's mapping of the commit e-mail, which a write
-  // collaborator can set), linked to a first-party id, and from no pull
-  // request. The newest is ID-63's own read and must head that history.
+  // committed before a transfer keeps the hold. Each is linked to a
+  // first-party id, committed by one (the author link is GitHub's mapping of
+  // the commit e-mail, which a write collaborator can set), and from no pull
+  // request; no signature is asked (6.58.0). The newest is ID-63's own read
+  // and must head that history.
   const history = Array.isArray(ownerFile?.history) ? ownerFile.history : null;
   if (!history || !history.length || history[0]?.commit !== ownerFile?.commit) return false;
   return history.every((c) => typeof c?.commit === "string" && /^[0-9a-f]{40}$/.test(c.commit)
-    && c.verified === true && c.pull_request === false && isFirstPartyId(c.author_id, set)
-    // the signer, not only the linked author (re-review of #512, blocker 1)
+    && c.pull_request === false && isFirstPartyId(c.author_id, set)
+    // the committer, not only the linked author (re-review of #512, blocker 1)
     && isFirstPartyId(c.committer_id, set));
 }
 

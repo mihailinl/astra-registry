@@ -2960,7 +2960,7 @@ const fbVerified = (over = {}) => {
   const tag = over.tag ?? P.tag;
   const fp = submissionFingerprint({ repo: P.repo, tag, id: P.id, version, commit: P.commit, digests: DIGESTS });
   // The owner file: the owner's own direct commit unless a case says otherwise (ID-63).
-  return verified({ binding: FB_LINE, owner_file: { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: P.oid, verified: true }, version, tag, fingerprint: fp, ...over });
+  return verified({ binding: FB_LINE, owner_file: { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: P.oid }, version, tag, fingerprint: fp, ...over });
 };
 const fbRun = ({ actor = null, version, tag, verdict = "pass", records = [baseline()], alerts = new Map(), denied = new Set(), listingState = { state: "grandfathered" }, windowHours, firstParty, ownerFile } = {}) => decideWith({
   ...(tag ? { lease: { tag } } : {}),
@@ -3017,33 +3017,56 @@ test("6.7.0 (MIG-10): the owner's own first binding, with a live token, publishe
 // to the stranger. ID-63 is that takeover. The self path now needs the owner
 // file's newest commit to be the owner's own direct commit. Watched red: the
 // self path without the owner-file test publishes the stranger's binding.
-test("6.7.0 (MIG-10, ID-63): the owner's build over a stranger's merged owner file is held; the owner's own direct commit clears", () => {
+//
+// Contract 6.58.0: no signature is asked. A plain commit through GitHub's
+// contents API by the owner (author and committer both the owner, GitHub's
+// `verification.reason` `unsigned`, AstraPlugins 469f5b03) binds with no
+// moderator. Watched red: with `ownFile` asking `verified === true` again,
+// the unsigned cases below hold.
+test("6.7.0 (MIG-10, ID-63): the owner's build over a stranger's merged owner file is held; the owner's own direct commit clears, signed or not (6.58.0)", () => {
   const owner = { triggering_actor_id: P.oid, floor_days: 0, privileged: true, basis: "owner" };
-  const run = (ownerFile) => decideWith({
-    verified: fbVerified({ actor: owner, owner_file: ownerFile }),
+  const run = (ownerFile, actor = owner) => decideWith({
+    verified: fbVerified({ actor, owner_file: ownerFile }),
     ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [] }, notice: { kind: "first", status: "pending" } }),
     git: git({ existing: existing(), listingState: { state: "grandfathered" }, records: [baseline()] }),
   });
-  const stranger = run({ commit: "9".repeat(40), pull_request: true, author_id: "700000555", committer_id: "700000555", verified: true });
+  const stranger = run({ commit: "9".repeat(40), pull_request: true, author_id: "700000555", committer_id: "700000555" });
   assert.ok(heldCodesOf(stranger).includes("R_FIRST_BINDING"), "the owner's build over a stranger's merged owner file bound the listing");
   for (const [what, file] of [
-    ["a pull request the owner authored", { commit: "9".repeat(40), pull_request: true, author_id: P.oid, committer_id: P.oid, verified: true }],
-    ["a direct commit by another account", { commit: "9".repeat(40), pull_request: false, author_id: "700000555", committer_id: "700000555", verified: true }],
-    ["a commit GitHub links to no account", { commit: "9".repeat(40), pull_request: false, author_id: null, verified: true }],
+    ["a pull request the owner authored", { commit: "9".repeat(40), pull_request: true, author_id: P.oid, committer_id: P.oid }],
+    ["a direct commit by another account", { commit: "9".repeat(40), pull_request: false, author_id: "700000555", committer_id: "700000555" }],
+    ["a commit GitHub links to no account", { commit: "9".repeat(40), pull_request: false, author_id: null }],
     ["an owner file nobody read", null],
-    ["no commit", { commit: null, pull_request: false, author_id: P.oid, committer_id: P.oid, verified: true }],
-    // Re-review of #480: the owner's noreply e-mail set by a write
-    // collaborator, or a forged patch applied with `git am`: linked to the
-    // owner, unsigned.
-    ["a commit authored as the owner and signed by another account (its committer)", { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: "700000555", verified: true }],
-    ["a web-flow commit authored as the owner", { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: "19864447", verified: true }],
-    ["an unsigned commit linked to the owner by its e-mail", { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: P.oid, verified: false }],
-    ["a commit whose signature GitHub did not answer", { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: P.oid }],
+    ["no commit", { commit: null, pull_request: false, author_id: P.oid, committer_id: P.oid }],
+    // The owner's noreply e-mail set by a write collaborator, or a forged patch
+    // applied with `git am`: linked to the owner as author, committed by
+    // another account (or by GitHub's web editor).
+    ["a commit authored as the owner and committed by another account", { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: "700000555" }],
+    ["a web-flow commit authored as the owner (a web-UI commit is a moderator's)", { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: "19864447" }],
+    ["a commit with no linked committer", { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: null }],
   ]) {
     assert.ok(heldCodesOf(run(file)).includes("R_FIRST_BINDING"), `${what} cleared the first binding`);
   }
-  const own = run({ commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: P.oid, verified: true });
-  assert.equal(own.state, "published", `the owner's own verified direct commit did not clear: ${JSON.stringify(heldCodesOf(own))}`);
+  // 469f5b03's shape: unsigned, direct (no pull request), the owner as both
+  // author and committer, the owner's build.
+  const unsigned = { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: P.oid };
+  const own = run(unsigned);
+  assert.equal(own.state, "published", `the owner's own unsigned direct commit did not clear: ${JSON.stringify(heldCodesOf(own))}`);
+  // A field no reader asks for any more changes nothing: a commit a reader
+  // marked `verified` either way is the same commit.
+  for (const verified of [true, false]) {
+    assert.equal(run({ ...unsigned, verified }).state, "published", `a signature verdict of ${verified} changed the answer`);
+  }
+  // Only the owner's own and an admin's/maintainer's build is exempt: the same
+  // unsigned file with a stranger's build is a moderator's, and so is one with
+  // no attributable build.
+  const admin = run(unsigned, { triggering_actor_id: "700000555", floor_days: 0, privileged: true, basis: "admin" });
+  assert.equal(admin.state, "published", `an admin's build of the owner's unsigned commit was held: ${JSON.stringify(heldCodesOf(admin))}`);
+  const foreign = run(unsigned, { triggering_actor_id: "700000555", floor_days: 0, privileged: false, basis: "not_shown" });
+  assert.ok(heldCodesOf(foreign).includes("R_FIRST_BINDING"), "a stranger's build of the owner's unsigned commit cleared");
+  const member = run(unsigned, { triggering_actor_id: "700000555", floor_days: 0, privileged: true, basis: "org_member" });
+  assert.ok(heldCodesOf(member).includes("R_FIRST_BINDING"), "an organisation member's build of the owner's unsigned commit cleared");
+  assert.ok(heldCodesOf(run(unsigned, null)).includes("R_FIRST_BINDING"), "a build nobody could attribute cleared");
 });
 
 // Contract 6.32.0 (the owner's report §1.14; POLICY §3.2): a first binding
@@ -3051,18 +3074,20 @@ test("6.7.0 (MIG-10, ID-63): the owner's build over a stranger's merged owner fi
 // policy/first-party.json's; `knice` (36719) looks like KNICE and is a
 // stranger. Watched red: with `firstPartyBinding`'s owner-id test removed,
 // 36719 clears; with its actor test removed, a stranger's build clears; with
-// its `verified` or `every` test removed, an unsigned or older stranger's
-// owner-file commit clears; with the call in `firstBindingCleared` removed,
-// no first-party id clears.
+// its `every` test removed, an older stranger's owner-file commit clears; with
+// the call in `firstBindingCleared` removed, no first-party id clears. Since
+// 6.58.0 it asks no signature: an unsigned commit of a first-party account
+// clears (watched red: with `c.verified === true` back, it is held).
 test("6.32.0 (MIG-10): a first binding whose repository owner is a first-party numeric id is not held; 36719 and a stranger in its history are", async () => {
   const { loadFirstParty } = await import("../../tools/lib/first-party.mjs");
   const { firstPartyBinding } = await import("../lib/service-decide.mjs");
   const real = loadFirstParty(REPO);
   assert.deepEqual(real.problems, []);
   assert.deepEqual([...real.ids].sort(), ["114572819", "193032699", "280318216"], "policy/first-party.json is not the verified set");
-  // The owner file's whole history (review of #512, H1): each commit signed,
-  // linked to a first-party id and from no pull request; the newest heads it.
-  const commitOf = (id, over = {}) => ({ commit: "9".repeat(40), pull_request: false, author_id: id, committer_id: id, verified: true, ...over });
+  // The owner file's whole history (review of #512, H1): each commit linked
+  // to a first-party id, committed by one and from no pull request (no
+  // signature is asked since 6.58.0); the newest heads it.
+  const commitOf = (id, over = {}) => ({ commit: "9".repeat(40), pull_request: false, author_id: id, committer_id: id, ...over });
   const ownerFileOf = (id, older = []) => ({ ...commitOf(id), history: [commitOf(id), ...older] });
   const actorOf = (id, over = {}) => ({ actor_id: id, triggering_actor_id: id, floor_days: 0, privileged: false, basis: "not_shown", ...over });
   const cleared = (id, over = {}) => firstBindingCleared({
@@ -3078,11 +3103,12 @@ test("6.32.0 (MIG-10): a first binding whose repository owner is a first-party n
     assert.equal(cleared(id, { actor: null }), null, `${id}: no actor read (no run_id) cleared`);
     assert.equal(cleared(id, { actor: actorOf(id, { actor_id: null }) }), null, `${id}: an unread original actor cleared`);
     assert.equal(cleared(id, { ownerFile: ownerFileOf(stranger) }), null, `${id}: a stranger's owner-file commit cleared`);
-    assert.equal(cleared(id, { ownerFile: { ...ownerFileOf(id), history: [{ ...commitOf(id), verified: false }] } }), null, `${id}: an unsigned owner-file commit cleared`);
+    // 6.58.0: no signature is asked, so a plain API commit of a first-party account is no hold,
+    // whatever a reader once wrote in the old `verified` field.
+    assert.deepEqual(cleared(id, { ownerFile: { ...ownerFileOf(id), history: [{ ...commitOf(id), verified: false }] } }), { by: "first_party" }, `${id}: an unsigned first-party owner-file commit was held`);
     assert.equal(cleared(id, { ownerFile: { ...ownerFileOf(id), history: [{ ...commitOf(id), pull_request: true }] } }), null, `${id}: an owner file from a pull request cleared`);
     // A token a stranger committed before the repository moved to Astra's own account.
     assert.equal(cleared(id, { ownerFile: ownerFileOf(id, [commitOf(stranger, { commit: "8".repeat(40) })]) }), null, `${id}: an older stranger's owner-file commit cleared`);
-    assert.equal(cleared(id, { ownerFile: ownerFileOf(id, [commitOf(id, { commit: "8".repeat(40), verified: false })]) }), null, `${id}: an older unsigned owner-file commit cleared`);
     assert.deepEqual(cleared(id, { ownerFile: ownerFileOf(id, [commitOf(id, { commit: "8".repeat(40) })]) }), { by: "first_party" }, `${id}: an all-first-party history was held`);
     // re-review of #512, blocker 1: GitHub verifies the COMMITTER's signature, so an author link alone proves nothing
     assert.equal(cleared(id, { ownerFile: { ...ownerFileOf(id), history: [{ ...commitOf(id), committer_id: stranger }] } }), null, `${id}: a commit authored as first party and signed by a stranger cleared`);
