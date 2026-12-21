@@ -16,8 +16,16 @@
 //     requested that is older than `stale_minutes` (30). AGE decides, never
 //     status: a healthy running run can report `queued`, and a young queued run
 //     is not a problem.
-//   * SILENT: a scheduled or waker-driven workflow with no successful run for
-//     its bound in tools/run-watchdog-data.mjs.
+//   * SILENT: a scheduled or waker-driven workflow with no live run for its
+//     bound in tools/run-watchdog-data.mjs. A run is live when it succeeded, or
+//     (only for a workflow whose row carries `verdict`) when it failed AFTER
+//     reaching its own verdict: the workflow computed its answer and its last,
+//     deliberate step turned the run red because the answer is red. That
+//     workflow's own alert pages for its answer; paging "silent" as well, every
+//     two minutes, was the bug of 2026-12-20 (Deadline watch ran every day
+//     and ended red on DEADLINE_ROUND3_UNFIT, its last success 490 h before).
+//     A run that failed before its verdict (checkout, setup, a crash in the
+//     verdict step), was cancelled or never started is not live.
 //   * SIGNER GATE HELD: a Signer run (sign.yml) waiting on environment
 //     `publish` for more than `gate_held_minutes` (20). The TRUST-31 gate (the
 //     plugins service's deployment protection rule) approves only a commit
@@ -109,16 +117,106 @@ export function classify(runs, { ghostIds, untriedIds = new Set(), staleMinutes,
 }
 
 /**
- * Which watched workflows have no successful run inside their bound?
+ * Which watched workflows have no live run inside their bound?
  * @param {{workflow: string, max_minutes: number}[]} silence
- * @param {Map<string, string|null>} lastSuccess workflow name -> ISO time of its newest success, or null
+ * @param {Map<string, string|null>} lastAlive workflow name -> ISO time of its newest live run (`lastAlive`), or null
  */
-export function silent(silence, lastSuccess, now) {
+export function silent(silence, lastAlive, now) {
   const out = [];
   for (const w of silence) {
-    const at = lastSuccess.get(w.workflow) ?? null;
+    const at = lastAlive.get(w.workflow) ?? null;
     const minutes = at === null ? null : Math.round((now.getTime() - Date.parse(at)) / MS_MINUTE);
     if (minutes === null || minutes > w.max_minutes) out.push({ workflow: w.workflow, max_minutes: w.max_minutes, minutes, last_success: at });
+  }
+  return out;
+}
+
+// ── a workflow whose own verdict is red is alive ───────────────────────────
+
+/** The newest failed runs of one workflow that are read for a verdict. */
+export const VERDICT_LOOKBACK = 5;
+
+/**
+ * Did this run get to its verdict, and was the verdict red? True only when the
+ * run's jobs show, in job `job`: the job failed, step `step` (the one that
+ * computes the verdict) succeeded, and step `red` (the deliberate "a red
+ * verdict is a red run") is the one that failed. Steps are told apart by their
+ * `name`, as the jobs API states it; a name that is not there, a verdict step
+ * that failed or was skipped (a checkout that failed before it) and a `red`
+ * step that did not fail are all "no".
+ * @param {object[]|null} jobs a run's jobs, as `readJobs` returns them
+ * @param {{job: string, step: string, red: string}} verdict the row's `verdict`
+ */
+export function reachedRedVerdict(jobs, verdict) {
+  const job = (Array.isArray(jobs) ? jobs : []).find((j) => j?.name === verdict.job);
+  if (job?.conclusion !== "failure") return false;
+  const conclusion = (name) => (Array.isArray(job.steps) ? job.steps : []).find((s) => s?.name === name)?.conclusion;
+  return conclusion(verdict.step) === "success" && conclusion(verdict.red) === "failure";
+}
+
+/**
+ * The newest run of each watched workflow that reached its own red verdict,
+ * for the rows that carry `verdict`: workflow name -> `{at, id, url}`. Only a
+ * failed run newer than the workflow's last success and inside its bound is
+ * read (its jobs are one more `gh api` call each, newest first, at most
+ * `VERDICT_LOOKBACK` runs), so a healthy workflow costs one list and no jobs.
+ * A list that cannot be read leaves the workflow with the success-only rule
+ * (so it can only be paged, never hidden) and says so in `notes`.
+ * @param {Map<string, string|null>} lastSuccess from `fetchLastSuccess`
+ * @param {Date} now
+ * @param {Date} [before] a past instant to reconstruct (`--now`); only runs created before it count
+ */
+export function fetchVerdictRuns(repo, silence, lastSuccess, exec, now, before) {
+  const runs = new Map();
+  const notes = [];
+  for (const w of silence) {
+    if (!w.verdict) continue;
+    const success = lastSuccess.get(w.workflow);
+    const floor = Math.max(now.getTime() - w.max_minutes * MS_MINUTE, success ? Date.parse(success) : -Infinity);
+    try {
+      const page = ghJson([`repos/${repo}/actions/workflows/${w.file}/runs?status=failure&per_page=${VERDICT_LOOKBACK}${before ? `&created=<${before.toISOString().slice(0, 19)}Z` : ""}`], { exec });
+      for (const r of page.workflow_runs ?? []) {
+        if (!(Date.parse(r?.updated_at) > floor)) continue;
+        if (!reachedRedVerdict(readJobs(repo, r.id, { exec }), w.verdict)) continue;
+        runs.set(w.workflow, { at: r.updated_at, id: r.id, url: r.html_url });
+        break;
+      }
+    } catch (e) {
+      notes.push(`${w.workflow}: its failed runs could not be read (${String(e?.message ?? e).split("\n")[0].slice(0, 120)}); only a success counts for it`);
+    }
+  }
+  return { runs, notes };
+}
+
+/** When each watched workflow was last live: its last success, or the run that reached its own red verdict when that is newer. */
+export function lastAlive(lastSuccess, verdictRuns) {
+  const out = new Map(lastSuccess);
+  for (const [workflow, v] of verdictRuns) {
+    const success = out.get(workflow);
+    if (success == null || Date.parse(v.at) > Date.parse(success)) out.set(workflow, v.at);
+  }
+  return out;
+}
+
+/**
+ * The watched workflows that are alive and whose own verdict is red: their
+ * newest run inside the bound reached a red verdict and is newer than their
+ * last success. They are named in the summary and are neither silent nor red:
+ * the workflow's own alert pages for its verdict.
+ */
+export function ownVerdictRed(silence, lastSuccess, verdictRuns, now) {
+  const out = [];
+  for (const w of silence) {
+    const v = verdictRuns.get(w.workflow);
+    if (!v) continue;
+    const success = lastSuccess.get(w.workflow) ?? null;
+    if (success !== null && Date.parse(success) >= Date.parse(v.at)) continue;
+    const minutes = Math.round((now.getTime() - Date.parse(v.at)) / MS_MINUTE);
+    if (minutes > w.max_minutes) continue;
+    out.push({
+      workflow: w.workflow, max_minutes: w.max_minutes, minutes, run: v.id, url: v.url,
+      success_minutes: success === null ? null : Math.round((now.getTime() - Date.parse(success)) / MS_MINUTE),
+    });
   }
   return out;
 }
@@ -335,7 +433,7 @@ export function readLostFacts(repo, runId, { exec, now, lostJobMinutes = LOST_JO
 const verdictText = (v) => (v?.ok ? `root_acknowledged ${v.root_acknowledged}${v.verdict ? ` (${v.verdict})` : ""}` : `unreadable (${v?.reason ?? "not read"})`);
 
 /** The verdict as the text of $GITHUB_STEP_SUMMARY. */
-export function render({ stale, ghosts, silentWorkflows, young, staleMinutes, now, held = [], gateHeldMinutes = 20 }) {
+export function render({ stale, ghosts, silentWorkflows, young, staleMinutes, now, held = [], gateHeldMinutes = 20, ownRed = [] }) {
   const red = stale.length > 0 || silentWorkflows.length > 0 || held.length > 0;
   const lines = [`## Run watchdog: ${red ? "RED" : "green"}`, `${now.toISOString()}`, ""];
   if (stale.length === 0) lines.push(`No unfinished run is older than ${staleMinutes} min.`);
@@ -352,11 +450,17 @@ export function render({ stale, ghosts, silentWorkflows, young, staleMinutes, no
     if (lost.length > 0) lines.push("", `${lost.length} of them LOST (a job never got a runner): the watchdog cancels those itself, nothing for a person to do unless the cancel is refused (then the summary of its \`cancel-held\` job says so).`);
   }
   lines.push("");
-  if (silentWorkflows.length === 0) lines.push("Every watched workflow has a successful run inside its bound.");
+  if (silentWorkflows.length === 0) lines.push(ownRed.length === 0 ? "Every watched workflow has a successful run inside its bound." : "No watched workflow is silent: each has a successful run, or a run that reached its own verdict, inside its bound.");
   else {
-    lines.push(`**${silentWorkflows.length} SILENT workflow(s)**, no successful run inside the bound:`, "");
+    lines.push(`**${silentWorkflows.length} SILENT workflow(s)**, no successful run inside the bound (and, for a workflow that has its own verdict, no run that reached it):`, "");
     for (const s of silentWorkflows) {
       lines.push(`- ${s.workflow}: ${s.minutes === null ? "no successful run found" : `last success ${hours(s.minutes)} ago`}, bound ${hours(s.max_minutes)}`);
+    }
+  }
+  if (ownRed.length > 0) {
+    lines.push("", `${ownRed.length} workflow(s) alive, own verdict red (its own alert pages; not silent, not a red watchdog):`, "");
+    for (const o of ownRed) {
+      lines.push(`- ${o.workflow}: a run reached its red verdict ${hours(o.minutes)} ago${o.run ? ` (#${o.run})` : ""}; ${o.success_minutes === null ? "no successful run found" : `last success ${hours(o.success_minutes)} ago`}, bound ${hours(o.max_minutes)} ${o.url ?? ""}`.trimEnd());
     }
   }
   if (held.length > 0) {
@@ -838,8 +942,13 @@ export async function main(argv = process.argv.slice(2), env = process.env, { ex
   const stale = classified.stale.map((r) => (lost.has(r.id) ? { ...r, lost: lost.get(r.id) } : r));
   const ghosts = classified.ghosts.map((g) => (lost.has(g.id) ? { ...g, lost: lost.get(g.id) } : g));
   const young = [...classified.young, ...runs.filter((r) => waiting.includes(r.id)).map((r) => ({ id: r.id, name: r.name, status: r.status }))];
-  const silentWorkflows = silent(data.silence, fetchLastSuccess(repo, data.silence, exec, past), asOf);
-  const result = { stale, ghosts, young, silentWorkflows, held, staleMinutes: data.stale_minutes, gateHeldMinutes: data.gate_held_minutes, now: asOf };
+  // Alive is a success, or (rows with `verdict` only) a run that failed after reaching its own red verdict.
+  const lastSuccess = fetchLastSuccess(repo, data.silence, exec, past);
+  const verdictRuns = fetchVerdictRuns(repo, data.silence, lastSuccess, exec, asOf, past);
+  notes.push(...verdictRuns.notes);
+  const silentWorkflows = silent(data.silence, lastAlive(lastSuccess, verdictRuns.runs), asOf);
+  const ownRed = ownVerdictRed(data.silence, lastSuccess, verdictRuns.runs, asOf);
+  const result = { stale, ghosts, young, silentWorkflows, ownRed, held, staleMinutes: data.stale_minutes, gateHeldMinutes: data.gate_held_minutes, now: asOf };
   let text = render(result);
   if (notes.length > 0) text += `\nNot every run was read: ${notes.join("; ")}.\n`;
   write(text);

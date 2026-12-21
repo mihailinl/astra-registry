@@ -46,7 +46,9 @@ export default {
     { id: 47900138471, workflow: "Plugins ingest", created_at: "2026-12-07T19:20:48Z", cancel_tried: false },
   ],
 
-  // No successful run for max_minutes means the workflow is silent. `crons` is
+  // No live run for max_minutes means the workflow is silent. A run is live when
+  // it succeeded or, for a row that has `verdict`, when it failed AFTER reaching
+  // its own verdict (below). `crons` is
   // what the workflow file schedules; the test fails when a file's cron and this
   // list disagree, and when a bound is under 1.5 x the longest gap the cron
   // leaves, so a cron cannot change without this file being looked at. GitHub
@@ -59,18 +61,37 @@ export default {
   // ones. The first bounds proposed (60 and 90 min, 3 h) were red in ordinary
   // quiet stretches. A HUNG run is caught in 30 minutes by the stale rule, not
   // by these.
+  //
+  // `verdict: { job, step, red }` is for a workflow that computes an alert
+  // verdict and then turns its run red on purpose when the verdict is red
+  // (2026-12-20: Deadline watch ran every day and ended red on a real
+  // DEADLINE_ROUND3_UNFIT, so "no successful run" paged it as silent every two
+  // minutes for 20 days). `job` is the job's id (the test fails when the job
+  // sets a `name:` of its own), `step` the step that computes the verdict, `red`
+  // the deliberate step that fails when the verdict is red; all three are step
+  // names as the file spells them (the test reads them from it). A failed run
+  // is live when `job` failed with `step` succeeded and `red` failed: it
+  // reached its verdict, and the workflow's own alert pages for it. It is then
+  // listed as "alive, own verdict red" and is not silent. A row without
+  // `verdict` keeps the success-only rule, and that is deliberate for the ones
+  // that lack it: Asset check's step `check` swallows its tool's exit code, so
+  // a crash there is a green verdict and a failed run, and must stay silent
+  // after its bound; Publisher re-check has no deliberate red step.
   silence: [
     { workflow: "Plugins ingest", file: "plugins-ingest.yml", max_minutes: 960, crons: ["3-59/10 * * * *"] },
     { workflow: "Plugins moderation", file: "plugins-moderation.yml", max_minutes: 960, crons: ["8-59/10 * * * *"] },
-    { workflow: "Moderation coverage", file: "moderation-coverage.yml", max_minutes: 720, crons: ["*/15 * * * *"] },
+    { workflow: "Moderation coverage", file: "moderation-coverage.yml", max_minutes: 720, crons: ["*/15 * * * *"],
+      verdict: { job: "check", step: "One verdict, and a red one for every rule that did not report", red: "A red canary is a red run" } },
     { workflow: "Signer", file: "sign.yml", max_minutes: 720, crons: ["23 * * * *"] },
-    { workflow: "Detectors", file: "detectors.yml", max_minutes: 720, crons: ["41 * * * *"] },
+    { workflow: "Detectors", file: "detectors.yml", max_minutes: 720, crons: ["41 * * * *"],
+      verdict: { job: "detect", step: "The verdict, even when the step above failed", red: "Detector A over rows 1, 3, 5, 7 and 9" } },
     { workflow: "Served set", file: "served-set.yml", max_minutes: 2160, crons: ["7,22,37,52 * * * *"] },
     { workflow: "Registry index (unsigned check)", file: "build-index.yml", max_minutes: 720, crons: ["23 * * * *"] },
     { workflow: "Asset check", file: "asset-check.yml", max_minutes: 2160, crons: ["23 3 * * *"] },
     { workflow: "publisher re-check", file: "publisher-recheck.yml", max_minutes: 2160, crons: ["41 4 * * *"] },
     { workflow: "Migration baseline", file: "baseline.yml", max_minutes: 2160, crons: ["17 4 * * *"] },
-    { workflow: "Deadline watch", file: "deadline-watch.yml", max_minutes: 2160, crons: ["17 5 * * *"] },
+    { workflow: "Deadline watch", file: "deadline-watch.yml", max_minutes: 2160, crons: ["17 5 * * *"],
+      verdict: { job: "check", step: "The deadline, the markers and the banner, compared", red: "A red watch is a red run" } },
   ],
 
   // Scheduled, and deliberately not bounded.

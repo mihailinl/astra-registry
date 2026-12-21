@@ -21,6 +21,7 @@ import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
   alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, cancelAndConfirm, CANCEL_SETTLE_LONG_MS, CANCEL_SETTLE_MS, ISO_UTC_RE, LOST_JOB_MINUTES, LOST_RELEASE_GRACE_MS, lostDecision, parseLostCandidates, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
   render, runAgeMinutes, silent, UNFINISHED, ghostIdSets,
+  fetchVerdictRuns, lastAlive, ownVerdictRed, reachedRedVerdict, VERDICT_LOOKBACK,
 } from "../../tools/run-watchdog.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
@@ -135,6 +136,282 @@ test("a reconstructed past instant asks for successes created before it", () => 
   fetchLastSuccess("o/r", [{ workflow: "W", file: "w.yml" }], (_g, a) => { seen.push(a[1]); return JSON.stringify({ workflow_runs: [] }); }, new Date("2026-11-08T12:00:00Z"));
   assert.match(seen[0], /created=<2026-11-08T12:00:00Z/);
   assert.equal(fetchUnfinished("o/r", () => JSON.stringify({ total_count: 0, workflow_runs: [] })).runs.length, 0);
+});
+
+// ── a workflow whose own verdict is red is alive (Deadline watch, 2026-12-20) ──
+//
+// Run 50723961531: "Deadline watch: last success 490.8 h ago, bound 36 h". The
+// workflow ran every day, reached its verdict (DEADLINE_ROUND3_UNFIT) and its
+// last step turned the run red on purpose; SILENT counted only successes and
+// paged it every two minutes for twenty days.
+
+const DEADLINE = data.silence.find((w) => w.workflow === "Deadline watch");
+const COVERAGE = data.silence.find((w) => w.workflow === "Moderation coverage");
+const stepList = (...pairs) => pairs.map(([name, conclusion], i) => ({ number: i + 1, name, conclusion }));
+const SETUP = [["Set up job", "success"], ["Run actions/checkout@v4", "success"], ["Run actions/setup-node@v4", "success"]];
+/** The jobs of Deadline watch run 50615812675 as the API listed them: `check` red at the deliberate step. */
+const redVerdictJobs = () => [
+  { name: "alert-state", conclusion: "success", steps: stepList(...SETUP) },
+  { name: "check", conclusion: "failure", steps: stepList(...SETUP, [DEADLINE.verdict.step, "success"], [DEADLINE.verdict.red, "failure"], ["Complete job", "success"]) },
+  { name: "alert", conclusion: "success", steps: stepList(...SETUP) },
+];
+/** `check` failed before its verdict: the checkout died, the verdict step never ran. */
+const checkoutFailedJobs = () => [
+  { name: "check", conclusion: "failure", steps: stepList(["Set up job", "success"], ["Run actions/checkout@v4", "failure"], ["Run actions/setup-node@v4", "skipped"], [DEADLINE.verdict.step, "skipped"], [DEADLINE.verdict.red, "skipped"]) },
+  { name: "alert", conclusion: "success", steps: stepList(...SETUP) },
+];
+
+test("reachedRedVerdict: the verdict step succeeded and the deliberate step failed, and nothing else is enough", () => {
+  assert.equal(reachedRedVerdict(redVerdictJobs(), DEADLINE.verdict), true, "50615812675's shape");
+  assert.equal(reachedRedVerdict(checkoutFailedJobs(), DEADLINE.verdict), false, "failed before its verdict");
+  const step = (name, conclusion) => [{ name: "check", conclusion: "failure", steps: stepList(...SETUP, [DEADLINE.verdict.step, name === "verdict" ? conclusion : "success"], [DEADLINE.verdict.red, name === "red" ? conclusion : "failure"]) }];
+  assert.equal(reachedRedVerdict(step("verdict", "failure"), DEADLINE.verdict), false, "a crash in the verdict step");
+  assert.equal(reachedRedVerdict(step("verdict", "cancelled"), DEADLINE.verdict), false, "cancelled in the verdict step");
+  assert.equal(reachedRedVerdict(step("verdict", "skipped"), DEADLINE.verdict), false);
+  assert.equal(reachedRedVerdict(step("red", "success"), DEADLINE.verdict), false, "a verdict that was not red; the job failed for another reason");
+  assert.equal(reachedRedVerdict(step("red", "skipped"), DEADLINE.verdict), false);
+  assert.equal(reachedRedVerdict([{ ...redVerdictJobs()[1], conclusion: "success" }], DEADLINE.verdict), false, "a job that did not fail");
+  assert.equal(reachedRedVerdict([{ ...redVerdictJobs()[1], name: "other" }], DEADLINE.verdict), false, "another job's steps do not count");
+  assert.equal(reachedRedVerdict(redVerdictJobs(), { ...DEADLINE.verdict, step: "A step that is not there" }), false);
+  assert.equal(reachedRedVerdict(redVerdictJobs(), { ...DEADLINE.verdict, red: "A step that is not there" }), false);
+  assert.equal(reachedRedVerdict(null, DEADLINE.verdict), false, "jobs that could not be read");
+  assert.equal(reachedRedVerdict([{ name: "check", conclusion: "failure" }], DEADLINE.verdict), false, "a job without steps");
+});
+
+test("alive: a red verdict inside the bound is not silent, a failure before the verdict is, no run is, a success is unchanged", () => {
+  const silence = [DEADLINE, { workflow: "Signer", file: "sign.yml", max_minutes: 720 }];
+  const verdictRun = (min) => ({ at: ago(min), id: 77, url: "https://github.com/x/y/actions/runs/77" });
+  // red verdict 10 min ago, last success 490 h ago
+  const success = new Map([["Deadline watch", ago(490 * 60)], ["Signer", ago(5)]]);
+  const alive = lastAlive(success, new Map([["Deadline watch", verdictRun(10)]]));
+  assert.deepEqual(silent(silence, alive, NOW), [], "alive: its newest run reached its verdict");
+  assert.deepEqual(ownVerdictRed(silence, success, new Map([["Deadline watch", verdictRun(10)]]), NOW).map((o) => [o.workflow, o.minutes, o.run]), [["Deadline watch", 10, 77]]);
+  // the same, never a success at all
+  const never = new Map([["Deadline watch", null], ["Signer", ago(5)]]);
+  assert.deepEqual(silent(silence, lastAlive(never, new Map([["Deadline watch", verdictRun(10)]])), NOW), []);
+  assert.equal(ownVerdictRed(silence, never, new Map([["Deadline watch", verdictRun(10)]]), NOW)[0].success_minutes, null);
+  // a failure before the verdict leaves no verdict run: still silent, and not "own verdict red"
+  assert.deepEqual(silent(silence, lastAlive(success, new Map()), NOW).map((s) => s.workflow), ["Deadline watch"]);
+  assert.deepEqual(ownVerdictRed(silence, success, new Map(), NOW), []);
+  // no run at all
+  assert.deepEqual(silent(silence, lastAlive(never, new Map()), NOW).map((s) => [s.workflow, s.minutes]), [["Deadline watch", null]]);
+  // a success is unchanged: inside the bound it is alive and is not "own verdict red"; a success newer than the red verdict wins
+  const fresh = new Map([["Deadline watch", ago(60)], ["Signer", ago(5)]]);
+  assert.deepEqual(silent(silence, lastAlive(fresh, new Map()), NOW), []);
+  assert.deepEqual(ownVerdictRed(silence, fresh, new Map([["Deadline watch", verdictRun(120)]]), NOW), [], "the success is newer than the red run");
+  assert.deepEqual(silent(silence, lastAlive(fresh, new Map([["Deadline watch", verdictRun(120)]])), NOW), []);
+  assert.deepEqual(lastAlive(fresh, new Map([["Deadline watch", verdictRun(120)]])).get("Deadline watch"), ago(60), "the newer of the two");
+  // a red verdict older than the bound is not alive
+  const old = new Map([["Deadline watch", verdictRun(37 * 60)]]);
+  assert.deepEqual(silent(silence, lastAlive(success, old), NOW).map((s) => s.workflow), ["Deadline watch"]);
+  assert.deepEqual(ownVerdictRed(silence, success, old, NOW), []);
+});
+
+test("render: a workflow alive with its own verdict red is listed apart, is not SILENT and does not turn the watchdog red", () => {
+  const ownRed = [{ workflow: "Deadline watch", minutes: 10, max_minutes: 2160, run: 77, url: "https://github.com/x/y/actions/runs/77", success_minutes: 29448 }];
+  const text = render({ stale: [], ghosts: [], young: [], silentWorkflows: [], ownRed, staleMinutes: 30, now: NOW });
+  assert.match(text, /Run watchdog: green/);
+  assert.doesNotMatch(text, /SILENT/);
+  assert.match(text, /No watched workflow is silent/);
+  assert.match(text, /1 workflow\(s\) alive, own verdict red \(its own alert pages/);
+  assert.match(text, /- Deadline watch: a run reached its red verdict 10 min ago \(#77\); last success 490.8 h ago, bound 36 h https:\/\/github.com\/x\/y\/actions\/runs\/77/);
+  assert.equal(exitCode({ stale: [], silentWorkflows: [], held: [], ownRed }), 0);
+  assert.deepEqual(alarmCodes({ stale: [], silentWorkflows: [], held: [], ownRed }), [], "no A_WORKFLOW_SILENT");
+  // beside a real silence, both are said
+  const both = render({ stale: [], ghosts: [], young: [], silentWorkflows: [{ workflow: "Signer", minutes: 800, max_minutes: 720 }], ownRed, staleMinutes: 30, now: NOW });
+  assert.match(both, /1 SILENT workflow\(s\)/);
+  assert.match(both, /alive, own verdict red/);
+  assert.match(both, /Run watchdog: RED/);
+  // with none, the text is what it was
+  assert.match(render({ stale: [], ghosts: [], young: [], silentWorkflows: [], staleMinutes: 30, now: NOW }), /Every watched workflow has a successful run inside its bound\./);
+});
+
+/**
+ * A fake gh for `main`: every watched workflow's last success is five minutes old
+ * except the files in `successes` (an ISO time, or null for none); `failures` is
+ * the failed runs by workflow file (newest first); `jobs` the jobs by run id.
+ */
+function verdictWorld({ successes = {}, failures = {}, jobs = {}, failuresFail = [], jobsFail = [] } = {}) {
+  const w = { calls: [] };
+  w.exec = (_gh, args) => {
+    const url = args[1];
+    w.calls.push(url);
+    let m = /\/actions\/workflows\/([a-z-]+\.yml)\/runs\?status=success&/.exec(url);
+    if (m) {
+      const at = m[1] in successes ? successes[m[1]] : ago(5);
+      return JSON.stringify({ total_count: at ? 1 : 0, workflow_runs: at ? [{ updated_at: at }] : [] });
+    }
+    m = /\/actions\/workflows\/([a-z-]+\.yml)\/runs\?status=failure&per_page=(\d+)/.exec(url);
+    if (m) {
+      if (failuresFail.includes(m[1])) throw new Error("HTTP 502");
+      return JSON.stringify({ total_count: (failures[m[1]] ?? []).length, workflow_runs: (failures[m[1]] ?? []).slice(0, Number(m[2])) });
+    }
+    m = /\/actions\/runs\/([0-9]+)\/jobs\?per_page=100$/.exec(url);
+    if (m) {
+      if (jobsFail.includes(Number(m[1]))) throw new Error("HTTP 502");
+      return JSON.stringify({ total_count: (jobs[m[1]] ?? []).length, jobs: jobs[m[1]] ?? [] });
+    }
+    return JSON.stringify({ total_count: 0, workflow_runs: [] });
+  };
+  return w;
+}
+
+async function runVerdictWatch(w) {
+  const dir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? "/tmp", "wd-verdict-"));
+  const output = path.join(dir, "out.txt");
+  let printed = "";
+  const code = await main([], { GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r" }, { exec: w.exec, now: NOW, write: (t) => { printed += t; }, clock: () => NOW });
+  const out = Object.fromEntries(fs.readFileSync(output, "utf8").trim().split("\n").map((l) => l.split(/=(.*)/s).slice(0, 2)));
+  return { code, out, text: printed };
+}
+
+const failedRun = (id, min, over = {}) => ({ id, name: "Deadline watch", status: "completed", conclusion: "failure", event: "schedule", created_at: ago(min + 1), updated_at: ago(min), html_url: `https://github.com/o/r/actions/runs/${id}`, ...over });
+
+test("main: Deadline watch as it was on 2026-12-20 (red verdict daily, last success 490 h ago) is green and says so", async () => {
+  const w = verdictWorld({
+    successes: { "deadline-watch.yml": ago(490.8 * 60) },
+    failures: { "deadline-watch.yml": [failedRun(50615812675, 10)] },
+    jobs: { 50615812675: redVerdictJobs() },
+  });
+  const { code, out, text } = await runVerdictWatch(w);
+  assert.equal(code, 0);
+  assert.equal(out.status, "green");
+  assert.equal(out.codes, "", "no A_WORKFLOW_SILENT");
+  assert.doesNotMatch(text, /SILENT/);
+  assert.match(text, /Run watchdog: green/);
+  assert.match(text, /1 workflow\(s\) alive, own verdict red/);
+  assert.match(text, /- Deadline watch: a run reached its red verdict 10 min ago \(#50615812675\); last success 490\.8 h ago, bound 36 h/);
+  assert.ok(w.calls.every((u) => u.startsWith("repos/o/r/")));
+});
+
+test("main: Deadline watch whose newest failure died before its verdict is SILENT, as it always was", async () => {
+  const w = verdictWorld({
+    successes: { "deadline-watch.yml": ago(490.8 * 60) },
+    failures: { "deadline-watch.yml": [failedRun(101, 10)] },
+    jobs: { 101: checkoutFailedJobs() },
+  });
+  const { code, out, text } = await runVerdictWatch(w);
+  assert.equal(code, 1);
+  assert.equal(out.codes, "A_WORKFLOW_SILENT");
+  assert.match(text, /1 SILENT workflow\(s\)/);
+  assert.match(text, /- Deadline watch: last success 490\.8 h ago, bound 36 h/);
+  assert.doesNotMatch(text, /alive, own verdict red/);
+});
+
+test("main: Deadline watch with no run at all is SILENT; with a success inside its bound it is green and not listed as red", async () => {
+  const none = await runVerdictWatch(verdictWorld({ successes: { "deadline-watch.yml": null } }));
+  assert.equal(none.code, 1);
+  assert.equal(none.out.codes, "A_WORKFLOW_SILENT");
+  assert.match(none.text, /- Deadline watch: no successful run found/);
+  const ok = await runVerdictWatch(verdictWorld({ successes: { "deadline-watch.yml": ago(60) } }));
+  assert.equal(ok.code, 0);
+  assert.equal(ok.out.codes, "");
+  assert.doesNotMatch(ok.text, /alive, own verdict red/);
+});
+
+test("main: a red verdict older than the last success, or than the bound, does not make it alive", async () => {
+  // the failure is older than the success: its jobs are never even read
+  const older = verdictWorld({
+    successes: { "deadline-watch.yml": ago(60) },
+    failures: { "deadline-watch.yml": [failedRun(5, 3 * 60)] },
+    jobs: { 5: redVerdictJobs() },
+  });
+  const r1 = await runVerdictWatch(older);
+  assert.equal(r1.code, 0);
+  assert.ok(!older.calls.some((u) => u.includes("/actions/runs/5/jobs")), "a failure older than the last success is not read");
+  // the red run is older than the bound, and so is the success
+  const stale = verdictWorld({
+    successes: { "deadline-watch.yml": ago(490 * 60) },
+    failures: { "deadline-watch.yml": [failedRun(6, 40 * 60)] },
+    jobs: { 6: redVerdictJobs() },
+  });
+  const r2 = await runVerdictWatch(stale);
+  assert.equal(r2.code, 1);
+  assert.equal(r2.out.codes, "A_WORKFLOW_SILENT");
+  assert.ok(!stale.calls.some((u) => u.includes("/actions/runs/6/jobs")), "a failure older than the bound is not read");
+});
+
+test("main: the first of the newest failures that reached its verdict counts; later ones are not read; only five are looked at", async () => {
+  const runs = [failedRun(11, 5), failedRun(12, 30), failedRun(13, 60)];
+  const w = verdictWorld({
+    successes: { "deadline-watch.yml": ago(490 * 60) },
+    failures: { "deadline-watch.yml": runs },
+    jobs: { 11: checkoutFailedJobs(), 12: redVerdictJobs(), 13: redVerdictJobs() },
+  });
+  const { code, text } = await runVerdictWatch(w);
+  assert.equal(code, 0);
+  assert.match(text, /reached its red verdict 30 min ago \(#12\)/, "run 11 died before its verdict; 12 is the newest that reached it");
+  assert.ok(w.calls.some((u) => u.includes("/actions/runs/11/jobs")) && w.calls.some((u) => u.includes("/actions/runs/12/jobs")));
+  assert.ok(!w.calls.some((u) => u.includes("/actions/runs/13/jobs")), "reading stops at the first");
+  assert.ok(w.calls.some((u) => u.includes(`status=failure&per_page=${VERDICT_LOOKBACK}`)));
+});
+
+test("main: only the rows that carry `verdict` are asked about failures; a row without keeps the success-only rule", async () => {
+  const w = verdictWorld({ failures: { "sign.yml": [failedRun(21, 5)], "asset-check.yml": [failedRun(22, 5)] }, jobs: { 21: redVerdictJobs(), 22: redVerdictJobs() } });
+  await runVerdictWatch(w);
+  const asked = w.calls.filter((u) => u.includes("status=failure")).map((u) => /workflows\/([a-z-]+\.yml)/.exec(u)[1]).sort();
+  assert.deepEqual(asked, data.silence.filter((r) => r.verdict).map((r) => r.file).sort());
+  assert.ok(!data.silence.find((r) => r.file === "asset-check.yml").verdict, "a crash of its tool is a green verdict there: it must stay silent after its bound");
+  const silentAssets = verdictWorld({ successes: { "asset-check.yml": ago(40 * 60) }, failures: { "asset-check.yml": [failedRun(22, 5)] }, jobs: { 22: redVerdictJobs() } });
+  const r = await runVerdictWatch(silentAssets);
+  assert.equal(r.out.codes, "A_WORKFLOW_SILENT", "Asset check, last success 40 h ago, is silent however its failures look");
+});
+
+test("main: failed runs that cannot be read leave the success-only rule, say so, and never hide a silence", async () => {
+  const listFails = verdictWorld({ successes: { "deadline-watch.yml": ago(490 * 60) }, failuresFail: ["deadline-watch.yml"] });
+  const a = await runVerdictWatch(listFails);
+  assert.equal(a.code, 1);
+  assert.equal(a.out.codes, "A_WORKFLOW_SILENT");
+  assert.match(a.text, /Not every run was read: Deadline watch: its failed runs could not be read \(HTTP 502\); only a success counts for it/);
+  const jobsFail = verdictWorld({ successes: { "deadline-watch.yml": ago(490 * 60) }, failures: { "deadline-watch.yml": [failedRun(31, 10)] }, jobsFail: [31] });
+  const b = await runVerdictWatch(jobsFail);
+  assert.equal(b.code, 1, "jobs that cannot be read are no proof of a verdict");
+  assert.equal(b.out.codes, "A_WORKFLOW_SILENT");
+});
+
+test("fetchVerdictRuns: a reconstructed past instant asks for failures created before it, and a row's bound is its floor", () => {
+  const seen = [];
+  const exec = (_g, a) => { seen.push(a[1]); return JSON.stringify({ workflow_runs: [] }); };
+  fetchVerdictRuns("o/r", [DEADLINE], new Map(), exec, NOW, new Date("2026-11-08T12:00:00Z"));
+  assert.match(seen[0], /status=failure&per_page=5&created=<2026-11-08T12:00:00Z/);
+  // a run exactly at the floor (the last success) is not newer
+  const at = ago(60);
+  const exec2 = (_g, a) => (a[1].includes("/jobs") ? JSON.stringify({ total_count: 2, jobs: redVerdictJobs() }) : JSON.stringify({ workflow_runs: [{ id: 9, updated_at: at }] }));
+  assert.equal(fetchVerdictRuns("o/r", [DEADLINE], new Map([["Deadline watch", at]]), exec2, NOW).runs.size, 0);
+  assert.equal(fetchVerdictRuns("o/r", [DEADLINE], new Map([["Deadline watch", ago(61)]]), exec2, NOW).runs.get("Deadline watch").id, 9);
+});
+
+test("every `verdict` row names a job and two steps that the workflow file has, in that job", () => {
+  const rows = data.silence.filter((w) => w.verdict);
+  assert.deepEqual(rows.map((w) => w.workflow).sort(), ["Deadline watch", "Detectors", "Moderation coverage"], "which rows carry one is a decision: see the data file's comment before adding one");
+  for (const w of rows) {
+    const { job, step, red } = w.verdict;
+    assert.ok(job && step && red && step !== red, `${w.workflow}: verdict needs a job, a verdict step and a different deliberate step`);
+    const src = workflowFile(w.file);
+    const block = new RegExp(`^  ${job}:\\n([\\s\\S]*?)(?=^  [A-Za-z0-9_-]+:\\s*(?:#.*)?$|(?![\\s\\S]))`, "m").exec(src);
+    assert.ok(block, `${w.file} has no job ${job}`);
+    assert.doesNotMatch(block[1], /^    name:/m, `${w.file}: job ${job} sets a name of its own, and the jobs API says that name, not the id`);
+    const names = [...block[1].matchAll(/^ {6}- name:\s*(.+?)\s*$/gm)].map((m) => m[1].replace(/\s+#.*$/, "").replace(/^(["'])(.*)\1$/, "$2"));
+    assert.ok(names.includes(step), `${w.file}: job ${job} has no step named "${step}"; its steps are ${JSON.stringify(names)}`);
+    assert.ok(names.includes(red), `${w.file}: job ${job} has no step named "${red}"`);
+    assert.equal(names.filter((n) => n === step).length, 1, `${w.file}: "${step}" names two steps`);
+    assert.equal(names.filter((n) => n === red).length, 1, `${w.file}: "${red}" names two steps`);
+  }
+});
+
+test("the verdict steps are the ones that make a run red or compute the answer: no continue-on-error, and the red step is the one that fails", () => {
+  const stepBlock = (src, name) => new RegExp(`^ {6}- name:\\s*${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*(?:#.*)?$\\n([\\s\\S]*?)(?=^ {6}- |^ {2}[A-Za-z0-9_-]+:|(?![\\s\\S]))`, "m").exec(src)?.[1];
+  for (const w of data.silence.filter((r) => r.verdict)) {
+    const src = workflowFile(w.file);
+    for (const name of [w.verdict.step, w.verdict.red]) {
+      const b = stepBlock(src, name);
+      assert.ok(b !== undefined, `${w.file}: step "${name}" not found`);
+      assert.doesNotMatch(b, /continue-on-error/, `${w.file}: "${name}" cannot fail the job if it continues on error`);
+    }
+  }
+  // Deadline watch's red step is the deliberate `exit 1` and nothing computes after it
+  assert.match(stepBlock(workflowFile("deadline-watch.yml"), DEADLINE.verdict.red), /exit 1/);
+  assert.match(stepBlock(workflowFile("moderation-coverage.yml"), COVERAGE.verdict.red), /exit 1/);
 });
 
 // ── the canary: a changed cron without a changed bound fails ────────────────
