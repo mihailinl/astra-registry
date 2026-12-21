@@ -26,9 +26,9 @@ import { pathToFileURL } from "node:url";
 import { REPO_ROOT } from "../lib/sources.mjs";
 import { gitMaybe, gitText } from "../signer/git.mjs";
 import { armingState } from "../signer/pages.mjs";
-import { SIGNED_FILES, fetchSignedHead } from "../signer/plan.mjs";
+import { SIGNED_FILES, fetchSignedHead, serialsAt } from "../signer/plan.mjs";
 import { emit, finding, verdict } from "./report.mjs";
-import { SIGNER_WORKFLOW, gather, serve85 } from "./main-vs-signed.mjs";
+import { SIGNER_WORKFLOW, gather, mainsList, serve85 } from "./main-vs-signed.mjs";
 import { fetchServed, serve39 } from "./served-vs-signed.mjs";
 import {
   CATALOGUE_HOSTS, artifactNameFrom, extraPathVerdict, fetchHosts, hostAgeVerdicts, probeExtraPaths, probePaths, serve39Hosts,
@@ -157,7 +157,13 @@ async function hostVsSigned({ root, now }) {
   // `headClock` is the same value serve39Hosts below is given, so the two
   // agree on whether `signed`'s own head is still inside SERVE-39's grace.
   const servedByHost = await fetchHosts({ hosts: CATALOGUE_HOSTS, head, headClock, now });
-  const documents = serve39Hosts({ hosts: CATALOGUE_HOSTS, head, headClock, servedByHost, now });
+  // The list main implies, for a host that serves the service's own copy
+  // (SERVE-30). The remote's main is read after the hosts, so that an advisory
+  // merged during the run is told apart from a serial nobody published.
+  const { generated: mainList } = mainsList({ root, sha: gitText(["rev-parse", "HEAD"], { root }) });
+  const mainRef = fetchMain({ root });
+  const mainSerialNow = mainRef ? serialsAt({ root, sha: mainRef }).revocations : null;
+  const documents = serve39Hosts({ hosts: CATALOGUE_HOSTS, head, headClock, servedByHost, mainList, mainSerialNow, now });
   const age = hostAgeVerdicts({ hosts: CATALOGUE_HOSTS, servedByHost });
   const probes = await probeExtraPaths({ paths: probePaths(artifactNameFrom(head.documents?.index)) });
   const paths = extraPathVerdict({ probes });

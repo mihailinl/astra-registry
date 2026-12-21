@@ -326,6 +326,22 @@ export function serve85({
 }
 
 /**
+ * The withdrawal list this checkout's `main` implies: what either signer would
+ * sign for it. `host-vs-signed` asks the same question of the same function.
+ *
+ * @returns {{generated: {serial: number, revocations: object[]}|null, buildError: string|null}}
+ */
+export function mainsList({ root, sha }) {
+  const serial = serialsAt({ root, sha }).revocations;
+  try {
+    const doc = buildRevocations({ root, serial });
+    return { generated: { serial: doc.signed.serial, revocations: doc.signed.revocations }, buildError: null };
+  } catch (e) {
+    return { generated: null, buildError: String(e?.message ?? e) };
+  }
+}
+
+/**
  * Read the world SERVE-85 decides over.
  *
  * Both refs are fetched into refs of this check's own rather than read out of
@@ -366,15 +382,7 @@ export function gather({ root, remote = "origin" }) {
   const head = fetchSignedHead({ root, remote });
   const signedSource = head?.present ? sourceOf({ root, sha: head.sha, mainSha }) : null;
 
-  const serials = serialsAt({ root, sha: mainSha });
-  let generated = null;
-  let buildError = null;
-  try {
-    const doc = buildRevocations({ root, serial: serials.revocations });
-    generated = { serial: doc.signed.serial, revocations: doc.signed.revocations };
-  } catch (e) {
-    buildError = String(e?.message ?? e);
-  }
+  const { generated, buildError } = mainsList({ root, sha: mainSha });
 
   return {
     mainSha,
