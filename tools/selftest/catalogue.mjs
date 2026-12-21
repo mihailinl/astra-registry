@@ -14,7 +14,7 @@ import { cleanEnv, fixtureEnv } from "../lib/git-env.mjs";
 import { buildIndex, resolveSerial } from "../build-index.mjs";
 import { isShallow } from "../coverage/git.mjs";
 import { catalogueStringify, jcs, stableStringify } from "../lib/canonical.mjs";
-import { pluginsWithoutPublisher, withheldNote, withholdGainedMembers } from "../signer/plan.mjs";
+import { pluginsWithoutPublisher, readmeLossNote, withheldNote, withholdGainedMembers, withholdReadmeLoss } from "../signer/plan.mjs";
 import { validate as validateSchema } from "../lib/jsonschema.mjs";
 import { REPO_ROOT } from "../lib/sources.mjs";
 import { test, assert, assertEqual, assertCatalogueLayout, neverAsk, tmp, validateTree, errorsMatching } from "./harness.mjs";
@@ -391,10 +391,16 @@ export async function run() {
     // is not compared; an entry whose member changes, or loses it, at an equal serial is red like any other
     // difference.
     const held = withholdGainedMembers(buildIndex({ root: REPO_ROOT, serial }), baseDoc);
+    // Contract 6.38.0/7.3.0: an inline README lost where a `readme_file` stays is withheld the same way
+    // (`withholdReadmeLoss`, the signer's own function), until the next commit under plugins/ raises the serial.
+    const lost = withholdReadmeLoss(held.doc, baseDoc);
     const before = stableStringify(pluginsWithoutPublisher(baseDoc)).split("\n");
-    const after = stableStringify(pluginsWithoutPublisher(held.doc)).split("\n");
+    const after = stableStringify(pluginsWithoutPublisher(lost.doc)).split("\n");
     if (held.ids.length) {
       console.log(`      (${withheldNote(held, serial)}; the signer withholds it the same way)`);
+    }
+    if (lost.ids.length) {
+      console.log(`      (${readmeLossNote(lost, serial)}; the signer withholds it the same way)`);
     }
     let first = null;
     for (let i = 0; i < Math.max(before.length, after.length); i++) {
