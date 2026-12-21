@@ -22,7 +22,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fixtureEnv } from "../lib/git-env.mjs";
 
@@ -40,7 +40,7 @@ import {
   AGE_OVER_MAX_AGE_IS_FATAL, CATALOGUE_HOSTS, EXTRA_PATHS, EXTRA_PATHS_FLOOR, HOST, HOST_BASE, RU_HOST,
   SERVED_JSON_PATH, STATS_PATH, WITNESS_FORWARD_SKEW_MS, WITNESS_GRACE_MINUTES, WITNESS_REREAD_MS,
   armedWitnessVerdict, artifactNameFrom, extraPathVerdict, fetchHost, fetchHosts, fetchWitness, hostAgeVerdict,
-  hostAgeVerdicts, isArmedGateRefusal, probeExtraPaths, probePaths, serve39Host, serve39Hosts,
+  hostAgeVerdicts, isArmedGateRefusal, otherSignersListProblem, probeExtraPaths, probePaths, serve39Host, serve39Hosts,
 } from "../served-set/host-vs-signed.mjs";
 // PROVENANCE_WINDOW_DAYS is deliberately NOT imported. Both fixtures that used
 // to compute an age from it could not see it move (2026-09-22: 7 → 1, nothing
@@ -797,6 +797,85 @@ export async function run() {
     const same = serve39Host({ head, headClock: HEAD_CLOCK, served: servedFrom(head), now: minutesAgo(HEAD_CLOCK, 600) });
     assertEqual(same.status, "green", `a host serving signed's four documents byte for byte paged: ${codesOf(same)}`);
   });
+
+  // ── SERVE-30's «Two signers»: the service signs the list with its own key ───
+  {
+    const other = generateKeyPairSync("ed25519");
+    const otherPub = other.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+    const otherSigner = { key_id: "astra-index-test-s", privateKey: other.privateKey, public_key: otherPub };
+    const two = trustDelegating();
+    two.signed.index_keys.push({ key_id: otherSigner.key_id, public_key: otherPub });
+    const entry = (value) => ({
+      action: "disable", advisory_url: "https://example.invalid/a", id: "ASTRA-2026-0001", kind: "id", reason: "A fixture.",
+      severity: "high", value,
+    });
+    const list = (over = {}) => ({ schema: REVOCATIONS_SCHEMA, serial: 7, revocations: [entry("a-one"), entry("b-two")], ...over });
+    const signList = (signer, { over, at = HEAD_CLOCK } = {}) => signRevocations(list(over), { signer, issuedAt: new Date(at), ttlDays: 7 });
+    const head = headFrom({ trust: two, revocations: signList(signerFor()) });
+    const got = (doc) => ({
+      ok: true, url: `${HOST_BASE}${SIGNED_FILES.revocations}`, status: 200, error: null, body: typeof doc === "string" ? doc : stableStringify(doc),
+    });
+    const judge = (doc, { now = minutesAgo(HEAD_CLOCK, 600), h = head, overrides = {}, host } = {}) =>
+      serve39Host({ ...(host ? { host } : {}), head: h, headClock: HEAD_CLOCK, served: servedFrom(h, { revocations: got(doc), ...overrides }), now });
+    const later = minutesAgo(HEAD_CLOCK, 60);
+
+    await test("the host's list signed by the service's own key, with signed's serial and entries, is not a split view", () => {
+      for (const host of CATALOGUE_HOSTS) {
+        const v = judge(signList(otherSigner, { at: later }), { host });
+        assertEqual(codesOf(v), "", `${host}: the other signer's copy of the same list paged`);
+        assert(v.notes.some((n) => n.includes("two signers")), `${host}: the run does not say that it accepted another signature`);
+      }
+      const reordered = signList(otherSigner, { at: later, over: { revocations: [entry("b-two"), entry("a-one")] } });
+      assertEqual(codesOf(judge(reordered)), "", "the order of the entries was read as a difference");
+      assertEqual(codesOf(judge(signList(otherSigner))), "", "a list issued at the same second as signed's was refused");
+    });
+
+    await test("every other list the host could serve is still a split view, and says why", () => {
+      const forged = signList(otherSigner, { at: later });
+      forged.signed.revocations = [entry("a-one")];
+      const oneKey = trustDelegating();
+      const cases = [
+        ["an entry dropped at the same serial", signList(otherSigner, { at: later, over: { revocations: [entry("a-one")] } }), "other entries"],
+        ["an entry added at the same serial", signList(otherSigner, { at: later, over: { revocations: [entry("a-one"), entry("b-two"), entry("c")] } }), "other entries"],
+        ["an entry's action changed", signList(otherSigner, { at: later, over: { revocations: [entry("a-one"), { ...entry("b-two"), action: "warn" }] } }), "other entries"],
+        ["an entry repeated in place of another", signList(otherSigner, { at: later, over: { revocations: [entry("a-one"), entry("a-one")] } }), "other entries"],
+        ["a lower serial", signList(otherSigner, { at: later, over: { serial: 6 } }), "its serial is 6"],
+        ["a higher serial", signList(otherSigner, { at: later, over: { serial: 8 } }), "its serial is 8"],
+        ["issued before signed's", signList(otherSigner, { at: minutesAgo(HEAD_CLOCK, -1) }), "issued before"],
+        ["entries changed after signing", forged, "no key the host's trust.json delegates"],
+        ["not JSON", "<html>", "not JSON"],
+      ];
+      for (const [what, doc, why] of cases) {
+        const v = judge(doc);
+        assertEqual(codesOf(v), "SERVE_39_HOST_DRIFT", `${what} was accepted`);
+        assert(v.findings[0].message.includes(why), `${what}: the finding does not say why: ${v.findings[0].message}`);
+      }
+      const undelegated = headFrom({ trust: oneKey, revocations: signList(signerFor()) });
+      assertEqual(codesOf(judge(signList(otherSigner, { at: later }), { h: undelegated })), "SERVE_39_HOST_DRIFT",
+        "a list signed by a key the host's trust.json does not delegate was accepted");
+      // The key is taken from what the host serves, not from `signed`: a host still on the older trust.json serves its clients a list they cannot verify.
+      const stale = { trust: { ok: true, url: `${HOST_BASE}${SIGNED_FILES.trust}`, status: 200, error: null, body: stableStringify(oneKey) } };
+      assertEqual(codesOf(judge(signList(otherSigner, { at: later }), { overrides: stale })), "SERVE_39_HOST_DRIFT,SERVE_39_HOST_DRIFT",
+        "the host's stale trust.json and the list its clients cannot verify are two findings");
+    });
+
+    await test("only the withdrawal list may be the other signer's; and an expired one is TRUST-38's breach whoever signed it", () => {
+      // A good list at the catalogue's address: every condition of the rule holds, and the document is the wrong one.
+      const atIndex = { index: { ...got(signList(otherSigner, { at: later })), url: `${HOST_BASE}${SIGNED_FILES.index}` } };
+      assertEqual(codesOf(serve39Host({ head, headClock: HEAD_CLOCK, served: servedFrom(head, atIndex), now: minutesAgo(HEAD_CLOCK, 600) })),
+        "SERVE_39_HOST_DRIFT", "another document was let through by the list's rule");
+      const afterSigneds = minutesAgo(HEAD_CLOCK, 7 * 24 * 60 + 1);
+      assertEqual(codesOf(judge(signList(otherSigner, { at: later }), { now: afterSigneds })), "",
+        "signed's copy expired and the host serves the other signer's, still in date: that is the correct answer");
+      const bothExpired = minutesAgo(later, 7 * 24 * 60 + 1);
+      assertEqual(codesOf(judge(signList(otherSigner, { at: later }), { now: bothExpired })), "SERVE_39_HOST_EXPIRED_LIST",
+        "a list past its own expires_at is a breach under either key");
+      assertEqual(codesOf(judge("<html>", { now: afterSigneds })), "SERVE_39_HOST_DRIFT",
+        "once signed's list expired, anything at all from the host read as green");
+      assertEqual(otherSignersListProblem({ body: stableStringify(signList(otherSigner)), want: head.documents.revocations.signed, trust: null, now: later }),
+        "the host's own trust.json could not be read for a key to verify it with", "a host with no readable trust.json has no key to verify with");
+    });
+  }
 
   await test("a catalogue host that cannot be read, or that redirects, is reported, not skipped", () => {
     const head = hostHead();

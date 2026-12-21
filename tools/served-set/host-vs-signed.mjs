@@ -18,7 +18,13 @@
 //     answer, so all four documents are compared from the first run;
 //   * **an expired list is not served** (TRUST-38; TRUST-46). When `signed`'s
 //     head carries a list whose `expires_at` has passed, the correct answer
-//     from the host is NOT those bytes, and a 200 carrying them is the breach.
+//     from the host is NOT those bytes, and a 200 carrying them is the breach;
+//
+//   * **the withdrawal list may be the other signer's** (SERVE-30's «Two
+//     signers», contract 7.4.0). The plugins service signs the list with its
+//     own key, so the host's copy is not `signed`'s bytes even when nothing is
+//     wrong. `otherSignersListProblem` says what it must be instead. The other
+//     three documents stay byte-for-byte.
 //
 // **Since 5.4.0 (DEC-18) there are two catalogue hosts, not one.**
 // `registry.minice.ai` is served through Cloudflare, proxied in front of the
@@ -73,6 +79,9 @@
 
 import { createHash } from "node:crypto";
 
+import { REVOCATIONS_SCHEMA, verifyEnvelope } from "../../bot/lib/sign.mjs";
+import { stableStringify } from "../lib/canonical.mjs";
+import { delegatedVerifierKeys } from "../signer/key-window.mjs";
 import { SIGNED_FILES } from "../signer/plan.mjs";
 import { GRACE_MINUTES, finding, minutesSince, verdict, withinGrace } from "./report.mjs";
 
@@ -517,6 +526,66 @@ function listExpiry(head) {
 }
 
 /**
+ * Why a withdrawal list that is not `signed`'s bytes is not the other signer's
+ * copy of the same list either, or null when it is (SERVE-30, contract 7.4.0).
+ *
+ * The four conditions are what makes the two copies one list to a client: a
+ * key the host's own trust.json delegates signed it, the serial and the
+ * entries are `signed`'s, it is no older than `signed`'s, and it is in date.
+ * Entries are compared as a set: a client reads no meaning into their order.
+ *
+ * The key comes from the trust.json THIS HOST serves, because that is the one
+ * a client of the host verifies with. That document is itself held to
+ * `signed`'s bytes above, so a host cannot delegate a key of its own quietly.
+ *
+ * @param {object} o
+ * @param {string} o.body       what the host served
+ * @param {object} o.want       `signed`'s list, parsed: its `signed` member
+ * @param {string|null} o.trust the trust.json the host serves
+ * @param {string} o.now
+ * @returns {string|null}
+ */
+export function otherSignersListProblem({ body, want, trust, now }) {
+  let doc;
+  try {
+    doc = JSON.parse(body);
+  } catch {
+    return "it is not JSON";
+  }
+  let keys;
+  try {
+    keys = delegatedVerifierKeys(JSON.parse(trust ?? ""));
+  } catch {
+    return "the host's own trust.json could not be read for a key to verify it with";
+  }
+  const verified = verifyEnvelope(doc, REVOCATIONS_SCHEMA, keys);
+  if (!verified.ok) return `no key the host's trust.json delegates signed it (${verified.reason})`;
+  const got = doc.signed;
+  if (got?.schema !== REVOCATIONS_SCHEMA) return "its schema is not the withdrawal list's";
+  if (!Number.isSafeInteger(got.serial) || got.serial !== want?.serial) {
+    return `its serial is ${JSON.stringify(got.serial)} and \`signed\`'s is ${JSON.stringify(want?.serial)}`;
+  }
+  if (!Array.isArray(got.revocations) || !Array.isArray(want.revocations)) return "one of the two lists has no `revocations` array";
+  const asSet = (entries) => entries.map((e) => stableStringify(e)).sort().join("\n");
+  if (asSet(got.revocations) !== asSet(want.revocations)) {
+    return `it carries serial ${got.serial} with other entries than \`signed\`'s, and a client keeps whichever it read first`;
+  }
+  // Written as "not (at least)", so an unreadable time fails both.
+  if (!(Date.parse(got.issued_at) >= Date.parse(want.issued_at))) return "it was issued before `signed`'s";
+  if (!(Date.parse(got.expires_at) > Date.parse(now))) return "it has expired";
+  return null;
+}
+
+/** The `expires_at` of a withdrawal list as served has passed. False when it cannot be read: that is drift, not expiry. */
+function servedListExpired(body, now) {
+  try {
+    return Date.parse(JSON.parse(body)?.signed?.expires_at) <= Date.parse(now);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * SERVE-39 for one catalogue host, over facts and nothing else.
  *
  * Defaults to `HOST` (`registry.minice.ai`) so every call and test from
@@ -570,22 +639,44 @@ export function serve39Host({ host = HOST, head, headClock, served, now, graceMi
       continue;
     }
 
+    // The other signer's copy of the same list is not a difference (SERVE-30).
+    // Asked before the expiry rule, because it is in date by definition.
+    let listProblem = null;
+    if (name === "revocations" && got?.ok && got.body !== want) {
+      listProblem = otherSignersListProblem({
+        body: got.body, want: head.documents?.revocations?.signed, trust: served?.trust?.ok ? served.trust.body : null, now,
+      });
+      if (listProblem === null) {
+        notes.push(
+          `${host} serves the withdrawal list under another delegated key than \`signed\`@${head.sha.slice(0, 12)}'s copy: ` +
+          "the same serial and entries, issued no earlier (SERVE-30, two signers)",
+        );
+        continue;
+      }
+    }
+
     if (name === "revocations" && expired) {
       // TRUST-38: the service removes an expired list from the origin, and
       // TRUST-46: the edge does not serve it stale. So the correct answer is
       // "not these bytes", and a 200 with them is the breach — with no grace,
       // because the list is already past the moment a client must stop
       // trusting it.
-      if (got?.ok && got.body === want) {
+      //
+      // Any expired list is that breach, not only `signed`'s copy: the
+      // service's signer has a clock of its own.
+      if (got?.ok && (got.body === want || servedListExpired(got.body, now))) {
         findings.push(finding(
           `SERVE_39_HOST_EXPIRED_LIST${suffix}`,
-          `${got.url} still serves \`signed\`@${head.sha.slice(0, 12)}'s withdrawal list, whose expires_at ${expiry} ` +
-          `has passed. TRUST-38 removes an expired list from the origin and TRUST-46 forbids the edge serving it stale.`,
+          `${got.url} still serves ${got.body === want ? `\`signed\`@${head.sha.slice(0, 12)}'s withdrawal list, whose expires_at ${expiry} has passed` : "a withdrawal list past its own expires_at"}. ` +
+          "TRUST-38 removes an expired list from the origin and TRUST-46 forbids the edge serving it stale.",
         ));
-      } else {
-        notes.push(`\`signed\`'s list expired at ${expiry} and ${host} does not serve it (${got?.error ?? "other bytes"}), as TRUST-38 asks`);
+        continue;
       }
-      continue;
+      if (!got?.ok) {
+        notes.push(`\`signed\`'s list expired at ${expiry} and ${host} does not serve it (${got?.error ?? "no answer"}), as TRUST-38 asks`);
+        continue;
+      }
+      // Other bytes, in date: compared like any other list, below.
     }
 
     if (name === "index" && !got?.ok && isArmedGateRefusal(got, host)) {
@@ -643,7 +734,8 @@ export function serve39Host({ host = HOST, head, headClock, served, now, graceMi
       `${host} serves a ${rel} that is not \`signed\`@${head.sha.slice(0, 12)}'s, ` +
       `${age === null ? "at an unreadable time" : `${age.toFixed(0)} minutes`} after that commit (served ` +
       `${got.body.length} bytes, \`signed\` holds ${want.length}). A split view between the branch and the ` +
-      "catalogue host is what SERVE-39 exists to find.",
+      "catalogue host is what SERVE-39 exists to find." +
+      (listProblem === null ? "" : ` Nor is it the other signer's copy of that list (SERVE-30): ${listProblem}.`),
     ));
   }
 
