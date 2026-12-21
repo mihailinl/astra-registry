@@ -1005,6 +1005,13 @@ a force-cancel), it is a ghost: do not retry; add its id to `ghosts` in
 support to purge it. For the six known ghosts (37655506182, 39698520903,
 39698355160, 42066476714, 42066736817, 42066989559) nothing is to be done.
 
+**A Signer run the gate never answered (UNANSWERED).** Signer run 50756341127
+(2026-12-21, 08:02Z to 20:58Z): its commit's root WAS acknowledged, and the gate
+still sent nothing for 13 hours; every later Signer run was cancelled behind it.
+The watchdog now cancels such a run itself once the gate has left it more than
+60 minutes and main's head is acknowledged too, then dispatches the next Signer.
+The held run never reached a runner, so the cancel interrupts nothing.
+
 **A run whose job never got a runner (LOST).** Signer run 50102488474
 (2026-12-17 16:33Z): the gate approved its `publish` job and GitHub never
 started it (queued, no runner, no step, 18 hours), and 15 later Signer runs were

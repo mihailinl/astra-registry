@@ -19,7 +19,7 @@ import test from "node:test";
 import { alertDecision } from "../alert.mjs";
 import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
-  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, cancelAndConfirm, CANCEL_SETTLE_LONG_MS, CANCEL_SETTLE_MS, ISO_UTC_RE, LOST_JOB_MINUTES, LOST_RELEASE_GRACE_MS, lostDecision, parseLostCandidates, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
+  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, GATE_UNANSWERED_MINUTES, gateSuspects, cancelAndConfirm, CANCEL_SETTLE_LONG_MS, CANCEL_SETTLE_MS, ISO_UTC_RE, LOST_JOB_MINUTES, LOST_RELEASE_GRACE_MS, lostDecision, parseLostCandidates, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
   render, runAgeMinutes, silent, UNFINISHED, ghostIdSets,
   fetchVerdictRuns, lastAlive, ownVerdictRed, reachedRedVerdict, VERDICT_LOOKBACK,
 } from "../../tools/run-watchdog.mjs";
@@ -723,7 +723,9 @@ const NO_CANCEL = {
   "the run is younger than gate_held_minutes": { run: { ...world().run, created_at: ago(15), run_started_at: ago(15) } },
   "the run queued for hours, but its publish job has waited only 15 minutes": { jobCreated: ago(15) },
   "how long the publish job has waited cannot be read": { jobsFail: true },
-  "the held commit's root IS acknowledged": { verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } },
+  "the held commit's root IS acknowledged and the gate has had an hour or less": { jobCreated: ago(GATE_UNANSWERED_MINUTES), verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } },
+  "the held commit's root IS acknowledged, unanswered, but main's head is not": { verdicts: { [HELD_SHA]: true, [MAIN_SHA]: false } },
+  "the held commit's root IS acknowledged, unanswered, and main's head verdict is unreadable": { verdicts: { [HELD_SHA]: true, [MAIN_SHA]: answer(503, {}) } },
   "the held verdict's fetch fails": { verdicts: { [HELD_SHA]: () => { throw new Error("ECONNRESET"); }, [MAIN_SHA]: true } },
   "the held verdict is not a 200": { verdicts: { [HELD_SHA]: answer(503, { schema: TRUST31_VERDICT_SCHEMA, sha: HELD_SHA, root_acknowledged: false }), [MAIN_SHA]: true } },
   "the held verdict has the wrong schema": { verdicts: { [HELD_SHA]: answer(200, { schema: "astra.plugins.trust31-verdict/2", sha: HELD_SHA, root_acknowledged: false }), [MAIN_SHA]: true } },
@@ -771,6 +773,21 @@ test("readTrust31Verdict: a malformed sha is never asked, and a slow service is 
   const slow = await readTrust31Verdict(HELD_SHA, { fetch: (_u, { signal }) => new Promise((_, rej) => signal.addEventListener("abort", () => rej(new Error("aborted")))), timeoutMs: 20 });
   assert.equal(slow.ok, false);
   assert.match(slow.reason, /no answer/);
+});
+
+test("UNANSWERED (2026-12-21, Signer 50756341127 held 13 h at an acknowledged commit): cancelled after an hour, and the next Signer dispatched", async () => {
+  for (const mainSha of [MAIN_SHA, HELD_SHA]) {
+    const w = world({ mainSha, verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } });
+    const { code, text } = await cancel(w);
+    assert.equal(code, 0, text);
+    assert.deepEqual(w.posts.filter((p) => p[2].endsWith("/cancel")), [["-X", "POST", `repos/o/r/actions/runs/${HELD_ID}/cancel`]], `main at ${mainSha.slice(0, 8)}`);
+    assert.match(text, /CANCELLED: the gate left an acknowledged commit unanswered/);
+    assert.equal(w.posts.filter((p) => p[2].endsWith("/dispatches")).length, 1, "the next Signer run is dispatched");
+  }
+  const d = (m) => cancelDecision({ run: world().run, environments: ["publish"], waitedMinutes: m, heldVerdict: { ok: true, root_acknowledged: true }, mainSha: MAIN_SHA, mainVerdict: { ok: true, root_acknowledged: true }, gateHeldMinutes: 20 }).cancel;
+  assert.equal(d(GATE_UNANSWERED_MINUTES), false, "at the bound: still the gate's");
+  assert.equal(d(GATE_UNANSWERED_MINUTES + 1), true, "past it: unanswered");
+  assert.equal(cancelDecision({ run: world().run, environments: ["publish"], waitedMinutes: 600, heldVerdict: { ok: true, root_acknowledged: null }, mainSha: MAIN_SHA, mainVerdict: { ok: true, root_acknowledged: true }, gateHeldMinutes: 20 }).cancel, false, "a verdict that is neither is left alone");
 });
 
 test("cancelDecision is the only judge, and says the first condition that fails", () => {
@@ -857,7 +874,7 @@ test("after a cancel, a Signer already pending (or otherwise on its way) is left
 });
 
 test("no cancel, no dispatch; an unreadable run list dispatches nothing; a failed dispatch is red", async () => {
-  const none = world({ verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } });
+  const none = world({ jobCreated: ago(30), verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } });
   await cancel(none);
   assert.deepEqual(none.posts, []);
   const blind = world({ signerReadFails: true });
@@ -1058,7 +1075,7 @@ test("lost: a run waiting on a deployment protection rule is the held case or th
   assert.equal(h.out.lost, "", "not also lost");
   assert.doesNotMatch(h.text, /LOST/);
   // The gate's verdict says it would not be cancelled: still not lost, only alarmed.
-  const kept = world({ jobs: lostJobs(17 * 60), verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } });
+  const kept = world({ jobs: lostJobs(30), jobCreated: ago(30), verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } });
   const k = await watch(kept);
   assert.equal(k.out.lost, "");
   assert.match(k.text, /not cancelled: the held commit's root IS acknowledged/);
