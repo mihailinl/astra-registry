@@ -26,7 +26,7 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fixtureEnv } from "../lib/git-env.mjs";
 
-import { REVOCATIONS_SCHEMA, TRUST_SCHEMA } from "../../bot/lib/sign.mjs";
+import { REVOCATIONS_SCHEMA, TRUST_SCHEMA, signEnvelope } from "../../bot/lib/sign.mjs";
 import { stableStringify } from "../lib/canonical.mjs";
 import { loadTestRoot } from "../testkeys/regenerate.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
@@ -815,8 +815,11 @@ export async function run() {
     const got = (doc) => ({
       ok: true, url: `${HOST_BASE}${SIGNED_FILES.revocations}`, status: 200, error: null, body: typeof doc === "string" ? doc : stableStringify(doc),
     });
-    const judge = (doc, { now = minutesAgo(HEAD_CLOCK, 600), h = head, overrides = {}, host } = {}) =>
-      serve39Host({ ...(host ? { host } : {}), head: h, headClock: HEAD_CLOCK, served: servedFrom(h, { revocations: got(doc), ...overrides }), now });
+    const judge = (doc, { now = minutesAgo(HEAD_CLOCK, 600), h = head, overrides = {}, host, main = list(), mainSerialNow = main?.serial ?? null } = {}) =>
+      serve39Host({
+        ...(host ? { host } : {}), head: h, headClock: HEAD_CLOCK, served: servedFrom(h, { revocations: got(doc), ...overrides }),
+        mainList: main, mainSerialNow, now,
+      });
     const later = minutesAgo(HEAD_CLOCK, 60);
 
     await test("the host's list signed by the service's own key, with signed's serial and entries, is not a split view", () => {
@@ -835,17 +838,55 @@ export async function run() {
       assertEqual(codesOf(judge(before(13 * 60), { now: at31 })), "SERVE_39_HOST_DRIFT", "a copy 13.5 hours old and older than signed's is a stopped signer");
     });
 
-    await test("a good list ahead of signed's is the registry's signer behind, not the host's fault, and has 30 minutes", () => {
-      const ahead = signList(otherSigner, { at: later, over: { serial: 8, revocations: [entry("a-one"), entry("b-two"), entry("c")] } });
-      const soon = judge(ahead, { now: minutesAgo(later, 29) });
-      assertEqual(codesOf(soon), "", "a withdrawal the service signed 29 minutes ago paged");
-      assert(soon.notes.some((n) => n.includes("minutes to follow")), "and the run does not say so");
-      const late = judge(ahead, { now: minutesAgo(later, 31), host: CATALOGUE_HOSTS[1] });
-      assertEqual(codesOf(late), "SERVE_39_SIGNED_LIST_BEHIND", "the registry's list stayed behind main and nothing said so");
-      assert(late.findings[0].message.includes("not the host's"), "the finding blames the host");
-      const forged = signList(otherSigner, { at: later, over: { serial: 8 } });
-      forged.signed.serial = 9;
-      assertEqual(codesOf(judge(forged)), "SERVE_39_HOST_DRIFT", "a higher serial nobody signed is not the registry being behind");
+    await test("a serial signed has not reached is judged against main, and never believed", () => {
+      const next = { serial: 8, revocations: [entry("a-one"), entry("b-two"), entry("c")] };
+      const main = list(next);
+      const ahead = judge(signList(otherSigner, { at: later, over: next }), { main });
+      assertEqual(codesOf(ahead), "", "the host has main's list before signed does: SERVE-85 pages for signed, not this");
+      assert(ahead.notes.some((n) => n.includes("ahead of")), "and the run does not say that the host is ahead");
+      // The review's case: an empty list at a serial nobody published read as the registry being behind.
+      const empty = signList(otherSigner, { at: later, over: { serial: 9999, revocations: [] } });
+      for (const now of [minutesAgo(later, 10), minutesAgo(later, 40)]) {
+        assertEqual(codesOf(judge(empty, { now })), "SERVE_39_HOST_DRIFT", "an empty list at serial 9999 was believed");
+      }
+      const wrong = signList(otherSigner, { at: later, over: { serial: 8, revocations: [] } });
+      assertEqual(codesOf(judge(wrong, { main })), "SERVE_39_HOST_DRIFT", "main's serial with other entries was believed");
+      // An advisory merged after this run's checkout.
+      const newer = signList(otherSigner, { at: later, over: next });
+      assertEqual(codesOf(judge(newer, { mainSerialNow: 8 })), "", "main moved while the run read, and the host paged for it");
+      assertEqual(codesOf(judge(newer, { mainSerialNow: 7 })), "SERVE_39_HOST_DRIFT", "a serial main never reached was put down to a race");
+      assertEqual(codesOf(judge(newer, { mainSerialNow: null })), "SERVE_39_HOST_DRIFT", "an unreadable main was taken as a race");
+      assertEqual(codesOf(judge(signList(otherSigner, { at: later }), { main: null })), "", "a main that does not build is SERVE-85's subject: signed's own list still answers");
+    });
+
+    await test("a list a client would refuse is not the other signer's copy", () => {
+      const at = later;
+      const windowed = (w) => headFrom({
+        trust: { ...two, signed: { ...two.signed, index_keys: [two.signed.index_keys[0], { ...two.signed.index_keys[1], ...w }] } },
+        revocations: signList(signerFor()),
+      });
+      const now = minutesAgo(HEAD_CLOCK, 600);
+      const good = signList(otherSigner, { at });
+      assertEqual(codesOf(judge(good, { h: windowed({ not_before: now, not_after: now }), now })), "", "a window that contains now was refused");
+      for (const w of [{ not_before: minutesAgo(now, 1) }, { not_after: minutesAgo(now, -1) }, { not_before: "soon" }, { not_after: "later" }]) {
+        assertEqual(codesOf(judge(good, { h: windowed(w), now })), "SERVE_39_HOST_DRIFT", `a key outside its window was used: ${JSON.stringify(w)}`);
+      }
+      const signRaw = (signed) => signEnvelope({ domain: REVOCATIONS_SCHEMA, signed, signers: [otherSigner] });
+      const raw = (over) => signRaw({ ...good.signed, ...over });
+      const text = stableStringify(good);
+      const cases = [
+        ["issued in 2099", raw({ issued_at: "2099-01-01T00:00:00Z", expires_at: "2099-01-05T00:00:00Z" }), "in the future"],
+        ["good for a hundred years", raw({ expires_at: "2126-01-01T00:00:00Z" }), "more than 7 days"],
+        ["issued in a bare year", raw({ issued_at: "2026" }), "not a time"],
+        ["a member named twice", text.replace('"serial": 7', '"serial": 7, "serial": 7'), "names a member twice"],
+        ["a number nothing canonicalises", '{"signatures":[],"signed":{"serial":1.5}}', "could not be verified"],
+        ["the registry's own key, other bytes", signList(signerFor(), { at }), "other than the one that signed"],
+      ];
+      for (const [what, doc, why] of cases) {
+        const v = judge(doc, { now });
+        assertEqual(codesOf(v), "SERVE_39_HOST_DRIFT", `${what} was accepted`);
+        assert(v.findings[0].message.includes(why), `${what}: the finding does not say why: ${v.findings[0].message}`);
+      }
     });
 
     await test("every other list the host could serve is still a split view, and says why", () => {
@@ -858,8 +899,9 @@ export async function run() {
         ["an entry's action changed", signList(otherSigner, { at: later, over: { revocations: [entry("a-one"), { ...entry("b-two"), action: "warn" }] } }), "other entries"],
         ["an entry repeated in place of another", signList(otherSigner, { at: later, over: { revocations: [entry("a-one"), entry("a-one")] } }), "other entries"],
         ["a lower serial", signList(otherSigner, { at: later, over: { serial: 6 } }), "its serial is 6"],
+        ["a higher serial", signList(otherSigner, { at: later, over: { serial: 8 } }), "its serial is 8"],
         ["issued before signed's, days ago", signList(otherSigner, { at: minutesAgo(HEAD_CLOCK, -2 * 24 * 60) }), "signer has stopped"],
-        ["entries changed after signing", forged, "no key the host's trust.json delegates"],
+        ["entries changed after signing", forged, "no key that the host's trust.json delegates"],
         ["not JSON", "<html>", "not JSON"],
       ];
       for (const [what, doc, why] of cases) {
@@ -889,8 +931,11 @@ export async function run() {
         "a list past its own expires_at is a breach under either key");
       assertEqual(codesOf(judge("<html>", { now: afterSigneds })), "SERVE_39_HOST_DRIFT",
         "once signed's list expired, anything at all from the host read as green");
-      assertEqual(otherSignersList({ body: stableStringify(signList(otherSigner)), want: head.documents.revocations.signed, trust: null, now: later }).why,
-        "the host's own trust.json could not be read for a key to verify it with", "a host with no readable trust.json has no key to verify with");
+      const noTrust = otherSignersList({ body: stableStringify(signList(otherSigner)), signedDoc: head.documents.revocations, trust: null, now: later });
+      assert(noTrust.why?.includes("could not be verified under the host's own trust.json"), `a host with no readable trust.json has no key to verify with: ${JSON.stringify(noTrust)}`);
+      // signed has moved on, and the host kept a copy that has since expired: no grace, whatever signed holds.
+      const old = signList(signerFor(), { at: minutesAgo(HEAD_CLOCK, -7 * 24 * 60) });
+      assertEqual(codesOf(judge(old, { now: minutesAgo(HEAD_CLOCK, 5) })), "SERVE_39_HOST_EXPIRED_LIST", "an expired copy had signed's 30 minutes of grace");
     });
   }
 
