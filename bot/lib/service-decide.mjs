@@ -83,7 +83,7 @@ import { isTime } from "../../tools/lib/time.mjs";
 import { decisionId, submissionKey } from "./decisions.mjs";
 import { ID_PATTERN, UUID_V47_PATTERN } from "../../tools/lib/ids.mjs";
 import { SEMVER_PATTERN } from "../../tools/lib/semver.mjs";
-import { isFirstPartyId, loadFirstParty, sameAccountRename, versionStandsUnderSource } from "../../tools/lib/first-party.mjs";
+import { loadFirstParty, sameAccountRename, versionStandsUnderSource } from "../../tools/lib/first-party.mjs";
 
 const ID_RE = new RegExp(ID_PATTERN);
 const SEMVER_RE = new RegExp(SEMVER_PATTERN);
@@ -161,14 +161,6 @@ export function operatorWindowFor(codes = []) {
  * window's end there would leave an operator's OK unread for up to 6 hours.
  */
 export const OPERATOR_RETRY_HINT_MINUTES = 15;
-/**
- * TRUST-27: an `R_FIRST_BINDING` approval waits this long after its `held`
- * record reached `main`. **0 since contract 2.1.0**, on the owner's "i allow
- * to remove 7 days wait"; the code kept 7 until 2026-10-06, when the owner
- * answered the inbox card by allowing the edit. The deferral path below stays
- * for MIG-31's floor, which TRUST-27 at 0 does not touch.
- */
-export const FIRST_BINDING_WAIT_DAYS = 0;
 /** BOT-51's interval, for the earliest retry of a wait no record dates. */
 export const NEXT_RUN_SECONDS = 600;
 /** §4.4: `wait.cause` is at most this many characters. */
@@ -564,164 +556,6 @@ export function firstPartyRename({ identity, record, versions = [], records = []
 // ── the approval (BOT-26) ───────────────────────────────────────────────────
 
 /**
- * Is the owner file's newest commit the repository owner's own direct commit
- * (ID-63; MIG-10's self path)? Linked to the owner, committed by the owner,
- * and tied to no pull request. Since contract 6.58.0 no signature is asked:
- * a commit through GitHub's contents API by the owner or the owner's agent
- * (author and committer both the owner) is unsigned by nature and binds.
- */
-function ownFile(ownerFile, ids) {
-  // The linked author alone is GitHub's mapping of the git author's EMAIL,
-  // which a write collaborator can set to the owner's noreply address, so the
-  // committer must be the owner too (re-review of #512, blocker 1). A web-UI
-  // commit (committer web-flow) is a moderator's.
-  return Boolean(ownerFile)
-    && typeof ownerFile.commit === "string" && /^[0-9a-f]{40}$/.test(ownerFile.commit)
-    && ownerFile.pull_request === false
-    && isStr(ownerFile.author_id) && ownerFile.author_id === ids?.repository_owner_id
-    && isStr(ownerFile.committer_id) && ownerFile.committer_id === ids?.repository_owner_id;
-}
-
-/**
- * Contract 6.32.0 (the owner's report §1.14; POLICY §3.2): a first binding
- * inside Astra's own accounts needs no moderator. The repository owner's
- * NUMERIC GitHub id is in policy/first-party.json, and nobody outside that set
- * is in the binding's history: the run's original actor is read and first
- * party (and its triggering actor, when read, too), and every commit of the
- * owner file (`owner_file.history`, which verify reads only for a first-party
- * owner) is from a first-party COMMITTER (the author link alone is an e-mail
- * mapping), is linked to a first-party id and is tied to no pull request
- * (ID-63: a stranger's merged pull request can carry a token the stranger
- * minted). No signature is asked (since 6.58.0). Never by login: `knice`
- * (36719) is a stranger's account. Anything unread, or any third party, holds
- * as before.
- */
-export function firstPartyBinding({ ids, actor = null, ownerFile = null, firstParty = null }) {
-  const set = firstParty instanceof Set ? firstParty : null;
-  if (!set || !isFirstPartyId(ids?.repository_owner_id, set)) return false;
-  // The run's ORIGINAL actor, read and first party (review of #512, H1): a
-  // run with no actor read (no `run_id`) is not first party, and the
-  // triggering actor of a re-run is not who started it.
-  if (!isFirstPartyId(actor?.actor_id, set)) return false;
-  if (actor?.triggering_actor_id != null && !isFirstPartyId(actor.triggering_actor_id, set)) return false;
-  // EVERY commit of the owner file, not only the newest: a token a stranger
-  // committed before a transfer keeps the hold. Each is linked to a
-  // first-party id, committed by one (the author link is GitHub's mapping of
-  // the commit e-mail, which a write collaborator can set), and from no pull
-  // request; no signature is asked (6.58.0). The newest is ID-63's own read
-  // and must head that history.
-  const history = Array.isArray(ownerFile?.history) ? ownerFile.history : null;
-  if (!history || !history.length || history[0]?.commit !== ownerFile?.commit) return false;
-  return history.every((c) => typeof c?.commit === "string" && /^[0-9a-f]{40}$/.test(c.commit)
-    && c.pull_request === false && isFirstPartyId(c.author_id, set)
-    // the committer, not only the linked author (re-review of #512, blocker 1)
-    && isFirstPartyId(c.committer_id, set));
-}
-
-/** The accounts whose own first binding needs no moderator (contract 6.7.0, MIG-10): what `compareActor` calls them. */
-export const FIRST_BINDING_SELF_BASES = Object.freeze(["owner", "admin", "maintain"]);
-
-/**
- * MIG-10 since contract 6.7.0: does this release's binding need no
- * `R_FIRST_BINDING` hold? Two ways, and nothing else changes: every ID-*
- * check (ID-41's rows, the recycled repository, the owner id, ID-25) runs
- * before and after exactly as it did.
- *
- *  - `self`: the account that ran the build is the repository's owner, or
- *    GitHub shows it `admin` or `maintain` on the repository (MIG-31's check,
- *    `verify`), AND the service answered the binding line `pass` for this
- *    repository id (ID-9: the token is live and the repository's). Public
- *    membership of the owning organisation alone does not count here: a
- *    member binding an organisation's listing to their own account is the
- *    takeover DEC-10 holds for.
- *  - `approved`: a moderator already approved a first binding of this
- *    listing under THIS binding token. The approval is on `main` as the
- *    alert TRUST-14 raised for it (`state/alerts/<fp>.json`, carrying
- *    `token_hash` and `held_decision_id` since 6.7.0), whose held record is
- *    an `R_FIRST_BINDING` hold of the same plugin id, repository id and owner
- *    id, and whose fingerprint no deny record names. Until 6.7.0 every later
- *    tag re-held until that first release was published, and each needed a
- *    second approval of the same binding. Such a release waits out the
- *    approved one's operator window (TRUST-32) before it publishes, so an
- *    operator who denies the first never finds the second already out.
- *
- * @returns {{by: string, alert?: object, windowEndsAt?: string}|null}
- */
-export function firstBindingCleared({ actor, verdict, lineHash, records = [], alerts = null, denied = null, ids, pluginId, oks = null, fingerprint = null, ownerFile = null, ownerApprovals = [], windowHours = OPERATOR_WINDOW_HOURS, firstParty = null }) {
-  if (!lineHash || verdict !== "pass") return null;
-  if (firstPartyBinding({ ids, actor, ownerFile, firstParty })) return { by: "first_party" };
-  // The self path needs the owner FILE to be the owner's too (ID-63): a
-  // stranger's merged pull request can carry a token the stranger minted —
-  // anyone can mint one for any repository id (ID-10, ID-13), so the service
-  // says `pass` — and the owner's own next build would then bind the listing
-  // to the stranger. So the newest commit touching the owner file must be
-  // known, tied to no pull request, and linked to the owner's GitHub account.
-  // Anything unread or otherwise holds for a moderator, as before.
-  if (actor?.privileged === true && FIRST_BINDING_SELF_BASES.includes(actor.basis) && ownFile(ownerFile, ids)) return { by: actor.basis };
-  for (const [fp, alert] of alerts ?? []) {
-    // The approved release itself is not covered by its own approval: it
-    // publishes through that approval, with its moderator on the record.
-    if (fp === fingerprint) continue;
-    if (alert?.event !== "approval" || alert.token_hash !== lineHash || !isStr(alert.held_decision_id)) continue;
-    if (denied?.has(fp)) continue;
-    // MIG-10: "a rejected, stopped, refused or pending hold exempts nothing".
-    // An approved release later rejected (`M_REJECT`, a `refused` record),
-    // refused by the bot, or stopped by its author covers no later tag.
-    if (records.some((r) => r?.fingerprint === fp && (r.state === "stopped" || r.state === "refused"))) continue;
-    const held = records.find((r) => r?.decision_id === alert.held_decision_id && r?.state === "held");
-    if (!held || held.fingerprint !== fp || !(held.reasons ?? []).includes("R_FIRST_BINDING")) continue;
-    if (held.plugin_id !== pluginId || held.repository_id !== ids.repository_id || held.repository_owner_id !== ids.repository_owner_id) continue;
-    // The same rule for the SUBMISSION, not only the fingerprint (re-review of
-    // #480): a stop or an `M_REJECT` record names one fingerprint of its
-    // submission (`terminalSubmissionRecord` records the first, and a stop
-    // may carry none), so re-uploading assets under the same tag leaves the
-    // approved fingerprint unnamed. A `stopped` record, or a `refused` one
-    // carrying `M_REJECT`, of the held record's submission — or, as
-    // `terminalOnMain` matches, a stop of the same tag of the same repository
-    // id — ends the cover.
-    const sameRelease = (r) => (isStr(held.submission_id) && r?.submission_id === held.submission_id)
-      || (isStr(held.tag) && r?.tag === held.tag && r?.repository_id === held.repository_id);
-    if (records.some((r) => sameRelease(r) && (r.state === "stopped" || (r.state === "refused" && (r.reasons ?? []).includes("M_REJECT"))))) continue;
-    if (!isTime(alert.delivered_at)) continue;
-    // The owner's «OK» is now an approve act of the same held record (review
-    // finding 9): one that verifies for the alert's held record and whole
-    // digest ends this window as an OK record does.
-    const okd = (oks?.get(fp) && okAnswers({ ok: oks.get(fp), record: alert, fingerprint: fp, digest: alert.digest, heldDecisionId: alert.held_decision_id }))
-      || (ownerApprovals ?? []).some((a) => a?.target?.held_decision_id === alert.held_decision_id && a?.target?.digest === alert.digest && a?.target?.fingerprint === fp);
-    // A binding approved together with R_DOM_ACCESS_HOLD keeps that code's
-    // window for its later tags too (re-review of #512, nit 3).
-    const heldWindow = Math.max(windowHours, operatorWindowFor(held.reasons ?? []));
-    const windowEndsAt = okd ? alert.delivered_at : iso(new Date(new Date(alert.delivered_at).getTime() + heldWindow * HOUR_MS));
-    return { by: "approved", alert, fingerprint: fp, windowEndsAt };
-  }
-  // The owner's own approve act of a first binding of this listing (review of
-  // PR #484, finding 2). It raised no alert, so the loop above never sees it,
-  // and a later tag under the same binding was held `R_FIRST_BINDING` again
-  // for a second approval. It covers that tag on the same terms as an alert:
-  // an `R_FIRST_BINDING` hold of this plugin, repository and owner id, its
-  // whole digest the act's, not denied, stopped or rejected. One thing it
-  // cannot say that an alert says is WHICH binding token the owner approved —
-  // the act names no token hash — so the tag it covers does not publish on
-  // it: it waits (`by: "owner_approved"`) for the approved release to land,
-  // whose identity record then holds every later tag to that token (ID-41).
-  for (const act of ownerApprovals ?? []) {
-    const t = act?.target ?? {};
-    const fp = t.fingerprint;
-    if (typeof fp !== "string" || fp === fingerprint || denied?.has(fp)) continue;
-    if (records.some((r) => r?.fingerprint === fp && (r.state === "stopped" || r.state === "refused"))) continue;
-    const held = records.find((r) => r?.decision_id === t.held_decision_id && r?.state === "held");
-    if (!held || held.fingerprint !== fp || !(held.reasons ?? []).includes("R_FIRST_BINDING")) continue;
-    if (recordDigest(held) !== t.digest) continue;
-    if (held.plugin_id !== pluginId || held.repository_id !== ids.repository_id || held.repository_owner_id !== ids.repository_owner_id) continue;
-    const sameRelease = (r) => (isStr(held.submission_id) && r?.submission_id === held.submission_id)
-      || (isStr(held.tag) && r?.tag === held.tag && r?.repository_id === held.repository_id);
-    if (records.some((r) => sameRelease(r) && (r.state === "stopped" || (r.state === "refused" && (r.reasons ?? []).includes("M_REJECT"))))) continue;
-    return { by: "owner_approved", act, fingerprint: fp, windowEndsAt: act.at };
-  }
-  return null;
-}
-
-/**
  * The whole SHA-256 of the six facts a decision record on `main` carries
  * (`submissionDigest`), or null when they are not all there or do not hash to
  * the record's own 16-hex label — a record whose label is not its facts' is
@@ -760,17 +594,10 @@ export function recordDigest(record) {
  * **What a refusal leaves behind.** Every refusal below returns `why`, which
  * the caller adds to the run's reasons as `P_APPROVAL_STALE`. A `held` result
  * posts only its record's codes (BOT-23), so none of these reaches a record:
- * (1) has no hold of this fingerprint to return to, and TRUST-27's and
- * MIG-31's are waits the approval outlives.
+ * (1) has no hold of this fingerprint to return to.
  *
- * **MIG-31 (since contract 6.7.0) defers nothing here.** Until 6.7.0 a
- * grandfathered or frozen listing's first binding built by an account other
- * than the owner waited 14 days after its hold before an approval counted, and
- * that hit every organisation's repository, since the account that presses a
- * button is never the organisation. The floor is gone; `verify` CHECKS the
- * account instead (`compareActor`: owner, `admin`/`maintain`, or a public
- * member of the owning organisation), and where a moderator decides, the
- * decision takes effect when it is given.
+ * Nothing here defers an approval since contract 7.0.0: MIG-31's floor went in
+ * 6.7.0 and TRUST-27's wait with `R_FIRST_BINDING` in 7.0.0 (step RA).
  */
 export function honourApproval({ decisions, fingerprint, heldRecord, heldCodes, now, digest = null, repositoryId = null }) {
   const approvals = (decisions ?? []).filter((d) => d?.code === "M_APPROVE");
@@ -818,26 +645,8 @@ export function honourApproval({ decisions, fingerprint, heldRecord, heldCodes, 
   }
   // No age check (contract 5.8.0 removed BOT-26 (4)): an approval clears the
   // hold it names whatever its `decided_at`, and (2) voids it the moment the
-  // release changes. No MIG-31 floor either (contract 6.7.0): an approval of
-  // a first binding takes effect when it is given, whoever ran the build —
-  // the moderator's decision on the site IS the check the floor stood for.
-  if ((heldCodes ?? []).includes("R_FIRST_BINDING")) {
-    const since = new Date(now).getTime() - new Date(heldRecord.decided_at).getTime();
-    if (since < FIRST_BINDING_WAIT_DAYS * DAY_MS) {
-      return {
-        approval: null,
-        why:
-          `TRUST-27: an \`R_FIRST_BINDING\` approval is honoured ${FIRST_BINDING_WAIT_DAYS} days after its \`held\` ` +
-          `record reached main (${heldRecord.decided_at}), not before`,
-        decision,
-        earliest: plusMs(heldRecord.decided_at, FIRST_BINDING_WAIT_DAYS * DAY_MS),
-        cause:
-          `TRUST-27: the approval stands and takes effect at ${plusMs(heldRecord.decided_at, FIRST_BINDING_WAIT_DAYS * DAY_MS)}. ` +
-          `An \`R_FIRST_BINDING\` approval is honoured ${FIRST_BINDING_WAIT_DAYS} days after its hold reached main ` +
-          `(${heldRecord.decided_at}). The release publishes then, unless something about it changes.`,
-      };
-    }
-  }
+  // release changes. No wait either: TRUST-27's went with `R_FIRST_BINDING`
+  // (contract 7.0.0, step RA).
   return {
     approval: {
       by: String(decision.moderator ?? "moderator"),
@@ -874,8 +683,6 @@ export function ownerApproval({ ownerApprovals = [], records = [], fingerprint, 
     const held = records.find((r) => r?.decision_id === t.held_decision_id && r?.state === "held" && r?.fingerprint === fingerprint);
     if (!held || recordDigest(held) !== digest) continue;
     if (t.repository_id !== held.repository_id || (isStr(repositoryId) && held.repository_id !== repositoryId)) continue;
-    if ((held.reasons ?? []).includes("R_FIRST_BINDING") &&
-        new Date(now).getTime() - new Date(held.decided_at).getTime() < FIRST_BINDING_WAIT_DAYS * DAY_MS) continue;
     return { approval: { by: "owner", at: act.at, for: fingerprint, publishNow: false }, act, heldRecord: held };
   }
   return null;
@@ -1140,10 +947,6 @@ export function decideSubmission(input) {
   const startedAt = input.startedAt ?? now;
   const sid = lease.submission_id;
   const shadowed = input.shadow === true || input.ask?.shadow === true || input.ask?.verdict === "shadow";
-  // TRUST-32's window: a test of the window machinery passes one; otherwise
-  // it is the change-of-hands 0 here, and the approval's own held codes pick
-  // the window below (`operatorWindowFor`; R_DOM_ACCESS_HOLD keeps 6 h).
-  const windowHours = input.operatorWindowHours ?? OPERATOR_WINDOW_HOURS;
 
   const plan = (kind, fields) => finishPlan({
     submission_id: sid,
@@ -1402,7 +1205,6 @@ export function decideSubmission(input) {
   // What publishes that would once have held: read first, never a hold (`P_REVIEW_PRIORITY`).
   const priorityNotes = [];
   let recycled = null;
-  let firstCleared = null;
   const listingState = git.listingState ?? null;
 
   if (binding.outcome === "malformed") {
@@ -1443,17 +1245,12 @@ export function decideSubmission(input) {
     if (listedRepo && listedRepo.toLowerCase() !== identity.repo.toLowerCase() && !heldCodes.includes("R_IDENTITY_CHANGED")) {
       heldCodes.push("R_IDENTITY_CHANGED");
     }
-    // MIG-10; ID-41: never R_BINDING_CHANGED. Since 6.7.0 not for the
-    // repository's own owner or admin with a live token, nor under a binding
-    // a moderator already approved (`firstBindingCleared`).
-    if (binding.outcome === "one") {
-      firstCleared = firstBindingCleared({
-        actor: verified.actor, verdict, lineHash, records, alerts: git.alerts, denied: git.denied, oks: git.oks, ownerApprovals: git.ownerApprovals ?? [],
-        ids: identity, pluginId: verified.plugin_id, fingerprint: verified.fingerprint, ownerFile: verified.owner_file, windowHours,
-        firstParty: git.firstParty ?? null,
-      });
-      if (!firstCleared) heldCodes.push("R_FIRST_BINDING");
-    }
+    // Contract 7.0.0 (step RA): a first binding of a published listing is no
+    // hold. The service answered the line `pass` for THIS repository id
+    // (ID-9), the certificate's ids matched the baseline above (TRUST-23), and
+    // the release publishes and writes the identity record like any bound
+    // release. Until 7.0.0 it was held `R_FIRST_BINDING` unless the owner-file
+    // commit's provenance cleared it (MIG-10, ID-63).
     if (binding.outcome === "none" && listingState?.state === "frozen") {
       findings.push({ level: "error", code: "B_UNBOUND", where: null, message: "ID-25: a `frozen` listing publishes only a bound release" });
     }
@@ -1553,8 +1350,8 @@ export function decideSubmission(input) {
   // with its own code — `decide()` summarises the checks as one `P_REFUSED`
   // and folds every hold it has no documented policy code for into
   // `R_CHECK_HELD`, which is right for the legacy comment and wrong for a
-  // record: `R_FIRST_BINDING` read back as `R_CHECK_HELD` is a hold TRUST-27
-  // cannot find — then the policy's own codes, minus that fold.
+  // record: `R_BINDING_CHANGED` read back as `R_CHECK_HELD` is a hold an
+  // approval cannot find — then the policy's own codes, minus that fold.
   const reasons = [];
   const seen = new Set();
   const push = (code, opts) => {
@@ -1580,10 +1377,7 @@ export function decideSubmission(input) {
     if (r.level === "pass" && !/^P_/.test(r.code)) continue;
     push(r.code, { message: r.message });
   }
-  // A deferred approval (TRUST-27's wait, MIG-31's floor) is not stale: it
-  // stands, and this run answers with `W_APPROVAL_DEFERRED` below.
-  const deferred = Boolean(honoured.earliest);
-  if (honoured.why && !deferred) push("P_APPROVAL_STALE", { message: honoured.why });
+  if (honoured.why) push("P_APPROVAL_STALE", { message: honoured.why });
 
   // A FLOW-72 wait from the checks themselves.
   if (decision.wait) {
@@ -1643,38 +1437,12 @@ export function decideSubmission(input) {
     });
   }
 
-  if (decision.outcome === "review" && deferred) {
-    // MIG-31's "deferred, not lost", and TRUST-27's wait. The approval came
-    // before this lease was claimed, so a `held` result here was a NEW
-    // transition `approved → held` under BOT-17's act clause (3.9.0), which
-    // took the approval back, and the bot never claims `held`; under 3.10.0
-    // it named the first hold's record and was a suppressed repeat, which
-    // BOT-15's brake counts toward a park. It is a wait instead: no record
-    // and no commit (FLOW-72), the submission stays approved, and the earliest
-    // retry is the moment the approval takes effect, which the panel shows.
-    // The hold it would otherwise have been is the one this approval clears:
-    // since contract 3.0.0 every service-path hold is a change of hands
-    // (DEC-19) or, for now, `R_DOM_ACCESS_HOLD`, and an approval clears
-    // exactly those (DEC-6).
-    return waitPlan("W_APPROVAL_DEFERRED", honoured.cause, { earliest: honoured.earliest, reasons, derived: derivedFacts });
-  }
-
   if (decision.outcome === "review") {
     const heldBy = codesOf("review");
     const extras = {};
     if (heldBy.includes("R_BINDING_CHANGED")) {
       // ID-61: the service learns the window only from here.
       extras.objection_window = UPDATE_WINDOW_HOURS * 3600;
-    }
-    if (heldBy.includes("R_FIRST_BINDING") || heldBy.includes("R_BINDING_CHANGED")) {
-      if (verified.owner_file?.commit) extras.owner_file_commit = verified.owner_file.commit;
-      if (typeof verified.owner_file?.pull_request === "boolean") extras.owner_file_pull_request = verified.owner_file.pull_request;
-    }
-    if (heldBy.includes("R_FIRST_BINDING") && ["grandfathered", "frozen"].includes(listingState?.state)) {
-      if (verified.actor?.triggering_actor_id) {
-        extras.triggering_actor_id = verified.actor.triggering_actor_id;
-        extras.triggering_actor_is_owner = verified.actor.triggering_actor_id === verified.repository_owner_id;
-      }
     }
     return plan("state", {
       state: "held",
@@ -1720,30 +1488,6 @@ export function decideSubmission(input) {
       record: { ...baseRecord, decided_at: startedAt, state: "refused", reasons: ["P_OPERATOR_DENIED"] },
       drop_queue: Boolean(queued),
     });
-  }
-
-  // MIG-10 since 6.7.0: a release under a binding a moderator approved waits
-  // out that approval's operator window, so a deny of the approved release
-  // within it is never outrun by this one.
-  if (firstCleared?.by === "approved" && new Date(firstCleared.windowEndsAt).getTime() > new Date(now).getTime()) {
-    return waitPlan("W_OPERATOR_WINDOW",
-      `TRUST-32: this release's binding was approved with ${firstCleared.fingerprint}, whose operator window runs until ` +
-      `${firstCleared.windowEndsAt}; it publishes then, unless an operator denies that release`, {
-        earliest: operatorRetryHint({ windowEndsAt: firstCleared.windowEndsAt, from: startedAt }),
-        windowEndsAt: firstCleared.windowEndsAt, reasons, derived: derivedFacts,
-      });
-  }
-
-  // The owner approved the first binding with another release (finding 2):
-  // this one waits for that release to land, and is then judged against its
-  // identity record like any bound release, rather than held for a second
-  // approval.
-  if (firstCleared?.by === "owner_approved") {
-    return waitPlan("W_APPROVAL_DEFERRED",
-      `MIG-10: the owner approved this listing's first binding with ${firstCleared.fingerprint}; this release publishes ` +
-      "once that one is on main, and is held to its binding then (ID-41)", {
-        earliest: plusMs(startedAt, OPERATOR_RETRY_HINT_MINUTES * 60_000), reasons, derived: derivedFacts,
-      });
   }
 
   // DEC-8 — never before the queue entry's `publish_after` on main.

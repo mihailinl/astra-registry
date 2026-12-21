@@ -44,7 +44,6 @@ import path from "node:path";
 
 import { runValidation } from "../tools/validate.mjs";
 import { loadSources, loadPolicy, REPO_ROOT } from "../tools/lib/sources.mjs";
-import { isFirstPartyId, loadFirstParty } from "../tools/lib/first-party.mjs";
 import { parseSemver } from "../tools/lib/semver.mjs";
 import { SUPPORTED_KEYS } from "../tools/lib/platform.mjs";
 import { TAG_PATTERN } from "../tools/lib/tags.mjs";
@@ -59,12 +58,10 @@ import { checkBundlesAgree } from "./lib/certificate.mjs";
 import {
   applyIdentity,
   checkDownloadRepository,
-  compareActor,
   idAndVersionFromAssetName,
   identityFromCertificate,
 } from "./lib/identity.mjs";
 import { readBindingLine } from "./lib/binding.mjs";
-import { OWNER_FILE } from "./lib/ownership.mjs";
 import { artifactDigests, submissionFingerprint } from "./lib/policy/release.mjs";
 import { readSignedHistory, versionStanding } from "../tools/lib/signed-versions.mjs";
 import { localeSignature } from "./lib/locales.mjs";
@@ -1098,25 +1095,6 @@ export async function verifyBatch(opts, deps = {}) {
  * @param {object} deps the same seam `ingest` takes, plus the by-id readers
  */
 
-/**
- * Contract 6.32.0: the owner file's history for MIG-10 (c) — each commit with
- * its linked author and committer and its pull-request answer (no signature
- * verdict since 6.58.0) — or null when
- * any read fails or the history is longer than the bot reads.
- */
-async function ownerFileHistory(repositoryId, attested, deps = {}) {
-  const all = await (deps.commitsTouching ?? gh.commitsTouching)(repositoryId, attested, OWNER_FILE);
-  if (all?.status !== "found" || all.truncated || !Array.isArray(all.commits) || !all.commits.length) return null;
-  const out = [];
-  for (const c of all.commits) {
-    if (!c.commit) return null;
-    const pulls = await (deps.pullsForCommit ?? gh.pullsForCommit)(repositoryId, c.commit);
-    if (pulls?.status !== "found") return null;
-    out.push({ commit: c.commit, author_id: c.author_id ?? null, committer_id: c.committer_id ?? null, pull_request: pulls.pulls.length > 0 });
-  }
-  return out;
-}
-
 export async function verifyFacts(opts, deps = {}) {
   const { lease } = opts;
   const root = opts.root ?? REPO_ROOT;
@@ -1319,54 +1297,12 @@ export async function verifyFacts(opts, deps = {}) {
     reason: line.reason ?? null,
   };
 
-  // ID-63 and MIG-31: read only where a binding line makes them matter.
-  let ownerFile = null;
-  let actor = null;
-  if (binding.outcome === "one") {
-    const last = await (deps.lastCommitTouching ?? gh.lastCommitTouching)(identity.repository_id, attested, OWNER_FILE);
-    if (last.status !== "found") return out("wait", { code: "W_GITHUB_RATE_LIMITED", reason: `ID-63: ${last.reason}` });
-    let pr = null;
-    if (last.commit) {
-      const pulls = await (deps.pullsForCommit ?? gh.pullsForCommit)(identity.repository_id, last.commit);
-      if (pulls.status !== "found") return out("wait", { code: "W_GITHUB_RATE_LIMITED", reason: `ID-63: ${pulls.reason}` });
-      pr = pulls.pulls.length > 0;
-    }
-    ownerFile = { commit: last.commit, pull_request: pr, author_id: last.author_id ?? null, committer_id: last.committer_id ?? null };
-    // Contract 6.32.0 (MIG-10 (c)): for a first-party owner, every commit of
-    // the owner file, each with its pull-request answer, so one stranger
-    // anywhere in that history keeps the hold. Read only where it can matter;
-    // anything unread, partial or past ten commits is `history: null`, which
-    // holds as before rather than waiting.
-    if (last.commit && isFirstPartyId(identity.repository_owner_id, (deps.firstParty ?? loadFirstParty(REPO_ROOT).ids))) {
-      ownerFile.history = await ownerFileHistory(identity.repository_id, attested, deps);
-    }
-    if (identity.run_id) {
-      const run = await (deps.workflowRun ?? gh.workflowRun)(identity.repository_id, identity.run_id);
-      const found = run?.status === "found" ? { status: "found", triggering_actor_id: run.triggering_actor_id } : { status: "transient", reason: run?.reason };
-      // MIG-31 since 6.7.0: a check, not a floor. Asked only when the account
-      // is not the owner: its permission on the repository, and public
-      // membership of the organisation the repository's name says owns it.
-      let permission = null;
-      let membership = null;
-      if (found.status === "found" && found.triggering_actor_id && found.triggering_actor_id !== identity.repository_owner_id) {
-        const login = run.triggering_actor_login ?? null;
-        permission = login
-          ? await (deps.collaboratorPermission ?? gh.collaboratorPermission)(identity.repository_id, login)
-          : { status: "transient", reason: "the run names no login for its triggering actor" };
-        membership = login
-          ? await (deps.publicOrgMember ?? gh.publicOrgMember)(identity.repository_owner_id, login)
-          : { status: "transient", reason: "the run names no login for its triggering actor" };
-      }
-      const cmp = compareActor({ identity, actor: found, permission, membership });
-      if (cmp.outcome === "wait") return out("wait", { code: cmp.code, reason: cmp.reason });
-      actor = {
-        triggering_actor_id: run.triggering_actor_id,
-        // 6.32.0: the run's original actor, for MIG-10 (c); null when unread.
-        actor_id: run.actor_id ?? null,
-        floor_days: 0, privileged: cmp.privileged === true, basis: cmp.basis,
-      };
-    }
-  }
+  // Contract 7.0.0 (step RA): nothing about the owner file's commits or the
+  // run's actor is read any more. Until then ID-63 read who committed the
+  // owner file and whether a pull request carried it, and MIG-31 read the
+  // run's triggering actor and its permission, all to decide whether a first
+  // binding was held `R_FIRST_BINDING`. The binding line at the attested
+  // commit and the service's `pass` for this repository id are the one proof.
 
   const digests = assets.map((a) => `${a.platform}:${a.sha256}`).sort();
   const [pluginId] = ids;
@@ -1385,8 +1321,6 @@ export async function verifyFacts(opts, deps = {}) {
     published_at: normaliseTime(release.published_at),
     assets: assets.map(({ id: _i, version: _v, ...a }) => a),
     binding,
-    owner_file: ownerFile,
-    actor,
   });
 }
 

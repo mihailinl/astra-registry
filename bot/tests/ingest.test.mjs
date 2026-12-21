@@ -1199,49 +1199,6 @@ await test("an id past 2^53 comes out of the response text, not out of JSON.pars
   assert(String(JSON.parse(body).id) !== answer.id, "the parse really does lose it — the premise holds");
 });
 
-await test("ID-63's two reads: the owner-file commit, and whether a pull request carried it", async () => {
-  const listUrl = `${API}/repositories/1203676452/commits` +
-    `?sha=${"a".repeat(40)}&path=.well-known%2Fastra-plugin-owner&per_page=1`;
-  const withPull = stubFetch({
-    [listUrl]: { status: 200, body: JSON.stringify([{ sha: "b".repeat(40), author: { id: 193032699 }, committer: { id: 19864447 } }]) },
-    [`${API}/repositories/1203676452/commits/${"b".repeat(40)}/pulls`]: {
-      status: 200, body: JSON.stringify([{ number: 17 }]),
-    },
-  });
-  const last = await gh.lastCommitTouching(1203676452, "a".repeat(40), ".well-known/astra-plugin-owner", { fetchImpl: withPull });
-  assertEqual(last.status, "found", last.reason);
-  assertEqual(last.commit, "b".repeat(40), "the newest commit touching the file up to the attested one");
-  // re-review of #512, blocker 1: the signer is read beside the linked author, as a separate id
-  assertEqual(`${last.author_id}/${last.committer_id}`, "193032699/19864447", "the linked author and the committer (the signer)");
-  const pulls = await gh.pullsForCommit(1203676452, "b".repeat(40), { fetchImpl: withPull });
-  assertEqual(pulls.status, "found", pulls.reason);
-  assertEqual(pulls.pulls.join(","), "17", "GitHub ties it to #17");
-
-  const noPull = await gh.pullsForCommit(1203676452, "c".repeat(40), {
-    fetchImpl: stubFetch({
-      [`${API}/repositories/1203676452/commits/${"c".repeat(40)}/pulls`]: { status: 200, body: "[]" },
-    }),
-  });
-  assertEqual(noPull.status, "found", noPull.reason);
-  assertEqual(noPull.pulls.length, 0, "tied to no pull request is an answer");
-});
-
-await test("a transient read reports no pull request — it reports that it did not read", async () => {
-  // The distinction the record has to keep. "GitHub was rate-limited" and
-  // "this commit reached the default branch with nobody reviewing it" look
-  // the same to anyone reading `pull_request: false`, and only one of them is
-  // evidence. `pulls` is null, never an empty list, when the read failed.
-  const answer = await gh.pullsForCommit(1203676452, "d".repeat(40), {
-    fetchImpl: stubFetch({
-      [`${API}/repositories/1203676452/commits/${"d".repeat(40)}/pulls`]: {
-        status: 403, headers: { "retry-after": "60" },
-      },
-    }),
-  });
-  assertEqual(answer.status, "transient", answer.reason);
-  assertEqual(answer.pulls, null, "an unread list is null, never []");
-});
-
 await test("a file is read at the attested commit, by repository id", async () => {
   // ID-22: at the attested commit, whatever the default branch says today.
   const url = `${API}/repositories/1203676452/contents/.well-known/astra-plugin-owner?ref=${"a".repeat(40)}`;
@@ -1255,21 +1212,6 @@ await test("a file is read at the attested commit, by repository id", async () =
     fetchImpl: stubFetch({ [url]: { status: 404 } }),
   });
   assertEqual(absent.status, "not_found", "no file is a fact; a rate limit is not");
-});
-
-await test("the run's triggering actor, for MIG-31's comparison with .17", async () => {
-  const answer = await gh.workflowRun("mihailinl/AstraPlugins", "32409258885", {
-    fetchImpl: stubFetch({
-      [`${API}/repos/mihailinl/AstraPlugins/actions/runs/32409258885`]: {
-        status: 200,
-        body: JSON.stringify({ id: 32409258885, actor: { id: 1 }, triggering_actor: { login: "mihailinl", id: 193032699 } }),
-      },
-    }),
-  });
-  assertEqual(answer.status, "found", answer.reason);
-  assertEqual(answer.triggering_actor_id, "193032699", "read as a base-10 string, and from triggering_actor");
-  // The live value: run 32409258885 of text-utils 0.1.3 was triggered by
-  // account 193032699, which is `.17` on that same certificate.
 });
 
 await test("a repository id that is not an id is refused before a request is made", async () => {
@@ -3329,13 +3271,7 @@ const svcLease = { submission_id: SVC_SID, repo: REPO, tag: TAG, trigger: "poll"
 
 /** One `verify` run against a world assembled from the arguments. */
 async function verifyRun({
-  assets, certRepo = null, repoIds = null, ghFail = null, ownerFile = null, spy = null, fail = {}, actorId = FIXTURE_OWNER_ID,
-  // MIG-31 since 6.7.0: what GitHub says of an account that is not the owner.
-  permission = { status: "unreadable", reason: "HTTP 403: Must have push access to view collaborator permission.", permission: null },
-  membership = { status: "not_found", reason: "HTTP 404" },
-  asked = null,
-  // Contract 6.32.0: MIG-10 (c)'s inputs — the first-party set and the owner file's history.
-  firstParty = new Set(), commitsTouching = null,
+  assets, certRepo = null, repoIds = null, ghFail = null, ownerFile = null, spy = null, fail = {}, extraReads = null,
 } = {}) {
   const github = fakeGitHub({ repo: REPO, tag: TAG, assets });
   const assetsDir = fs.mkdtempSync(path.join(os.tmpdir(), "astra-svc-assets-"));
@@ -3367,14 +3303,9 @@ async function verifyRun({
       commitInRepository: async () => ({ status: "found", reason: "HTTP 200" }),
       fileAtCommit: async () => (ownerFile === null ? { status: "not_found", reason: "HTTP 404" } : { status: "found", reason: "HTTP 200", content: ownerFile }),
     },
-    lastCommitTouching: async () => ({ status: "found", reason: "HTTP 200", commit: "9".repeat(40) }),
-    pullsForCommit: async () => ({ status: "found", reason: "HTTP 200", pulls: [4] }),
-    workflowRun: async () => ({ status: "found", reason: "HTTP 200", triggering_actor_id: actorId, actor_id: actorId, triggering_actor_login: "a-pusher" }),
-    firstParty,
-    commitsTouching: commitsTouching ?? (async () => ({ status: "found", reason: "HTTP 200", truncated: false,
-      commits: [{ commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID, committer_id: FIXTURE_OWNER_ID }, { commit: "8".repeat(40), author_id: "700000555", committer_id: "700000556" }] })),
-    collaboratorPermission: async () => permission,
-    publicOrgMember: async (...args) => { asked?.push(args); return membership; },
+    // The readers verify used until contract 7.0.0 (ID-63's owner-file commit
+    // and MIG-31's actor). Handed in so a test can prove none is called.
+    ...(extraReads ?? {}),
   });
   return { v, assetsDir };
 }
@@ -3481,138 +3412,24 @@ await test("github: release and asset reads throw GitHubUnanswered for everythin
   assertEqual(await outcome(() => gh.downloadAsset("https://github.com/o/r/releases/download/v1/a", 0, answer(200))), "refused", "over the cap is a finding, not a hiccup");
 });
 
-await test("verify: a binding line at the attested commit, with ID-63's and MIG-31's reads beside it", async () => {
+// Contract 7.0.0 (step RA): the binding line at the attested commit is read,
+// and nothing about who committed the owner file or who ran the build. Until
+// then ID-63 read the owner file's commit and pull request, and MIG-31 the
+// run's actor, to decide `R_FIRST_BINDING`. Watched failing: with the
+// `lastCommitTouching` read restored in `verifyFacts`, `called` is not empty.
+await test("verify: 7.0.0 — an unsigned owner file's binding line is read, and no owner-file commit or actor is", async () => {
   const token = "Abcdefghijklmnopqrstuv0123";
-  const { v } = await verifyRun({ assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n` });
+  const called = [];
+  const record = (name) => async () => { called.push(name); return { status: "found", reason: "HTTP 200" }; };
+  const { v } = await verifyRun({
+    assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n`,
+    extraReads: Object.fromEntries(["lastCommitTouching", "pullsForCommit", "commitsTouching", "workflowRun", "collaboratorPermission", "publicOrgMember"].map((n) => [n, record(n)])),
+  });
+  assertEqual(v.outcome, "ok", JSON.stringify(v.findings.filter((f) => f.level === "error")));
   assertEqual(v.binding.outcome, "one", JSON.stringify(v.binding));
   assertEqual(v.binding.token_hash, crypto.createHash("sha256").update(token).digest("hex").slice(0, 16), "§0.7's token_hash");
-  assertEqual(v.owner_file.commit, "9".repeat(40), "ID-63's owner-file commit");
-  assertEqual(v.owner_file.pull_request, true, "and whether a pull request carried it");
-  assertEqual(v.actor.triggering_actor_id, FIXTURE_OWNER_ID, "MIG-31's actor");
-});
-
-// Contract 6.32.0 (MIG-10 (c); review of #512, H1): for a first-party owner,
-// verify reads the owner file's WHOLE history, each commit with its pull
-// request answer, and the run's original actor; for anyone else it reads
-// neither history nor more calls. A partial history is none.
-await test("verify: a first-party owner's owner-file history and original actor are read; anyone else's are not", async () => {
-  const token = "Abcdefghijklmnopqrstuv0123";
-  const own = await verifyRun({ assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n`, firstParty: new Set([FIXTURE_OWNER_ID]) });
-  assertEqual(JSON.stringify(own.v.owner_file.history), JSON.stringify([
-    { commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID, committer_id: FIXTURE_OWNER_ID, pull_request: true },
-    { commit: "8".repeat(40), author_id: "700000555", committer_id: "700000556", pull_request: true },
-  ]), "the owner file's history, every commit, with its committer (re-review of #512, blocker 1) and no signature verdict (6.58.0)");
-  assertEqual(own.v.actor.actor_id, FIXTURE_OWNER_ID, "the run's original actor");
-  let asked = 0;
-  const other = await verifyRun({ assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n`,
-    commitsTouching: async () => { asked += 1; return { status: "found", commits: [], truncated: false }; } });
-  assertEqual(asked, 0, "the history was read for an owner outside the first-party set");
-  assertEqual("history" in other.v.owner_file, false);
-  const partial = await verifyRun({ assets: [conformingAsset()], ownerFile: `astra-binding: ${token}\n`, firstParty: new Set([FIXTURE_OWNER_ID]),
-    commitsTouching: async () => ({ status: "found", commits: [{ commit: "9".repeat(40), author_id: FIXTURE_OWNER_ID }], truncated: true }) });
-  assertEqual(partial.v.owner_file.history, null, "a history longer than the bot reads was judged in part");
-});
-
-// `compareActor` (bot/lib/identity.mjs) builds a `reason` that NAMES the
-// account for its "floor" outcome ("the build was started by account …").
-// `verify` is its one caller, and reads `cmp.reason` only on `cmp.outcome ===
-// "wait"` — the floor outcome falls through, and only `triggering_actor_id`
-// and `floor_days` survive into `v.actor`. This drives that call with a
-// mismatched account end to end and walks the WHOLE verify result for the
-// id, so a future edit that starts handing `cmp.reason` on instead of
-// `cmp.floor_days` is a red test rather than a quiet leak into a facts file
-// or, through `decideSubmission`'s `verified.actor`, into a record.
-await test("MIG-31: a mismatched triggering actor's id reaches only `v.actor.triggering_actor_id`, never a reason or a finding", async () => {
-  const LEAK_ACTOR = "424242424242";
-  const identity = await import("../lib/identity.mjs");
-  const { v } = await verifyRun({ assets: [conformingAsset()], ownerFile: "astra-binding: Abcdefghijklmnopqrstuv0123\n", actorId: LEAK_ACTOR });
-  assertEqual(v.outcome, "ok", JSON.stringify(v.findings ?? v));
-  assertEqual(v.actor.triggering_actor_id, LEAK_ACTOR, "the mismatched id still reaches the typed field");
-  assertEqual(v.actor.floor_days, 0, "no floor since 6.7.0, and a number is not the account id");
-  assertEqual(v.actor.privileged, false, "an account GitHub shows nothing privileged about is a moderator's");
-  const leaks = [];
-  const walk = (value, keyPath) => {
-    if (value == null) return;
-    if (typeof value === "string") { if (value.includes(LEAK_ACTOR)) leaks.push(keyPath); return; }
-    if (Array.isArray(value)) { value.forEach((x, i) => walk(x, `${keyPath}[${i}]`)); return; }
-    if (typeof value === "object") {
-      for (const [k, x] of Object.entries(value)) {
-        // The typed fields allowed to carry it: the triggering actor, and since
-        // contract 6.32.0 the run's original actor (MIG-10 (c)), which is the
-        // same account in this fixture.
-        if (k === "triggering_actor_id" || k === "actor_id") continue;
-        walk(x, `${keyPath}.${k}`);
-      }
-    }
-  };
-  walk(v, "v");
-  assertEqual(leaks.join(", "), "", `the account id leaked outside its typed field: ${leaks.join(", ")}`);
-
-});
-
-// MIG-31 since contract 6.7.0, end to end through `verify`: the floor that
-// hit every organisation's repository is a check. Watched red: verify not
-// asking the permission (the admin case reads as not privileged); verify
-// treating a transient read as an answer.
-await test("MIG-31 (6.7.0): verify — an org repo's admin publishes with no floor, a non-admin is a moderator's, a failed read waits", async () => {
-  const OTHER = "424242424243";
-  const binding = "astra-binding: Abcdefghijklmnopqrstuv0123\n";
-  const admin = await verifyRun({ assets: [conformingAsset()], ownerFile: binding, actorId: OTHER, permission: { status: "found", permission: "admin" } });
-  assertEqual(admin.v.outcome, "ok", JSON.stringify(admin.v));
-  assertEqual(JSON.stringify([admin.v.actor.privileged, admin.v.actor.floor_days, admin.v.actor.basis]), JSON.stringify([true, 0, "admin"]));
-  const asked = [];
-  const member = await verifyRun({ assets: [conformingAsset()], ownerFile: binding, actorId: OTHER, membership: { status: "found", reason: "HTTP 204" }, asked });
-  assertEqual(member.v.actor.privileged, true, "a public member of the owning organisation is privileged");
-  assertEqual(JSON.stringify(asked), JSON.stringify([[FIXTURE_OWNER_ID, "a-pusher"]]),
-    "membership was asked of something other than the repository's owner BY ID (review of #480)");
-  const writer = await verifyRun({ assets: [conformingAsset()], ownerFile: binding, actorId: OTHER, permission: { status: "found", permission: "write" } });
-  assertEqual(JSON.stringify([writer.v.outcome, writer.v.actor.privileged, writer.v.actor.floor_days]), JSON.stringify(["ok", false, 0]),
-    "a non-admin is a moderator's decision: no floor, no wait");
-  const failed = await verifyRun({ assets: [conformingAsset()], ownerFile: binding, actorId: OTHER, permission: { status: "transient", reason: "HTTP 502" } });
-  assertEqual(failed.v.outcome, "wait", "a permission read that failed decided something");
-});
-
-await test("the owner file's newest commit names the GitHub account it is linked to, or none (ID-63; MIG-10's self path)", async () => {
-  const url = `${API}/repositories/${FIXTURE_REPOSITORY_ID}/commits?sha=${"a".repeat(40)}&path=.well-known%2Fastra-plugin-owner&per_page=1`;
-  const ask = (body) => gh.lastCommitTouching(FIXTURE_REPOSITORY_ID, "a".repeat(40), ".well-known/astra-plugin-owner", { fetchImpl: stubFetch({ [url]: { status: 200, body } }) });
-  const linked = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "x", email: "x@example.invalid" } }, author: { login: "owner", id: 280318216 }, committer: { id: 19864447 } }]));
-  assertEqual(JSON.stringify([linked.commit, linked.author_id, linked.committer_id]), JSON.stringify(["9".repeat(40), "280318216", "19864447"]), "the linked account, not the committer, beside the committer's own id");
-  // Contract 6.58.0: a commit through GitHub's contents API is unsigned
-  // (`verification.reason` `unsigned`), links author and committer to the
-  // owner and reads exactly like a signed one: no signature verdict is read.
-  const api = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "owner", email: "280318216+owner@users.noreply.github.com" }, verification: { verified: false, reason: "unsigned" } }, author: { login: "owner", id: 280318216 }, committer: { login: "owner", id: 280318216 } }]));
-  assertEqual(JSON.stringify([api.author_id, api.committer_id]), JSON.stringify(["280318216", "280318216"]), "an unsigned API commit by the owner reads as the owner's");
-  assertEqual("verified" in api, false, "a signature verdict is still read");
-const unlinked = await ask(JSON.stringify([{ sha: "9".repeat(40), commit: { author: { name: "x" } }, author: null, committer: { id: 19864447 } }]));
-  assertEqual(unlinked.author_id, null, "a commit linked to no account must not borrow the committer's id");
-});
-
-await test("the collaborator permission and public membership reads: admin, push-access 403, rate limit, 204 and 404", async () => {
-  const url = `${API}/repositories/${FIXTURE_REPOSITORY_ID}/collaborators/a-pusher/permission`;
-  const ask = (route) => gh.collaboratorPermission(FIXTURE_REPOSITORY_ID, "a-pusher", { fetchImpl: stubFetch({ [url]: route }) });
-  const admin = await ask({ status: 200, body: JSON.stringify({ permission: "admin", role_name: "admin" }) });
-  assertEqual(JSON.stringify([admin.status, admin.permission]), JSON.stringify(["found", "admin"]));
-  const refused = await ask({ status: 403, body: JSON.stringify({ message: "Must have push access to view collaborator permission." }) });
-  assertEqual(refused.status, "unreadable", "GitHub's push-access refusal is an answer, not a transient failure");
-  const limited = await ask({ status: 403, headers: { "x-ratelimit-remaining": "0" }, body: JSON.stringify({ message: "API rate limit exceeded" }) });
-  assertEqual(limited.status, "transient", "a rate limit is not an answer");
-  const other403 = await ask({ status: 403, body: JSON.stringify({ message: "Resource not accessible by integration" }) });
-  assertEqual(other403.status, "transient", "a 403 that is not the push-access answer waits");
-  // Review of #480: the organisation is the repository's owner BY ID, read
-  // first, never the name in the repository's path.
-  const orgOwner = { status: 200, body: JSON.stringify({ login: "MINICE-AI", id: 280318216, type: "Organization" }) };
-  const m = (status, owner = orgOwner) => gh.publicOrgMember("280318216", "a-pusher", { fetchImpl: stubFetch({
-    [`${API}/user/280318216`]: owner,
-    [`${API}/orgs/MINICE-AI/public_members/a-pusher`]: { status },
-  }) });
-  assertEqual((await m(204)).status, "found");
-  assertEqual((await m(404)).status, "not_found");
-  assertEqual((await m(502)).status, "transient");
-  assertEqual((await m(204, { status: 200, body: JSON.stringify({ login: "someone", id: 280318216, type: "User" }) })).status, "not_found",
-    "a user-owned repository has no organisation to be a member of");
-  assertEqual((await m(204, { status: 200, body: JSON.stringify({ login: "MINICE-AI", id: 1, type: "Organization" }) })).status, "transient",
-    "an owner answer naming another id is not read as the owner");
-  assertEqual((await m(204, { status: 502 })).status, "transient", "an unread owner waits");
+  assertEqual("owner_file" in v || "actor" in v, false, "verify reports no owner-file commit and no actor");
+  assertEqual(JSON.stringify(called), "[]", "verify called a provenance reader");
 });
 
 await test("check: the facts file carries codes and levels and nothing that names anything; the card is derived under `.12`", async () => {

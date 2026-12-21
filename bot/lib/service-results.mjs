@@ -36,9 +36,12 @@ const DERIVED = Object.freeze([
   "plugin_id", "version", "tag", "commit", "artifact_digests", "fingerprint", "repository_id", "repository_owner_id",
 ]);
 
-/** The result kinds a golden file exists for, one per §4.4 shape this workflow posts. */
+/**
+ * The result kinds a golden file exists for, one per §4.4 shape this workflow
+ * posts. `held-first-binding` went in contract 7.0.0 with `R_FIRST_BINDING`.
+ */
 export const RESULT_KINDS = Object.freeze([
-  "published", "held", "held-first-binding", "held-binding-changed", "delayed", "refused", "refused-flow67",
+  "published", "held", "held-binding-changed", "delayed", "refused", "refused-flow67",
   "reported", "wait",
 ]);
 

@@ -2073,7 +2073,6 @@ import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   ALERT_EVENTS,
-  FIRST_BINDING_WAIT_DAYS,
   OK_SCHEMA,
   OPERATOR_RETRY_HINT_MINUTES,
   OPERATOR_WINDOW_HOURS,
@@ -2100,7 +2099,6 @@ import { TRUST14_CODES, mergeAlerts } from "../lib/trust14.mjs";
 import { ACTED_OUTCOMES, VERDICT_VALUES, leaksIn, scanFiles } from "../lib/scan-verdict-leaks.mjs";
 import { submissionDigest, submissionFingerprint } from "../lib/policy/release.mjs";
 import { cleanEnv } from "../../tools/lib/git-env.mjs";
-import { compareActor } from "../lib/identity.mjs";
 // The floor MIG-31 imposed until contract 6.7.0, kept here only as the
 // distance historic fixtures put their times at.
 const ACTOR_MISMATCH_FLOOR_DAYS = 14;
@@ -2388,26 +2386,39 @@ test("ID-25: a listing with an identity record publishes only a bound release", 
 test("ID-41 row 6 is `R_BINDING_CHANGED`, and its result carries the objection window (ID-61)", () => {
   const ident = { repo: P.repo, repository_id: P.rid, repository_owner_id: P.oid, token_hash: "1".repeat(16) };
   const plan = decideWith({
-    verified: verified({ binding: { outcome: "one", token: "t".repeat(24), token_hash: "2".repeat(16), code: null, alert: false, reason: null }, owner_file: { commit: "9".repeat(40), pull_request: true } }),
+    verified: verified({ binding: { outcome: "one", token: "t".repeat(24), token_hash: "2".repeat(16), code: null, alert: false, reason: null } }),
     ask: ask({ verdict: "pass" }),
     git: git({ existing: existing({ identity: ident }), records: [baseline()] }),
   });
   assert.equal(plan.state, "held");
   assert.ok(codes(plan).includes("R_BINDING_CHANGED"));
   assert.equal(typeof plan.result_extra.objection_window, "number");
-  assert.equal(plan.result_extra.owner_file_commit, "9".repeat(40));
-  assert.equal(plan.result_extra.owner_file_pull_request, true);
+  assert.ok(!("owner_file_commit" in plan.result_extra), "7.0.0: the owner-file commit is no longer read or reported");
 });
 
-test("MIG-10: a line on a published listing with no identity record is `R_FIRST_BINDING`, never `R_BINDING_CHANGED`", () => {
+
+// Contract 7.0.0 (step RA): the first binding line on a published listing with
+// no identity record publishes once the service answers it `pass` for this
+// repository id; nothing about the owner file's commit or the build's actor is
+// read. Watched failing: with `heldCodes.push("R_FIRST_BINDING")` restored,
+// the plan is `held`.
+test("7.0.0: an unsigned owner file's first binding on a published listing publishes and writes the identity record, with no hold", () => {
+  const line = { outcome: "one", token: "t".repeat(24), token_hash: "2".repeat(16), code: null, alert: false, reason: null };
   const plan = decideWith({
-    verified: verified({ binding: { outcome: "one", token: "t".repeat(24), token_hash: "2".repeat(16), code: null, alert: false, reason: null }, owner_file: { commit: "9".repeat(40), pull_request: false } }),
+    verified: verified({ binding: line }),
     ask: ask({ verdict: "pass" }),
     git: git({ existing: existing(), records: [baseline()], listingState: { state: "grandfathered" } }),
   });
-  assert.ok(codes(plan).includes("R_FIRST_BINDING"));
-  assert.ok(!codes(plan).includes("R_BINDING_CHANGED"));
-  assert.ok(!codes(plan).includes("R_CHECK_HELD"), "the hold keeps its own code in the record, not decide()'s fold");
+  assert.equal(plan.state, "published", `${plan.kind} ${JSON.stringify(codes(plan))}`);
+  assert.ok(!codes(plan).includes("R_FIRST_BINDING"));
+  assert.ok(plan.identity_records.some((r) => r.plugin_id === P.id && r.record.token_hash === "2".repeat(16)), "the binding was not recorded");
+  // The repository-id pin stays: the same line from a recreated repository is held, never bound.
+  const moved = decideWith({
+    verified: verified({ binding: line, repository_id: "999999999" }),
+    ask: ask({ verdict: "pass" }),
+    git: git({ existing: existing(), records: [baseline()], listingState: { state: "grandfathered" } }),
+  });
+  assert.notEqual(moved.state, "published", `a first binding from another repository id published: ${JSON.stringify(codes(moved))}`);
 });
 
 test("ID-9: `B_BINDING_UNUSABLE` and `W_ELIGIBILITY_UNREADABLE` from the one word `ask` sends", () => {
@@ -2637,7 +2648,7 @@ test("TRUST-14/TRUST-32 at a reinstated window: the three-run sequence — alert
   assert.equal(undelivered.wait.code, "W_ALERT_UNDELIVERED");
 });
 
-test("BOT-26: no held record is not honoured, an approval of any age is (5.8.0), and an owner-built first binding a day after its hold is (TRUST-27 at 0)", () => {
+test("BOT-26: no held record is not honoured, an approval of any age is (5.8.0), and a first binding held before 7.0.0 publishes when its claim comes round", () => {
   const rec = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: approval().decided_at, delivered_at: "2026-09-20T00:00:00Z", run: "1/1" };
   const noHold = approvedRun({ git: { records: [transfer] }, alerts: new Map([[FP, rec]]) });
   assert.equal(noHold.state, "held", "(1): an approval with no `held` record on main clears nothing");
@@ -2649,22 +2660,19 @@ test("BOT-26: no held record is not honoured, an approval of any age is (5.8.0),
   const line = { outcome: "one", token: "t".repeat(24), token_hash: "2".repeat(16), code: null, alert: false, reason: null };
   const binding = decideWith({
     lease: { claimed_from: "approved" },
-    verified: verified({ binding: line, owner_file: { commit: "9".repeat(40), pull_request: false } }),
+    verified: verified({ binding: line }),
     ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval()] }, notice: { kind: "approved", status: "sent", accepted_at: "2026-09-20T00:00:00Z" } }),
     git: git({ existing: existing(), records: [baseline(), heldRecord({ reasons: ["R_FIRST_BINDING"], decided_at: hoursBefore(P.now, 24) })], alerts: new Map([[FP, rec]]) }),
   });
-  // TRUST-27 has been 0 in the contract since 2.1.0 and in this code since
-  // 2026-10-06. An owner-built first binding approved a day after its hold,
-  // with the operator window run and the notice accepted, publishes. Until
-  // then this run waited `W_APPROVAL_DEFERRED` for the rest of 7 days.
-  assert.equal(FIRST_BINDING_WAIT_DAYS, 0, "TRUST-27's period is the contract's 0 (2.1.0)");
-  assert.equal(binding.state, "published", `TRUST-27 at 0: ${binding.kind} ${binding.state ?? ""} ${binding.wait?.code ?? ""}`);
-  assert.equal(binding.record.moderator, "mod-7", "the approval cleared the first-binding hold");
+  // Contract 7.0.0: a first binding is not held, so a release held
+  // `R_FIRST_BINDING` before then publishes when its claim comes round,
+  // approved or not: there is no hold left for the approval to clear.
+  assert.equal(binding.state, "published", `a pre-7.0.0 first-binding hold: ${binding.kind} ${binding.state ?? ""} ${binding.wait?.code ?? ""}`);
   // (1) and TRUST-27 never put `P_APPROVAL_STALE` in a record: (1) has no
   // hold of this fingerprint for the approval to return to. From 3.7.0 to
   // 5.7.0 only an approval refused for its age did.
   assert.deepEqual(codes(noHold), ["R_IDENTITY_CHANGED"], `(1): ${JSON.stringify(codes(noHold))}`);
-  assert.ok(!binding.reasons.some((r) => r.code === "P_APPROVAL_STALE"), `TRUST-27: ${JSON.stringify(binding.reasons.map((r) => r.code))}`);
+  assert.ok(!binding.reasons.some((r) => r.code === "P_APPROVAL_STALE"), `${JSON.stringify(binding.reasons.map((r) => r.code))}`);
 });
 
 // Contract 5.8.0 (OD-28) removed BOT-26 (4). From 3.7.0 to 5.7.0 an approval
@@ -2956,219 +2964,9 @@ const fbRun = ({ actor = null, version, tag, verdict = "pass", records = [baseli
 });
 const heldCodesOf = (plan) => plan.record?.reasons ?? [];
 
-test("6.7.0 (MIG-10): the owner's own first binding, with a live token, publishes with no moderator; a foreign actor is held", () => {
-  const owner = fbRun({ actor: { triggering_actor_id: P.oid, floor_days: 0, privileged: true, basis: "owner" } });
-  assert.equal(owner.state, "published", `the owner's first binding was not published: ${owner.kind} ${JSON.stringify(heldCodesOf(owner))} ${owner.wait?.code ?? ""}`);
-  const admin = fbRun({ actor: { triggering_actor_id: "700000555", floor_days: 0, privileged: true, basis: "admin" } });
-  assert.equal(admin.state, "published", "a repository admin's first binding was held");
-  const foreign = fbRun({ actor: { triggering_actor_id: "700000555", floor_days: 0, privileged: false, basis: "not_shown" } });
-  assert.equal(foreign.state, "held");
-  assert.ok(heldCodesOf(foreign).includes("R_FIRST_BINDING"), JSON.stringify(heldCodesOf(foreign)));
-  const member = fbRun({ actor: { triggering_actor_id: "700000555", floor_days: 0, privileged: true, basis: "org_member" } });
-  assert.ok(heldCodesOf(member).includes("R_FIRST_BINDING"), "an organisation member binding the organisation's listing to themself was not held");
-  const noActor = fbRun({ actor: null });
-  assert.ok(heldCodesOf(noActor).includes("R_FIRST_BINDING"), "a build nobody could attribute was not held");
-  const dead = fbRun({ actor: { triggering_actor_id: P.oid, floor_days: 0, privileged: true, basis: "owner" }, verdict: "B_BINDING_UNUSABLE" });
-  assert.notEqual(dead.state, "published", "the owner's release with a token the service will not use was published");
-  // A token the service did not answer `pass` for (a shadow answer here) is
-  // not live: the owner's first binding is held as before.
-  const unproven = decideWith({
-    shadow: true,
-    verified: fbVerified({ actor: { triggering_actor_id: P.oid, floor_days: 0, privileged: true, basis: "owner" } }),
-    ask: ask({ verdict: "shadow", gates: { stop_status: "no_stop", decisions: [] }, notice: { kind: "first", status: "pending" } }),
-    git: git({ existing: existing(), listingState: { state: "grandfathered" }, records: [baseline()] }),
-  });
-  assert.match(String(unproven.why ?? ""), /would have been state held/,
-    `a first binding whose token the service did not answer \`pass\` for was cleared: ${unproven.why}`);
-  // Every identity check stands: a listing whose source.repo moved still holds R_IDENTITY_CHANGED.
-  const moved = decideWith({
-    verified: fbVerified({ actor: { triggering_actor_id: P.oid, floor_days: 0, privileged: true, basis: "owner" } }),
-    ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [] }, notice: { kind: "first", status: "pending" } }),
-    git: git({ existing: existing({ repo: "a-stranger/dice-roller-old" }), listingState: { state: "grandfathered" }, records: [baseline()] }),
-  });
-  assert.equal(moved.state, "held");
-  assert.deepEqual(heldCodesOf(moved), ["R_IDENTITY_CHANGED"], "the owner's cleared first binding took an identity hold with it");
-});
 
-// Adversarial review of #480 (HIGH): a stranger's large pull request also
-// adds `.well-known/astra-plugin-owner` with a token the STRANGER minted —
-// anyone can mint one for any repository id, so the service answers `pass` —
-// the owner merges it, and the owner's own next build would bind the listing
-// to the stranger. ID-63 is that takeover. The self path now needs the owner
-// file's newest commit to be the owner's own direct commit. Watched red: the
-// self path without the owner-file test publishes the stranger's binding.
-//
-// Contract 6.58.0: no signature is asked. A plain commit through GitHub's
-// contents API by the owner (author and committer both the owner, GitHub's
-// `verification.reason` `unsigned`, AstraPlugins 469f5b03) binds with no
-// moderator. Watched red: with `ownFile` asking `verified === true` again,
-// the unsigned cases below hold.
-test("6.7.0 (MIG-10, ID-63): the owner's build over a stranger's merged owner file is held; the owner's own direct commit clears, signed or not (6.58.0)", () => {
-  const owner = { triggering_actor_id: P.oid, floor_days: 0, privileged: true, basis: "owner" };
-  const run = (ownerFile, actor = owner) => decideWith({
-    verified: fbVerified({ actor, owner_file: ownerFile }),
-    ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [] }, notice: { kind: "first", status: "pending" } }),
-    git: git({ existing: existing(), listingState: { state: "grandfathered" }, records: [baseline()] }),
-  });
-  const stranger = run({ commit: "9".repeat(40), pull_request: true, author_id: "700000555", committer_id: "700000555" });
-  assert.ok(heldCodesOf(stranger).includes("R_FIRST_BINDING"), "the owner's build over a stranger's merged owner file bound the listing");
-  for (const [what, file] of [
-    ["a pull request the owner authored", { commit: "9".repeat(40), pull_request: true, author_id: P.oid, committer_id: P.oid }],
-    ["a direct commit by another account", { commit: "9".repeat(40), pull_request: false, author_id: "700000555", committer_id: "700000555" }],
-    ["a commit GitHub links to no account", { commit: "9".repeat(40), pull_request: false, author_id: null }],
-    ["an owner file nobody read", null],
-    ["no commit", { commit: null, pull_request: false, author_id: P.oid, committer_id: P.oid }],
-    // The owner's noreply e-mail set by a write collaborator, or a forged patch
-    // applied with `git am`: linked to the owner as author, committed by
-    // another account (or by GitHub's web editor).
-    ["a commit authored as the owner and committed by another account", { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: "700000555" }],
-    ["a web-flow commit authored as the owner (a web-UI commit is a moderator's)", { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: "19864447" }],
-    ["a commit with no linked committer", { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: null }],
-  ]) {
-    assert.ok(heldCodesOf(run(file)).includes("R_FIRST_BINDING"), `${what} cleared the first binding`);
-  }
-  // 469f5b03's shape: unsigned, direct (no pull request), the owner as both
-  // author and committer, the owner's build.
-  const unsigned = { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: P.oid };
-  const own = run(unsigned);
-  assert.equal(own.state, "published", `the owner's own unsigned direct commit did not clear: ${JSON.stringify(heldCodesOf(own))}`);
-  // A field no reader asks for any more changes nothing: a commit a reader
-  // marked `verified` either way is the same commit.
-  for (const verified of [true, false]) {
-    assert.equal(run({ ...unsigned, verified }).state, "published", `a signature verdict of ${verified} changed the answer`);
-  }
-  // Only the owner's own and an admin's/maintainer's build is exempt: the same
-  // unsigned file with a stranger's build is a moderator's, and so is one with
-  // no attributable build.
-  const admin = run(unsigned, { triggering_actor_id: "700000555", floor_days: 0, privileged: true, basis: "admin" });
-  assert.equal(admin.state, "published", `an admin's build of the owner's unsigned commit was held: ${JSON.stringify(heldCodesOf(admin))}`);
-  const foreign = run(unsigned, { triggering_actor_id: "700000555", floor_days: 0, privileged: false, basis: "not_shown" });
-  assert.ok(heldCodesOf(foreign).includes("R_FIRST_BINDING"), "a stranger's build of the owner's unsigned commit cleared");
-  const member = run(unsigned, { triggering_actor_id: "700000555", floor_days: 0, privileged: true, basis: "org_member" });
-  assert.ok(heldCodesOf(member).includes("R_FIRST_BINDING"), "an organisation member's build of the owner's unsigned commit cleared");
-  assert.ok(heldCodesOf(run(unsigned, null)).includes("R_FIRST_BINDING"), "a build nobody could attribute cleared");
-});
 
-// Contract 6.32.0 (the owner's report §1.14; POLICY §3.2): a first binding
-// inside Astra's own accounts, by NUMERIC id, is not held. The set is
-// policy/first-party.json's; `knice` (36719) looks like KNICE and is a
-// stranger. Watched red: with `firstPartyBinding`'s owner-id test removed,
-// 36719 clears; with its actor test removed, a stranger's build clears; with
-// its `every` test removed, an older stranger's owner-file commit clears; with
-// the call in `firstBindingCleared` removed, no first-party id clears. Since
-// 6.58.0 it asks no signature: an unsigned commit of a first-party account
-// clears (watched red: with `c.verified === true` back, it is held).
-test("6.32.0 (MIG-10): a first binding whose repository owner is a first-party numeric id is not held; 36719 and a stranger in its history are", async () => {
-  const { loadFirstParty } = await import("../../tools/lib/first-party.mjs");
-  const { firstPartyBinding } = await import("../lib/service-decide.mjs");
-  const real = loadFirstParty(REPO);
-  assert.deepEqual(real.problems, []);
-  assert.deepEqual([...real.ids].sort(), ["114572819", "193032699", "280318216"], "policy/first-party.json is not the verified set");
-  // The owner file's whole history (review of #512, H1): each commit linked
-  // to a first-party id, committed by one and from no pull request (no
-  // signature is asked since 6.58.0); the newest heads it.
-  const commitOf = (id, over = {}) => ({ commit: "9".repeat(40), pull_request: false, author_id: id, committer_id: id, ...over });
-  const ownerFileOf = (id, older = []) => ({ ...commitOf(id), history: [commitOf(id), ...older] });
-  const actorOf = (id, over = {}) => ({ actor_id: id, triggering_actor_id: id, floor_days: 0, privileged: false, basis: "not_shown", ...over });
-  const cleared = (id, over = {}) => firstBindingCleared({
-    actor: actorOf(id), verdict: "pass", lineHash: "ab".repeat(8),
-    ids: { repository_id: P.rid, repository_owner_id: id }, pluginId: P.id, ownerFile: ownerFileOf(id), firstParty: real.ids, ...over,
-  });
-  const stranger = "700000555";
-  for (const id of ["280318216", "114572819", "193032699"]) {
-    assert.deepEqual(cleared(id), { by: "first_party" }, `first-party id ${id} was held`);
-    assert.equal(cleared(id, { actor: actorOf(stranger) }), null, `${id}: a stranger's build cleared`);
-    assert.equal(cleared(id, { actor: actorOf(id, { actor_id: stranger }) }), null, `${id}: a stranger's ORIGINAL actor cleared (a first-party re-run)`);
-    assert.equal(cleared(id, { actor: actorOf(id, { triggering_actor_id: stranger }) }), null, `${id}: a stranger's re-run cleared`);
-    assert.equal(cleared(id, { actor: null }), null, `${id}: no actor read (no run_id) cleared`);
-    assert.equal(cleared(id, { actor: actorOf(id, { actor_id: null }) }), null, `${id}: an unread original actor cleared`);
-    assert.equal(cleared(id, { ownerFile: ownerFileOf(stranger) }), null, `${id}: a stranger's owner-file commit cleared`);
-    // 6.58.0: no signature is asked, so a plain API commit of a first-party account is no hold,
-    // whatever a reader once wrote in the old `verified` field.
-    assert.deepEqual(cleared(id, { ownerFile: { ...ownerFileOf(id), history: [{ ...commitOf(id), verified: false }] } }), { by: "first_party" }, `${id}: an unsigned first-party owner-file commit was held`);
-    assert.equal(cleared(id, { ownerFile: { ...ownerFileOf(id), history: [{ ...commitOf(id), pull_request: true }] } }), null, `${id}: an owner file from a pull request cleared`);
-    // A token a stranger committed before the repository moved to Astra's own account.
-    assert.equal(cleared(id, { ownerFile: ownerFileOf(id, [commitOf(stranger, { commit: "8".repeat(40) })]) }), null, `${id}: an older stranger's owner-file commit cleared`);
-    assert.deepEqual(cleared(id, { ownerFile: ownerFileOf(id, [commitOf(id, { commit: "8".repeat(40) })]) }), { by: "first_party" }, `${id}: an all-first-party history was held`);
-    // re-review of #512, blocker 1: GitHub verifies the COMMITTER's signature, so an author link alone proves nothing
-    assert.equal(cleared(id, { ownerFile: { ...ownerFileOf(id), history: [{ ...commitOf(id), committer_id: stranger }] } }), null, `${id}: a commit authored as first party and signed by a stranger cleared`);
-    assert.equal(cleared(id, { ownerFile: ownerFileOf(id, [commitOf(id, { commit: "8".repeat(40), committer_id: stranger })]) }), null, `${id}: an older commit signed by a stranger cleared`);
-    assert.equal(cleared(id, { ownerFile: { ...ownerFileOf(id), history: [{ ...commitOf(id), committer_id: "19864447" }] } }), null, `${id}: a web-flow commit cleared (a moderator's)`);
-    assert.equal(cleared(id, { ownerFile: { ...ownerFileOf(id), history: [{ ...commitOf(id), committer_id: null }] } }), null, `${id}: a commit with no linked committer cleared`);
-    assert.equal(cleared(id, { ownerFile: { ...commitOf(id) } }), null, `${id}: an owner file with no history read cleared`);
-    assert.equal(cleared(id, { ownerFile: { ...commitOf(id), history: [commitOf(id, { commit: "7".repeat(40) })] } }), null, `${id}: a history not headed by ID-63's newest commit cleared`);
-    assert.equal(cleared(id, { ownerFile: null }), null, `${id}: an unread owner file cleared`);
-    assert.equal(cleared(id, { verdict: "B_BINDING_UNUSABLE" }), null, `${id}: a binding the service did not pass cleared`);
-    assert.equal(cleared(id, { firstParty: null }), null, `${id}: cleared with no first-party set read`);
-  }
-  // The look-alike: login knice/KNICE is id 36719, a stranger, and a record
-  // naming it is never first party; nor is a login, or a padded number.
-  assert.equal(cleared("36719"), null, "36719 (knice) was treated as first party");
-  assert.equal(cleared("36719", { actor: actorOf("193032699"), ownerFile: ownerFileOf("193032699") }), null,
-    "a repository owned by 36719 cleared because a first-party account built it and wrote its owner file");
-  assert.equal(firstPartyBinding({ ids: { repository_owner_id: "KNICE" }, actor: actorOf("KNICE"), ownerFile: ownerFileOf("KNICE"), firstParty: real.ids }), false, "a login was matched");
-  assert.equal(firstPartyBinding({ ids: { repository_owner_id: "0193032699" }, actor: actorOf("0193032699"), ownerFile: ownerFileOf("0193032699"), firstParty: real.ids }), false, "a padded id was matched");
 
-  // End to end: the same release, held without the set and published with it.
-  const actor = actorOf(P.oid);
-  const ownerFile = ownerFileOf(P.oid);
-  assert.ok(heldCodesOf(fbRun({ actor, ownerFile })).includes("R_FIRST_BINDING"), "the fixture's first binding is not held without the set");
-  const own = fbRun({ actor, ownerFile, firstParty: new Set([P.oid]) });
-  assert.equal(own.state, "published", `a first-party first binding was held: ${JSON.stringify(heldCodesOf(own))}`);
-  assert.ok(heldCodesOf(fbRun({ actor: actorOf(stranger), ownerFile, firstParty: new Set([P.oid]) })).includes("R_FIRST_BINDING"),
-    "a stranger's build of a first-party repository was not held");
-});
-
-test("6.7.0 (MIG-10): a second tag under a binding a moderator approved is not held again; it waits the first's window, and a deny stops it", () => {
-  const firstFp = fbVerified().fingerprint;
-  // The first release is another submission than the tag that follows it.
-  const held = heldRecord({ submission_id: P.sid2, reasons: ["R_FIRST_BINDING"], decision_id: "3".repeat(32), decided_at: hoursBefore(P.now, 30) });
-  const alertFor = (over = {}) => new Map([[firstFp, {
-    schema: ALERT_SCHEMA, fingerprint: firstFp, event: "approval", approval_decided_at: hoursBefore(P.now, 28),
-    delivered_at: hoursBefore(P.now, WINDOW_H + 1), run: "1/1", digest: FULL, held_decision_id: "3".repeat(32),
-    token_hash: FB_LINE.token_hash, ...over,
-  }]]);
-  const foreign = { triggering_actor_id: "700000555", floor_days: 0, privileged: false, basis: "not_shown" };
-  const second = (over) => fbRun({ actor: foreign, version: "0.2.1", tag: "v0.2.1", records: [baseline(), held], ...over });
-
-  const passed = second({ alerts: alertFor() });
-  assert.equal(passed.state, "published", `the second tag under the approved binding: ${passed.kind} ${JSON.stringify(heldCodesOf(passed))} ${passed.wait?.code ?? ""} ${passed.why ?? ""}`);
-  const running = second({ alerts: alertFor({ delivered_at: hoursBefore(P.now, 1) }), windowHours: WINDOW_H });
-  assert.equal(running.wait?.code, "W_OPERATOR_WINDOW", "the second tag published inside the approved release's operator window");
-  // 6.32.0: with no window an alert delivered an hour ago covers the next tag at once.
-  const noWindow = second({ alerts: alertFor({ delivered_at: hoursBefore(P.now, 1) }) });
-  assert.equal(noWindow.state, "published", `at 0 h the second tag waited: ${noWindow.kind} ${noWindow.wait?.code ?? ""}`);
-  const denied = second({ alerts: alertFor(), denied: new Set([firstFp]) });
-  assert.ok(heldCodesOf(denied).includes("R_FIRST_BINDING"), "a denied approval still covered the binding");
-  // Review of #480 (MEDIUM): an approval later rejected, refused or stopped
-  // exempts nothing (MIG-10's first sentence).
-  for (const [state, reasons] of [["refused", ["M_REJECT"]], ["refused", ["E_DERIVED_LISTING_INVALID"]], ["stopped", ["A_STOP"]]]) {
-    const ended = { ...held, state, reasons, decision_id: "5".repeat(32), decided_at: hoursBefore(P.now, 20) };
-    const after = second({ alerts: alertFor(), records: [baseline(), held, ended] });
-    assert.ok(heldCodesOf(after).includes("R_FIRST_BINDING"), `an approval whose release was then ${state} (${reasons}) covered the next tag: ${after.kind} ${after.state} ${after.why ?? ""} ${after.wait?.code ?? ""}`);
-  }
-  // Re-review of #480: the rejection or stop names ANOTHER fingerprint of the
-  // approved release's submission (assets re-uploaded under the same tag),
-  // or none at all. Matched by submission, and by repository id and tag.
-  for (const [what, ended] of [
-    ["an M_REJECT naming the submission's other fingerprint", { submission_id: P.sid2, fingerprint: "6".repeat(16), state: "refused", reasons: ["M_REJECT"] }],
-    ["a stop of the submission naming no fingerprint", { submission_id: P.sid2, state: "stopped", reasons: ["A_STOP"] }],
-    ["a stop of the same tag of the same repository id", { submission_id: "0192f1c2-3b4a-7c5d-8e6f-1a2b3c4d5e99", tag: P.tag, repository_id: P.rid, state: "stopped", reasons: ["A_STOP"] }],
-  ]) {
-    const rec = { decision_id: "7".repeat(32), decided_at: hoursBefore(P.now, 20), plugin_id: P.id, ...ended };
-    const after = second({ alerts: alertFor(), records: [baseline(), held, rec] });
-    assert.ok(heldCodesOf(after).includes("R_FIRST_BINDING"), `${what} left the cover standing: ${after.kind} ${after.state ?? ""}`);
-  }
-  // The control: a bot refusal of another submission's bytes ends nothing.
-  const unrelated = second({ alerts: alertFor(), records: [baseline(), held, { decision_id: "8".repeat(32), submission_id: "0192f1c2-3b4a-7c5d-8e6f-1a2b3c4d5e98", tag: "v9.9.9", repository_id: P.rid, fingerprint: "9".repeat(16), state: "refused", reasons: ["E_DERIVED_LISTING_INVALID"], decided_at: hoursBefore(P.now, 20) }] });
-  assert.equal(unrelated.state, "published", `an unrelated refusal ended the cover: ${unrelated.kind}`);
-  const otherToken = second({ alerts: alertFor({ token_hash: "4".repeat(16) }) });
-  assert.ok(heldCodesOf(otherToken).includes("R_FIRST_BINDING"), "an approval of another binding token covered this one");
-  const oldAlert = second({ alerts: alertFor({ token_hash: undefined }) });
-  assert.ok(heldCodesOf(oldAlert).includes("R_FIRST_BINDING"), "an alert that names no binding (from before 6.7.0) covered one");
-  const otherRepo = second({ alerts: alertFor(), records: [baseline(), heldRecord({ reasons: ["R_FIRST_BINDING"], decision_id: "3".repeat(32), repository_owner_id: "1" })] });
-  assert.ok(heldCodesOf(otherRepo).includes("R_FIRST_BINDING"), "an approval of a hold under another owner id covered this one");
-});
 
 // ── 6.7.0 (BOT-26, TRUST-32): the 64-bit label binds nothing ───────────────
 //
@@ -3525,12 +3323,8 @@ function goldenPlans() {
     // Since contract 3.0.0 only a change of hands holds (DEC-19): a transfer.
     // Until then this golden was a first listing held `R_FIRST_LISTING`.
     held: decideWith({ git: git({ existing: existing(), records: [transfer] }) }),
-    "held-first-binding": decideWith({
-      verified: verified({ binding: line, owner_file: { commit: "9".repeat(40), pull_request: false }, actor: { triggering_actor_id: P.oid } }),
-      ask: ask({ verdict: "pass" }), git: git({ existing: existing(), records: [baseline()], listingState: { state: "grandfathered" } }),
-    }),
     "held-binding-changed": decideWith({
-      verified: verified({ binding: line, owner_file: { commit: "9".repeat(40), pull_request: true } }),
+      verified: verified({ binding: line }),
       ask: ask({ verdict: "pass" }), git: git({ existing: existing({ identity: ident }), records: [baseline()] }),
     }),
     // The service path makes no `delayed` since contract 3.0.0 (DEC-19), so
@@ -3657,14 +3451,18 @@ test("B-T3.5: one golden file per result kind, each the body this module builds 
   }
 });
 
-test("B-T3.5: the members that apply and no others — `publish_after`, `read_commit`, `objection_window`, the owner file, the actor", () => {
+test("B-T3.5: the members that apply and no others — `publish_after`, `read_commit`, `objection_window`, and since 7.0.0 no owner file or actor", () => {
   const plans = goldenPlans();
   const b = (k) => goldenBody(k, plans[k]);
   assert.ok("publish_after" in b("delayed") && !("publish_after" in b("published")));
   assert.ok("read_commit" in b("refused-flow67") && !("decision_id" in b("refused-flow67")));
-  assert.ok("objection_window" in b("held-binding-changed") && !("objection_window" in b("held-first-binding")));
-  assert.ok("owner_file_commit" in b("held-first-binding") && "owner_file_pull_request" in b("held-binding-changed"));
-  assert.ok("triggering_actor_id" in b("held-first-binding") && !("triggering_actor_id" in b("held-binding-changed")));
+  assert.ok("objection_window" in b("held-binding-changed") && !("objection_window" in b("held")));
+  // Contract 7.0.0: the owner-file pair and the actor pair are no longer read, so no result carries them.
+  for (const k of RESULT_KINDS) {
+    for (const m of ["owner_file_commit", "owner_file_pull_request", "triggering_actor_id", "triggering_actor_is_owner"]) {
+      assert.ok(!(m in b(k)), `${k} carries ${m}`);
+    }
+  }
   assert.ok("wait" in b("wait") && !("state" in b("wait")));
   assert.throws(() => resultBody({ ...plans["held-binding-changed"], result_extra: { ...plans["held-binding-changed"].result_extra, bogus: 1 } }) && composeBody("astra.plugins.bot-result/1", { ...b("held"), bogus: 1 }));
 });
@@ -4082,42 +3880,6 @@ test("BOT-35: a historical `held:after:` re-hold on main is read, the approval t
   }
 });
 
-test("BOT-34: with a re-hold on main, TRUST-27's wait and MIG-31's floor still count from the submission's first hold", () => {
-  // Until re-holds wrote records, the only `held` record of a fingerprint was
-  // the first hold, and TRUST-27's wait and MIG-31's 14-day floor counted from
-  // it (`honourApproval`'s `heldRecord`). A re-hold written beside it from
-  // 3.10.0 to 5.7.0, and still on `main`, must not restart either: each is the
-  // owner's time to see a first binding somebody else started, counted from
-  // when the hold became public, and both have passed here. B below is such a
-  // historical record, read and never written (BOT-35).
-  const line = { outcome: "one", token: "t".repeat(24), token_hash: "2".repeat(16), code: null, alert: false, reason: null };
-  const firstAt = hoursBefore(P.now, (ACTOR_MISMATCH_FLOOR_DAYS + WITHDRAWN_APPROVAL_MAX_DAYS + 4) * 24);
-  const lapsedAt = hoursBefore(P.now, (ACTOR_MISMATCH_FLOOR_DAYS + WITHDRAWN_APPROVAL_MAX_DAYS + 3) * 24);
-  const reheldAt = hoursBefore(P.now, 48);
-  const givenAt = hoursBefore(P.now, 24);
-  const A = { schema: "astra.registry.decision/1", ...HELD_FACTS, submission_id: P.sid, fingerprint: FP, state: "held", reasons: ["R_FIRST_BINDING"], decided_at: firstAt,
-    decision_id: decisionId(submissionKey({ submission_id: P.sid, fingerprint: FP, state: "held" })) };
-  const B = { ...A, reasons: ["R_FIRST_BINDING", "P_APPROVAL_STALE"], decided_at: reheldAt,
-    decision_id: decisionId(submissionKey({ submission_id: P.sid, fingerprint: FP, state: "held", after: lapsedAt })) };
-  const run = (records) => decideWith({
-    lease: { claimed_from: "approved" },
-    verified: verified({ binding: line, owner_file: { commit: "9".repeat(40), pull_request: false }, actor: { triggering_actor_id: "700000555", floor_days: ACTOR_MISMATCH_FLOOR_DAYS } }),
-    ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval({ decided_at: givenAt })] }, notice: { kind: "approved", status: "sent", accepted_at: firstAt } }),
-    git: git({ existing: existing(), listingState: { state: "grandfathered" }, records }),
-  });
-  const before = run([baseline(), A]);
-  assert.notEqual(before.state, "held", `the fixture is wrong: with the first hold alone the approval is deferred (${JSON.stringify(codes(before))})`);
-  const after = run([baseline(), A, B]);
-  assert.notEqual(after.state, "held",
-    `the re-hold restarted the wait counted from the hold's record: ${JSON.stringify(after.reasons?.find((r) => r.code === "P_APPROVAL_STALE")?.message ?? codes(after))}`);
-  // Both runs honour the approval and name TRUST-14's alert, as a cleared
-  // change of hands does (DEC-6); since 6.32.0 (no window) beside publishing.
-  assert.equal(before.state, "published", `${before.kind} ${before.wait?.code ?? ""}`);
-  assert.equal(before.alert?.event, "approval", "the fixture's approval was not honoured with the first hold alone");
-  assert.equal(after.kind, before.kind);
-  assert.deepEqual(after.wait?.code, before.wait?.code);
-  assert.deepEqual(after.alert, before.alert);
-});
 
 // ── a deferred approval is a wait (MIG-31; TRUST-27) ────────────────────────
 //
@@ -4156,46 +3918,8 @@ const firstBindingRun = ({ heldAt, givenAt, mig31, now = P.now, alerts = new Map
 });
 const plusDays = (at, d) => hoursBefore(at, -d * 24);
 
-test("MIG-31 (6.7.0): a non-owner's approved first binding is not deferred: no floor, no `W_APPROVAL_DEFERRED`", () => {
-  const heldAt = hoursBefore(P.now, 3 * 24);
-  const givenAt = hoursBefore(P.now, 2 * 24);
-  const plan = firstBindingRun({ heldAt, givenAt, mig31: true });
-  assert.notEqual(plan.wait?.code, "W_APPROVAL_DEFERRED", `a moderator's approval of a non-owner's first binding was deferred: ${JSON.stringify(plan.wait)}`);
-  assert.ok(!(plan.reasons ?? []).some((r) => /^MIG-31\b/.test(r.message ?? "")), "a reason still cites MIG-31's floor");
-  assert.ok(!(plan.reasons ?? []).some((r) => r.code === "P_APPROVAL_STALE"), JSON.stringify(plan.reasons?.map((r) => r.code)));
-});
 
-test("TRUST-27 at 0: an owner-built first binding's approval is never deferred, and since 6.7.0 neither is a non-owner's", () => {
-  const heldAt = hoursBefore(P.now, 24);
-  const givenAt = hoursBefore(P.now, 4);
-  // Watched failing at FIRST_BINDING_WAIT_DAYS = 7, which deferred this run to
-  // the seventh day after the hold.
-  const owner = firstBindingRun({ heldAt, givenAt, mig31: false });
-  assert.notEqual(owner.wait?.code, "W_APPROVAL_DEFERRED", `${owner.kind} ${owner.state ?? ""} ${owner.wait?.code ?? ""}`);
-  assert.ok(!(owner.reasons ?? []).some((r) => r.code === "P_APPROVAL_STALE"), JSON.stringify(owner.reasons));
-  // Since 6.7.0 MIG-31 defers nothing either.
-  const other = firstBindingRun({ heldAt, givenAt, mig31: true });
-  assert.notEqual(other.wait?.code, "W_APPROVAL_DEFERRED", `${other.kind} ${other.state ?? ""} ${other.wait?.code ?? ""}`);
-});
 
-test("MIG-31: after the floor ends the same approval publishes, however old it is by its own clock", () => {
-  const heldAt = hoursBefore(P.now, 16 * 24);
-  const givenAt = hoursBefore(P.now, 15 * 24); // fifteen days old by its own clock
-  const floorEnd = plusDays(heldAt, ACTOR_MISMATCH_FLOOR_DAYS); // two days ago
-  assert.ok(floorEnd < P.now && givenAt < hoursBefore(P.now, WITHDRAWN_APPROVAL_MAX_DAYS * 24), "the fixture is wrong");
-  // TRUST-14's alert for this approval went out and its window has run.
-  const alert = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: givenAt, delivered_at: hoursBefore(P.now, OPERATOR_WINDOW_HOURS + 1), run: "1/1" };
-  const after = firstBindingRun({ heldAt, givenAt, mig31: true, alerts: new Map([[FP, alert]]) });
-  assert.equal(after.state, "published", `${after.kind} ${after.wait?.code ?? ""} ${JSON.stringify(after.reasons?.find((r) => r.code === "P_APPROVAL_STALE")?.message ?? codes(after))}`);
-  assert.equal(after.record.moderator, "mod-7", "the approval given fifteen days ago cleared the hold");
-  assert.ok(!codes(after).includes("P_APPROVAL_STALE"));
-  // Until contract 5.8.0 the same approval with no floor in front of it was
-  // counted from `decided_at` and had aged, and the contrast was what the
-  // floor bought. With no age limit both publish.
-  const unfloored = firstBindingRun({ heldAt, givenAt, mig31: false, alerts: new Map([[FP, alert]]) });
-  assert.equal(unfloored.state, "published", `${unfloored.kind} ${JSON.stringify(codes(unfloored))}`);
-  assert.ok(!codes(unfloored).includes("P_APPROVAL_STALE"));
-});
 
 // ── the triggering actor's id reaches only its typed field (MIG-31) ────────
 //
@@ -4256,33 +3980,6 @@ const actorRun = ({ heldAt, givenAt, actorId, floorDays = ACTOR_MISMATCH_FLOOR_D
   now,
 });
 
-test("MIG-31: the triggering actor's id reaches only the typed `triggering_actor_id` field, never a reason, a wait's cause or a record — non-owner, approval stale, actor unreadable, actor == owner", () => {
-  const heldAt1 = hoursBefore(P.now, 3 * 24);
-  const givenAt1 = hoursBefore(P.now, 2 * 24);
-  const alert = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: givenAt1, delivered_at: hoursBefore(P.now, OPERATOR_WINDOW_HOURS + 1), run: "1/1" };
-  const other = actorRun({ heldAt: heldAt1, givenAt: givenAt1, actorId: LEAK_ACTOR, floorDays: 0, alerts: new Map([[FP, alert]]) });
-  assert.equal(other.state, "published", JSON.stringify(codes(other)));
-  assertNoAccountLeak(other, LEAK_ACTOR, "non-owner, approved");
-  assert.ok(!("triggering_actor_id" in resultBody(other, {})), "a published plan carries no hold extras at all");
-
-  const stale = actorRun({ heldAt: heldAt1, givenAt: givenAt1, actorId: LEAK_ACTOR, floorDays: 0, approvalOver: { decided_at: "not a time" } });
-  assert.ok(stale.reasons?.some((r) => r.code === "P_APPROVAL_STALE"), JSON.stringify(stale.reasons?.map((r) => r.code)));
-  assertNoAccountLeak(stale, LEAK_ACTOR, "approval stale");
-
-  const unreadable = actorRun({ heldAt: heldAt1, givenAt: givenAt1, actorId: null, floorDays: 0 });
-  assert.notEqual(unreadable.wait?.code, "W_APPROVAL_DEFERRED", "an unread actor imposed a floor");
-  assertNoAccountLeak(unreadable, LEAK_ACTOR, "actor unreadable");
-
-  const owner = actorRun({ heldAt: heldAt1, givenAt: givenAt1, actorId: P.oid, floorDays: 0 });
-  assert.notEqual(owner.wait?.code, "W_APPROVAL_DEFERRED", JSON.stringify(owner.wait));
-  assertNoAccountLeak(owner, LEAK_ACTOR, "actor == owner");
-
-  // `compareActor` never names the account in any outcome since 6.7.0.
-  for (const permission of [{ status: "found", permission: "admin" }, { status: "unreadable" }, { status: "transient", reason: "HTTP 502" }]) {
-    const cmp = compareActor({ identity: { repository_owner_id: P.oid }, actor: { status: "found", triggering_actor_id: LEAK_ACTOR }, permission, membership: { status: "not_found" } });
-    assert.ok(!cmp.reason.includes(LEAK_ACTOR), `compareActor's reason names the account: ${cmp.reason}`);
-  }
-});
 
 test("TRUST-14: the alert record lands with the delivery the channel reported, and not without one", () => {
   const t = registryTree();
@@ -4443,11 +4140,10 @@ test("docs/POLICY.md §3.2 states the numbers bot/lib/service-decide.mjs enforce
   assert.ok(section.includes("**An approval does not expire.**"), "the approval maximum's withdrawal");
   assert.ok(section.includes(`**${UPDATE_WINDOW_HOURS} hours** earlier`), "the update window");
   assert.ok(section.includes(`the operator window is **${OPERATOR_WINDOW_HOURS} hours**`), "the operator window");
-  assert.ok(section.includes(`**${FIRST_BINDING_WAIT_DAYS} days** after the record`), "TRUST-27's wait");
-  // MIG-31 since contract 6.7.0: a check, not a floor. The section must say
-  // so and must not state the 14 days as a rule any more.
-  assert.ok(section.includes("**Who built a first binding is checked, not waited out**"), "MIG-31's check");
-  assert.ok(!section.includes(`**${ACTOR_MISMATCH_FLOOR_DAYS} days** after the record`), "the section still states MIG-31's withdrawn floor");
+  // Contract 7.0.0: a first binding is not held, so neither TRUST-27's wait
+  // nor MIG-31's check is stated any more.
+  assert.ok(section.includes("**A first binding is not held**"), "7.0.0's first binding");
+  assert.ok(!section.includes("TRUST-27") && !section.includes("MIG-31"), "the section still states a retired first-binding rule");
 });
 
 // A hash, not a byte count, so this reads the same whatever the checker's
@@ -4639,7 +4335,6 @@ test("end to end, in shadow: the same lease commits nothing and posts nothing", 
 // ── §4.4's bound on a wait's earliest retry (contract 3.12.0) ───────────────
 
 import {
-  FIRST_BINDING_WAIT_DAYS as TRUST27_DAYS_FOR_BOUND,
   MAX_WAIT_DAYS,
   boundedEarliest,
 } from "../lib/service-decide.mjs";
@@ -4653,12 +4348,11 @@ test("§4.4: a wait's earliest retry is at most 15 days after the run's start, a
   assert.throws(() => boundedEarliest(start, "not a time"), /at most 15 days/, "an unreadable time refuses");
 });
 
-test("§4.4's 15 days stays the wire bound with MIG-31's floor gone (6.7.0), and covers TRUST-27's wait", () => {
+test("§4.4's 15 days stays the wire bound with MIG-31's floor gone (6.7.0)", () => {
   // It was MIG-31's 14-day floor plus a day. 6.7.0 removed the floor and kept
   // the bound, which the service enforces on every wait; moving it is a wire
   // change, so it is pinned here as a number.
   assert.equal(MAX_WAIT_DAYS, 15);
-  assert.ok(TRUST27_DAYS_FOR_BOUND < MAX_WAIT_DAYS);
 });
 
 import { resultBody as resultBodyForBound } from "../lib/service-results.mjs";
@@ -4905,7 +4599,7 @@ test("BOT-23: a record that cannot be read at the commit that added it is held b
 test("BOT-23: a re-hold whose codes differ from the first hold's echoes the first hold's record", () => {
   const ident = { repo: P.repo, repository_id: P.rid, repository_owner_id: P.oid, token_hash: "1".repeat(16) };
   const plan = decideWith({
-    verified: verified({ binding: lineOf("2".repeat(16)), owner_file: { commit: "9".repeat(40), pull_request: true } }),
+    verified: verified({ binding: lineOf("2".repeat(16)) }),
     ask: ask({ verdict: "pass" }),
     git: git({ existing: existing({ identity: ident }), records: [baseline()] }),
   });
@@ -4926,7 +4620,7 @@ test("BOT-23: a re-hold whose codes differ from the first hold's echoes the firs
   assert.deepEqual(body.reasons.map((r) => r.code), ["R_FIRST_BINDING"], "the result carries this run's codes, not the record's");
   assert.deepEqual(recordAgreement(body, first), [], "BOT-23 against the record on main");
   assert.ok(!("objection_window" in body), "an `R_BINDING_CHANGED` member rode a result whose record holds none");
-  assert.equal(body.owner_file_commit, "9".repeat(40), "the owner file of a binding hold rides with it");
+  assert.ok(!("owner_file_commit" in body), "7.0.0: no owner-file member rides any result");
 });
 
 test("BOT-23: a fingerprinted refusal re-decided with other codes echoes the refusal on main", () => {
@@ -5033,7 +4727,7 @@ test("T1/T3: no FLOW-13 row, and no FLOW-67 no-listing message, cites a contract
 // honoured: the release falls back to a moderator's approval with its window,
 // or stays held.
 
-import { firstBindingCleared, ownerApproval } from "../lib/service-decide.mjs";
+import { ownerApproval } from "../lib/service-decide.mjs";
 import * as OwnerAuth from "./fixtures/authenticator.mjs";
 import { ACT_CODES, actRecord } from "../lib/operator-act.mjs";
 
@@ -5118,55 +4812,8 @@ test("§4.7: a key revoked after its act was applied is not honoured; a moderato
   }
 });
 
-test("MIG-10 (review finding 9): the owner's approve of the alert's held record ends the window for later tags of the binding, as an OK does", () => {
-  const lineHash = "ab".repeat(8);
-  const alert = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: "2026-09-26T08:00:00Z", delivered_at: "2026-09-26T09:00:00Z", run: "1/1", token_hash: lineHash, held_decision_id: OWNER_HELD, digest: FULL };
-  const held = heldRecord({ reasons: ["R_FIRST_BINDING"] });
-  const args = { verdict: "pass", lineHash, records: [held], alerts: new Map([[FP, alert]]), denied: new Set(), ids: { repository_id: P.rid, repository_owner_id: P.oid }, pluginId: P.id, fingerprint: "f".repeat(16), windowHours: WINDOW_H };
-  const before = firstBindingCleared(args);
-  assert.equal(before.by, "approved");
-  assert.notEqual(before.windowEndsAt, alert.delivered_at);
-  const after = firstBindingCleared({ ...args, ownerApprovals: [ownerAct()] });
-  assert.equal(after.windowEndsAt, alert.delivered_at, "the owner's approve did not end the MIG-10 window");
-  const other = firstBindingCleared({ ...args, ownerApprovals: [ownerAct({ digest: `${FP}${"0".repeat(48)}` })] });
-  assert.notEqual(other.windowEndsAt, alert.delivered_at, "an approve of another digest ended the window");
-});
 
-test("TRUST-32 (re-review of #512, nit 3): a binding approved together with R_DOM_ACCESS_HOLD keeps its 6 h for later tags, though the window is 0", () => {
-  const lineHash = "ab".repeat(8);
-  const alert = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: "2026-09-26T08:00:00Z", delivered_at: "2026-09-26T09:00:00Z", run: "1/1", token_hash: lineHash, held_decision_id: OWNER_HELD };
-  const args = (reasons) => ({ verdict: "pass", lineHash, records: [heldRecord({ reasons })], alerts: new Map([[FP, alert]]), denied: new Set(), ids: { repository_id: P.rid, repository_owner_id: P.oid }, pluginId: P.id, fingerprint: "f".repeat(16), windowHours: 0 });
-  assert.equal(firstBindingCleared(args(["R_FIRST_BINDING"])).windowEndsAt, alert.delivered_at, "a plain first binding kept a window at 0");
-  assert.equal(firstBindingCleared(args(["R_FIRST_BINDING", "R_DOM_ACCESS_HOLD"])).windowEndsAt, "2026-09-26T15:00:00Z", "R_DOM_ACCESS_HOLD's 6 h was dropped for a later tag");
-});
 
-test("MIG-10 (review finding 2): the owner's approve of a first binding covers a later tag, which waits for it to land instead of being held again", () => {
-  const line = { outcome: "one", token: "t".repeat(24), token_hash: "2".repeat(16), code: null, alert: false, reason: null };
-  const aFacts = { repo: P.repo, tag: "v0.1.9", id: P.id, version: "0.1.9", commit: P.commit, digests: DIGESTS };
-  const aDigest = submissionDigest(aFacts);
-  const A = { schema: "astra.registry.decision/1", ...HELD_FACTS, tag: aFacts.tag, version: aFacts.version, submission_id: P.sid2,
-    fingerprint: aDigest.slice(0, 16), state: "held", reasons: ["R_FIRST_BINDING"], decided_at: "2026-09-25T00:00:00Z", decision_id: OWNER_HELD };
-  const act = { jti: "9".repeat(32), kid: "owner-phone", at: "2026-09-26T09:00:00Z",
-    target: { held_decision_id: OWNER_HELD, digest: aDigest, fingerprint: A.fingerprint, plugin_id: P.id, version: "0.1.9", tag: "v0.1.9", repo: P.repo, repository_id: P.rid, commit: P.commit } };
-  const run = (acts, records = [baseline(), A]) => decideWith({
-    verified: verified({ binding: line }),
-    ask: ask({ verdict: "pass" }),
-    git: git({ existing: existing(), records, ownerApprovals: acts }),
-  });
-  const held = run([]);
-  assert.equal(held.state, "held", `${held.kind} ${JSON.stringify(held.wait ?? null)}`);
-  assert.ok(codes(held).includes("R_FIRST_BINDING"));
-  const covered = run([act]);
-  assert.equal(covered.kind, "wait", `the later tag was not covered: ${covered.kind} ${JSON.stringify(codes(covered))}`);
-  assert.equal(covered.wait.code, "W_APPROVAL_DEFERRED");
-  const cleared = firstBindingCleared({ verdict: "pass", lineHash: "2".repeat(16), records: [A], ids: { repository_id: P.rid, repository_owner_id: P.oid }, pluginId: P.id, fingerprint: FP, ownerApprovals: [act] });
-  assert.deepEqual([cleared.by, cleared.windowEndsAt], ["owner_approved", act.at]);
-  // Not for another digest, another plugin's hold, a denied or a stopped release.
-  assert.equal(run([{ ...act, target: { ...act.target, digest: `${A.fingerprint}${"0".repeat(48)}` } }]).state, "held");
-  assert.equal(run([act], [baseline(), { ...A, repository_owner_id: "999" }]).state, "held");
-  assert.equal(decideWith({ verified: verified({ binding: line }), ask: ask({ verdict: "pass" }), git: git({ existing: existing(), records: [baseline(), A], ownerApprovals: [act], denied: new Set([A.fingerprint]) }) }).state, "held");
-  assert.equal(run([act], [baseline(), A, { ...A, state: "stopped", decision_id: "3".repeat(32) }]).state, "held");
-});
 
 test("§4.7 (review finding 8): under a pin that fails its own rules the ingest honours no owner approval", () => {
   const t = fs.mkdtempSync(path.join(os.tmpdir(), "owner-approval-pin-"));

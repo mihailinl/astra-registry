@@ -242,10 +242,11 @@ is pinned all the same: a release built from another repository, or by another
 account, is refused or held exactly as for a bound listing (§8).
 
 Binding needs a Minice account carrying `publish:plugin` (every Astra owner, or
-a `publisher`), a binding line in the repository, a new tag, and one
-`R_FIRST_BINDING` hold that a moderator approves — none when the repository's
-owner (or an admin or maintainer) built it with a live token, and one per
-binding, not per tag (since contract 6.7.0; MIG-10).
+a `publisher`), a binding line in the repository and a new tag. The first bound
+release publishes like any release once the plugins service answers the line
+`pass` for the listing's own repository id, and writes the identity record; no
+moderator approves it and nothing about who committed the line is read
+(contract 7.0.0).
 
 A listing is `frozen` — listed and installable, taking only a bound release —
 in two cases a person or a revocation decided, never because of a date: while

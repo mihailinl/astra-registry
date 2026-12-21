@@ -82,6 +82,16 @@ export const KNOWN = Object.freeze({
     due: "R3",
     closes: "the moderation run's `report` job (M-T3.4, BOT-81), live since B-T5.1 (2026-10-14) and emitting no wait yet",
   },
+  // Contract 7.0.0 (registry step RA) retired `R_FIRST_BINDING`, and with it
+  // the two waits that came only from a first binding: TRUST-27's deferral
+  // and an owner-approved binding's later tag. The token file at 6.56.0 still
+  // gives the registry this wait; the row goes when it is regenerated from a
+  // contract that retires it.
+  "wait:W_APPROVAL_DEFERRED": {
+    gap: "unemitted",
+    through: "6.56.0",
+    closes: "the token file's regeneration from contract 7.x, which no longer gives the registry this wait (step RA)",
+  },
   "code:B_BINDING_INVALID": {
     gap: "unemitted",
     due: "R3",

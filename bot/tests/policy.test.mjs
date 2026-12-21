@@ -66,7 +66,7 @@ import { pollFeed } from "../lib/poll.mjs";
 // records a person's act writes coming from that act's own writer.
 import { parseBindingFile } from "../lib/binding.mjs";
 import { listingStateAt } from "../lib/listing-state.mjs";
-import { CHECK_FACTS_SCHEMA, FIRST_BINDING_WAIT_DAYS, decideJob } from "../lib/service-decide.mjs";
+import { CHECK_FACTS_SCHEMA, decideJob } from "../lib/service-decide.mjs";
 import { verdictOutcome } from "../lib/service-jobs.mjs";
 import { commitTrailers, composePublication } from "../lib/service-publish.mjs";
 import { submissionFingerprint } from "../lib/policy/release.mjs";
@@ -2334,7 +2334,7 @@ await test("DEC-19 — each of 2.22.0's holds and delays publishes on the servic
 });
 
 await test("DEC-19 — a change of hands still holds on the service path, and its approval publishes it with no delay", () => {
-  for (const code of ["R_IDENTITY_CHANGED", "R_BINDING_CHANGED", "R_FIRST_BINDING"]) {
+  for (const code of ["R_IDENTITY_CHANGED", "R_BINDING_CHANGED"]) {
     // High-risk and widened on purpose: under 2.22.0 the approval of this
     // hold fell through into a 24 h delay.
     const base = { ...withCaps(cleanRelease(), ["tools", "dom_access"]), path: "service",
@@ -3417,9 +3417,6 @@ function svcSubmission({ id, version, line = null, ownerId = SVC_OID, salt = "" 
       outcome: parsed.outcome, token: one ? parsed.token : null, token_hash: one ? lineHash(parsed.token) : null,
       code: null, alert: false, reason: null,
     },
-    owner_file: one ? { commit: "8".repeat(40), pull_request: false } : null,
-    // On the owner's own repository the triggering actor is the owner (ROLL-59's Why).
-    actor: one ? { triggering_actor_id: ownerId, floor_days: 0 } : null,
   };
   return {
     sid,
@@ -3517,14 +3514,13 @@ function svcLand(root, decided, { deliveredAt = null } = {}) {
  * deciding run; `deliveredAt: null` lands it as a run whose alert job
  * reported no delivery.
  *
- * The approval is dated from the module's own `FIRST_BINDING_WAIT_DAYS`, so
- * these walks hold the gates that come AFTER TRUST-27 whatever its period is.
+ * The approval is dated a day after the hold.
  */
 function approvalWalk(root, sub, { tokenState = "seen", notice = { kind: "approved", status: "sent" }, beforeFinal = null, readAfterDays = null, deliveredAt = undefined } = {}) {
   const s = {};
   s.held = svcDecide(root, sub, { ask: svcAsk(sub, { tokenState }), now: T0 });
   s.heldLanded = svcLand(root, s.held);
-  const approvedAt = at(T0, (FIRST_BINDING_WAIT_DAYS + 1) * 24 * 60);
+  const approvedAt = at(T0, 24 * 60);
   const decisions = [{ code: "M_APPROVE", category: "review_passed", decided_at: approvedAt, moderator: "the-owner", declared_interest: false }];
   // `readAfterDays`: the approval is first read that many days after the
   // hold, not just after it was given (MIG-31's floor; the notice accepted then).
@@ -3541,43 +3537,40 @@ function approvalWalk(root, sub, { tokenState = "seen", notice = { kind: "approv
   return s;
 }
 
-// ── ROLL-25 (2): json-tools 0.1.3, held `R_FIRST_BINDING`, then rejected ─────
+// ── ROLL-25 (2) since contract 7.0.0: json-tools 0.1.3's first binding ──────
 //
-// Watched failing: with MIG-10's `heldCodes.push("R_FIRST_BINDING")` in
-// `decideSubmission` removed, the release publishes and the first assertion is
-// red; with `baselineFor` answering no baseline, `R_IDENTITY_CHANGED` joins the
-// hold (MIG-28) and the exact-codes assertion is red; and with `decideJob`
-// handing `listingStateAt` a `Date` again, the job refuses to decide. Before
-// 2026-09-24 it decided anyway with no state, so MIG-31's report went missing:
-// that is how this walk found the bug, on its first run.
-await test("ROLL-25 (2) — json-tools 0.1.3's first binding line is held `R_FIRST_BINDING` against MIG-20's baseline, then rejected, and a re-claim writes nothing", () => {
+// The owner file carries the line and nothing about who committed it is read:
+// the service's `pass` for this repository id and the baseline's ids (TRUST-23)
+// are the proof. Until 7.0.0 this release was held `R_FIRST_BINDING`. The
+// binding commit writes the identity record of every listing the repository
+// id names (ID-64) — the bound world the ROLL-59 walks below start from.
+//
+// Watched failing: with `heldCodes.push("R_FIRST_BINDING")` restored in
+// `decideSubmission` the release is held and this is red; with the identity
+// records written for the plugin alone (`ids = [verified.plugin_id]`), ID-64's
+// siblings are unbound and it is red.
+await test("ROLL-25 (2) — 7.0.0: json-tools 0.1.3's first binding line publishes at once, with no hold and no owner-file read, and binds every sibling (ID-64)", () => {
   const root = serviceWorld();
-  assertEqual(listingStateAt(root, "json-tools", { now: T0 }).state, "grandfathered",
+  assertEqual(listingStateAt(root, "json-tools").state, "grandfathered",
     "the walk's premise: json-tools is published, unbound and never bound (MIG-1)");
   const sub = svcSubmission({ id: "json-tools", version: "0.1.3", line: LINE_OWNER });
-  const held = svcDecide(root, sub, { ask: svcAsk(sub), now: T0 });
-  assertEqual(held.plan.state, "held", `a grandfathered listing's first binding line was not held: ${said(held.plan)}`);
-  assertEqual(JSON.stringify(held.plan.record.reasons), JSON.stringify(["R_FIRST_BINDING"]),
-    "MIG-10's hold, and only it: R_IDENTITY_CHANGED here means MIG-20's baseline was not read (MIG-28), and " +
-    "R_BINDING_CHANGED means ID-41 was applied to a listing with no identity record");
-  assertEqual(held.plan.result_extra.triggering_actor_is_owner, true,
-    "MIG-31: a grandfathered listing's first-binding hold reports whether the triggering actor is the owner");
-  const landed = svcLand(root, held);
-  assert(landed.changed.some((f) => /^log\/decisions\/2026\/09\/[0-9a-f]{32}\.json$/.test(f)),
-    `the hold's record did not land: ${landed.changed.join(", ")}`);
-  assert(!landed.changed.some((f) => f.startsWith("plugins/")), `a hold wrote under plugins/: ${landed.changed.join(", ")}`);
-
-  // The rejection, as the moderation run records it (BOT-30).
-  terminalSubmissionRecord({
-    code: "M_REJECT", submission_id: sub.sid, repo: WALK_REPO, tag: sub.tag, trigger: "poll",
-    service_repository_id: SVC_RID, stop_status: "no_stop", fingerprints: [sub.fingerprint],
-    category: "broken", moderator: "the-owner", decided_at: at(T0, 120), declared_interest: false,
-  }, { root, now: new Date(at(T0, 121)) });
-  svcCommit(root, "moderation: M_REJECT json-tools 0.1.3");
-  const again = svcDecide(root, sub, { ask: svcAsk(sub), now: at(T0, 180) });
-  assertEqual(`${again.plan.kind} ${again.plan.state}`, "reported refused",
-    `a re-claim of the rejected submission was not answered by the rejection on main (BOT-19): ${said(again.plan)}`);
-  assertEqual(svcLand(root, again).changed.length, 0, "a BOT-19 hit wrote something");
+  assertEqual("owner_file" in sub.verified || "actor" in sub.verified, false, "verify reads no owner-file commit and no actor");
+  const r = svcDecide(root, sub, { ask: svcAsk(sub), now: T0 });
+  assertEqual(r.plan.state, "published", `a grandfathered listing's first binding line was not published: ${said(r.plan)}`);
+  assert(!r.plan.record.reasons.includes("R_FIRST_BINDING"), `the record carries the retired hold: ${said(r.plan)}`);
+  assertEqual("triggering_actor_is_owner" in (r.plan.result_extra ?? {}), false, "no actor is reported");
+  const landed = svcLand(root, r);
+  assert(landed.changed.includes("plugins/json-tools/versions/0.1.3.json"),
+    `the publication did not land its version file: ${landed.changed.join(", ")}`);
+  for (const l of SVC_LISTINGS) {
+    const rel = `plugins/${l.id}/identity.json`;
+    assert(landed.changed.includes(rel), `the binding commit did not write ${rel} (ID-64)`);
+    assertEqual(fs.readFileSync(path.join(root, rel), "utf8"), identityBytes(l.id, LINE_OWNER),
+      `${rel} is not the record serviceWorld({ bound: true }) starts the ROLL-59 walks from`);
+  }
+  // A line the service does not answer `pass` for binds nothing (ID-9).
+  const unusable = svcDecide(serviceWorld(), sub, { ask: svcAsk(sub, { tokenState: "revoked" }), now: T0 });
+  assertEqual(unusable.plan.state, "refused", `a line the service refused still bound the listing: ${said(unusable.plan)}`);
 });
 
 // Watched failing: with the `catch` around `listingStateAt` in `decideJob`
@@ -3602,79 +3595,15 @@ await test("the decide job refuses to decide a listed plugin whose MIG-1 state i
     `the decide job decided a release whose listing state it could not read: ${threw?.message ?? "it did not throw"}`);
 });
 
-// ── ROLL-25 (3): text-utils held under MIG-10, approved, served ──────────────
-//
-// The approval comes a day after TRUST-27's period (whatever the module
-// enforces), and since contract 6.32.0 nothing else stands between it and the
-// catalogue: TRUST-14's alert goes out in the run that publishes, and TRUST-32's
-// window is 0 (the owner's over-security cleanup of 2026-11-18, report row
-// "После одобрения смены владельца плагина релиз ждёт 6 ч"). Until 5.8.0
-// BOT-28's notice window stood first; a one-account first binding waits for
-// no notice.
-//
-// Watched failing: with TRUST-27's comparison in `honourApproval` made two
-// days longer than the constant, the approval is not honoured and the walk is
-// red; with `OPERATOR_WINDOW_HOURS` back at 6 the deciding run waits and is
-// red; with `decideSubmission`'s `publishAlert` dropped the publication names
-// no alert and is red; with `composePublication`'s alert branch kept to
-// waits, no alert record lands and it is red; and with the identity records
-// written for the plugin alone (`ids = [verified.plugin_id]`), ID-64's
-// siblings are unbound and it is red.
-await test("ROLL-25 (3) — text-utils held `R_FIRST_BINDING`, approved, published after TRUST-27's period in the run that sends the operator alert, with no notice wait since 5.8.0 and no operator window since 6.32.0, binding every sibling (DEC-6; BOT-28; TRUST-14; TRUST-32; ID-64)", () => {
-  const root = serviceWorld();
-  const sub = svcSubmission({ id: "text-utils", version: "0.2.1", line: LINE_OWNER });
-  const s = approvalWalk(root, sub);
-  assertEqual(JSON.stringify(s.held.plan.record?.reasons), JSON.stringify(["R_FIRST_BINDING"]), `the hold: ${said(s.held.plan)}`);
-  // Contract 5.8.0 (BOT-28, OD-28): a first binding read with exactly one
-  // line and no `R_BINDING_CHANGED` sends its notices to the account that
-  // made the release, so it waits for no notice; since 6.32.0 a minute after
-  // the approval it publishes.
-  assertEqual(s.noticeRunning.plan.state, "published",
-    `a minute after the approval a one-account first binding is served (BOT-28 since 5.8.0; TRUST-32 at 0 since 6.32.0): ${said(s.noticeRunning.plan)}`);
-  assertEqual(s.noticeRunning.plan.alert?.event, "approval", "the alert is named at once");
-  assertEqual(s.final.plan.state, "published",
-    `a day after TRUST-27's ${FIRST_BINDING_WAIT_DAYS} days, the approved first binding is not served: ${said(s.final.plan)}`);
-  // 6.7.0: the alert also binds the whole digest and the held record it clears.
-  const { digest: alertDigest, held_decision_id: alertHeld, token_hash: _bindingCovered, ...alertLabel } = s.final.plan.alert ?? {};
-  assertEqual(JSON.stringify(alertLabel),
-    JSON.stringify({ fingerprint: sub.fingerprint, event: "approval", approval_decided_at: s.approvedAt }),
-    "the alert does not name this fingerprint's approval");
-  assertEqual(String(alertDigest).slice(0, 16), sub.fingerprint, "the alert's whole digest is not the one its label is cut from");
-  assertEqual(/^[0-9a-f]{64}$/.test(String(alertDigest)) && /^[0-9a-f]{32}$/.test(String(alertHeld)), true,
-    "the alert does not bind the whole digest and the held record (6.7.0)");
-  assertEqual(s.final.plan.record.moderator, "the-owner", "DEC-7: the approving moderator is not on the record");
-  assert(s.finalLanded.changed.includes("plugins/text-utils/versions/0.2.1.json"),
-    `the publication did not land its version file: ${s.finalLanded.changed.join(", ")}`);
-  assert(s.finalLanded.changed.includes(`state/alerts/${sub.fingerprint}.json`),
-    `a reported delivery did not land the alert record beside the publication: ${s.finalLanded.changed.join(", ")}`);
-  // ID-64: the binding commit writes the identity record of every listing the
-  // repository id names, baseline-named ones included — the bound world the
-  // ROLL-59 walks below start from.
-  for (const l of SVC_LISTINGS) {
-    const rel = `plugins/${l.id}/identity.json`;
-    assert(s.finalLanded.changed.includes(rel), `the binding commit did not write ${rel} (ID-64)`);
-    assertEqual(fs.readFileSync(path.join(root, rel), "utf8"), identityBytes(l.id, LINE_OWNER),
-      `${rel} is not the record serviceWorld({ bound: true }) starts the ROLL-59 walks from`);
-  }
-  // 6.32.0: an alert the channel did not report delivered holds nothing back;
-  // the release lands and no alert record is written (W_ALERT_UNDELIVERED is
-  // no longer a wait).
-  const lost = approvalWalk(serviceWorld(), sub, { deliveredAt: null });
-  assertEqual(lost.final.plan.state, "published", `an undelivered alert held the release: ${said(lost.final.plan)}`);
-  assert(lost.finalLanded.changed.includes("plugins/text-utils/versions/0.2.1.json"),
-    `the undelivered run did not land its version file: ${lost.finalLanded.changed.join(", ")}`);
-  assert(!lost.finalLanded.changed.some((f) => f.startsWith("state/alerts/")),
-    `no delivery was reported and the run wrote an alert record: ${lost.finalLanded.changed.join(", ")}`);
-});
-
-// ── ROLL-25 (4): a telegram-client release held `R_FIRST_BINDING`, stopped ──
+// ── ROLL-25 (4): a telegram-client release held, stopped ───────────────────
 //
 // Contract 3.0.0 (ROLL-25 as amended): "(4) before (3) publishes, a
-// telegram-client tag carrying the same line, held `R_FIRST_BINDING`, stopped
+// telegram-client tag carrying the same line, held, stopped
 // without sign-in from `notice.held`'s link, `A_STOP`, nothing published".
 // Until 3.0.0 step (4) walked a DELAYED release; nothing on the service path is
 // delayed now (DEC-19), and a stop still reaches `held` and `approved`
-// (FLOW-22). So the walk is a first binding on the unbound world, stopped while
+// (FLOW-22). Since contract 7.0.0 a first binding is not held, so the walk is
+// a changed binding on the bound world (`R_BINDING_CHANGED`), stopped while
 // held, and a restore that loses the stop meets it on main when the approval's
 // claim comes round.
 //
@@ -3682,18 +3611,18 @@ await test("ROLL-25 (3) — text-utils held `R_FIRST_BINDING`, approved, publish
 // re-registration of the moved tag is red; with `decideSubmission`'s BOT-19
 // step (`if (terminal)`) made `false`, the approved claim after the restore is
 // red too.
-await test("ROLL-25 (4) — a telegram-client release held R_FIRST_BINDING and stopped by its author stays stopped after a restore, for the same submission and for its tag moved to other bytes (BOT-19; FLOW-26; SERVE-93)", () => {
-  const root = serviceWorld();
-  const sub = svcSubmission({ id: "telegram-client", version: "0.4.0", line: LINE_OWNER });
+await test("ROLL-25 (4) — a telegram-client release held R_BINDING_CHANGED and stopped by its author stays stopped after a restore, for the same submission and for its tag moved to other bytes (BOT-19; FLOW-26; SERVE-93)", () => {
+  const root = serviceWorld({ bound: true });
+  const sub = svcSubmission({ id: "telegram-client", version: "0.4.0", line: LINE_SECOND });
   const first = svcDecide(root, sub, { ask: svcAsk(sub), now: T0 });
-  assertEqual(first.plan.state, "held", `step (4) needs a held first binding: ${said(first.plan)}`);
-  assert(first.plan.record.reasons.includes("R_FIRST_BINDING"), `step (4) is held for something else: ${said(first.plan)}`);
+  assertEqual(first.plan.state, "held", `step (4) needs a held release: ${said(first.plan)}`);
+  assert(first.plan.record.reasons.includes("R_BINDING_CHANGED"), `step (4) is held for something else: ${said(first.plan)}`);
   const landed = svcLand(root, first);
   assert(!landed.changed.some((f) => f.startsWith("plugins/")), `a hold wrote under plugins/: ${landed.changed.join(", ")}`);
 
   // The author stops it from `notice.held`'s link, without signing in; the
   // approved claim's gates say so, and the decide job writes and posts nothing.
-  const approvedAt = at(T0, (FIRST_BINDING_WAIT_DAYS + 1) * 24 * 60);
+  const approvedAt = at(T0, 24 * 60);
   const decisions = [{ code: "M_APPROVE", category: "review_passed", decided_at: approvedAt, moderator: "the-owner", declared_interest: false }];
   const later = at(approvedAt, 10);
   const stopping = svcDecide(root, sub, { ask: svcAsk(sub, { stop: "stopped", decisions }), now: later, claimedFrom: "approved" });
@@ -3708,7 +3637,7 @@ await test("ROLL-25 (4) — a telegram-client release held R_FIRST_BINDING and s
 
   const due = at(later, 60);
   // The control: without the stop on main, the approved claim is decided, not answered.
-  const control = serviceWorld();
+  const control = serviceWorld({ bound: true });
   svcLand(control, svcDecide(control, sub, { ask: svcAsk(sub), now: T0 }));
   const unstopped = svcDecide(control, sub, { ask: svcAsk(sub, { decisions }), now: due, claimedFrom: "approved" });
   assert(unstopped.plan.kind !== "reported", `the control claim is answered from main with no stop on it: ${said(unstopped.plan)}`);
@@ -3720,7 +3649,7 @@ await test("ROLL-25 (4) — a telegram-client release held R_FIRST_BINDING and s
   assertEqual(svcLand(root, restored).changed.length, 0, "a claim of a stopped submission wrote something");
   // And the same tag, moved to other bytes, registered again: a stop is for
   // the tag of the repository, not for one set of bytes (FLOW-26).
-  const moved = svcSubmission({ id: "telegram-client", version: "0.4.0", line: LINE_OWNER, salt: " moved" });
+  const moved = svcSubmission({ id: "telegram-client", version: "0.4.0", line: LINE_SECOND, salt: " moved" });
   assert(moved.fingerprint !== sub.fingerprint, "the moved tag's bytes did not move");
   const again = svcDecide(root, moved, { ask: svcAsk(moved), now: due });
   assertEqual(`${again.plan.kind} ${again.plan.state}`, "reported stopped",
@@ -3739,7 +3668,7 @@ await test("ROLL-59 (a) — a second account's own line under a bound listing is
   assertEqual(r.plan.state, "held", `a line whose token is not the recorded one was not held: ${said(r.plan)}`);
   assertEqual(JSON.stringify(r.plan.record.reasons), JSON.stringify(["R_BINDING_CHANGED"]), "ID-41 row 6, and only it");
   assertEqual(typeof r.plan.result_extra.objection_window, "number", "ID-61: the service learns the objection window only from this result");
-  assertEqual(r.plan.result_extra.owner_file_commit, "8".repeat(40), "ID-63: the owner file's commit is reported");
+  assertEqual("owner_file_commit" in r.plan.result_extra, false, "7.0.0: the owner file's commit is no longer read or reported");
   svcLand(root, r);
   const stopped = svcDecide(root, sub, { ask: svcAsk(sub, { tokenState: "seen", stop: "stopped" }), now: at(T0, 60) });
   assertEqual(stopped.plan.kind, "none", `the first account's stop through \`notice.binding\` was decided: ${said(stopped.plan)}`);
@@ -3801,15 +3730,18 @@ await test("ROLL-59 (d) — after `A_BINDING_REVOKE`, a release carrying a new l
 // (`git.denied?.has(...)`) made `false`, the denied release publishes and the
 // walk is red; with `readGitState` reading `state/denied/`, likewise.
 await test("ROLL-59 (f) — an operator deny record on main withholds an approved fingerprint (TRUST-33)", () => {
-  const control = approvalWalk(serviceWorld(), svcSubmission({ id: "json-tools", version: "0.1.9", line: LINE_OWNER }));
+  // A held change of hands (since contract 7.0.0 a first binding is not held).
+  const notice = { kind: "binding_changed", status: "previous_sent" };
+  const control = approvalWalk(serviceWorld({ bound: true }), svcSubmission({ id: "json-tools", version: "0.1.9", line: LINE_SECOND }), { notice });
   assertEqual(control.final.plan.state, "published",
     `the control approval does not publish, so this walk cannot tell a deny from a broken fixture: ${said(control.final.plan)}`);
-  const root = serviceWorld();
-  const sub = svcSubmission({ id: "json-tools", version: "0.1.9", line: LINE_OWNER });
+  const root = serviceWorld({ bound: true });
+  const sub = svcSubmission({ id: "json-tools", version: "0.1.9", line: LINE_SECOND });
   const s = approvalWalk(root, sub, {
+    notice,
     beforeFinal: (tree, which) => {
       const act = operatorAct({
-        root: tree, act: "deny", fingerprint: which.fingerprint, now: new Date(at(T0, (FIRST_BINDING_WAIT_DAYS + 1) * 24 * 60 + 60)),
+        root: tree, act: "deny", fingerprint: which.fingerprint, now: new Date(at(T0, 24 * 60 + 60)),
         runId: "424242", run: "https://github.com/mihailinl/astra-registry/actions/runs/424242",
       });
       assertEqual(JSON.stringify(act.paths), JSON.stringify([`state/deny/${which.fingerprint}.json`]), "the operator's deny wrote elsewhere");
@@ -3819,45 +3751,6 @@ await test("ROLL-59 (f) — an operator deny record on main withholds an approve
   assertEqual(s.final.plan.state, "refused", `a fingerprint an operator denied was published on its approval: ${said(s.final.plan)}`);
   assertEqual(JSON.stringify(s.final.plan.record.reasons), JSON.stringify(["P_OPERATOR_DENIED"]), said(s.final.plan));
   assert(!s.finalLanded.changed.some((f) => f.startsWith("plugins/")), `a denied release wrote under plugins/: ${s.finalLanded.changed.join(", ")}`);
-});
-
-// ── ROLL-59 (h) since contract 6.7.0: MIG-31 is a check, not 14 days ───────
-//
-// Until 6.7.0 a grandfathered first binding whose build an account other than
-// the owner started waited 14 days after its hold before an approval
-// counted. That hit every organisation's repository (the account pressing the
-// button is never the organisation), and it was a calendar wait that bought
-// confidence, which the owner's rule of 2026-10-29 replaces with a check:
-// `verify` asks GitHub whether the account is `admin` or `maintain`, or a
-// public member of the owning organisation (bot/lib/identity.mjs). A first
-// binding is still held `R_FIRST_BINDING` for a moderator; the moderator's
-// approval takes effect when given.
-//
-// Watched failing: with the 14-day deferral restored in `honourApproval`, the
-// non-owner's approved first binding waits and the test is red.
-/** The (h) walk: a push holder who is not the owner tagged the first binding (MIG-31's report). */
-function nonOwnerFirstBinding(over = {}) {
-  const sub = svcSubmission({ id: "json-tools", version: "0.2.0", line: LINE_OWNER });
-  sub.verified.actor = { triggering_actor_id: "700000555", floor_days: 0, privileged: false, basis: "not_shown" };
-  return approvalWalk(serviceWorld(), sub, over);
-}
-await test("ROLL-59 (h) — a non-owner's grandfathered first binding is held for a moderator, and the moderator's approval is honoured at once, with no MIG-31 floor (6.7.0)", () => {
-  const owner = approvalWalk(serviceWorld(), svcSubmission({ id: "json-tools", version: "0.2.0", line: LINE_OWNER }));
-  assertEqual(owner.final.plan.state, "published", `the owner's own first binding is not served by this walk: ${said(owner.final.plan)}`);
-
-  const other = nonOwnerFirstBinding();
-  assertEqual(other.held.plan.state, "held", "a non-owner's first binding was not held for a moderator");
-  assertEqual(other.held.plan.result_extra.triggering_actor_is_owner, false,
-    "MIG-31: the hold did not report that the build's triggering actor is not the owner");
-  assertEqual(other.final.plan.state, "published",
-    `a non-owner's first binding, approved by a moderator, still waited: ${said(other.final.plan)}`);
-
-  // A build whose actor nobody could read gets no floor either: verify waits
-  // on a failed read, so a decide that sees none is one with no run to read.
-  const sub = svcSubmission({ id: "json-tools", version: "0.2.0", line: LINE_OWNER });
-  sub.verified.actor = null;
-  const unread = approvalWalk(serviceWorld(), sub);
-  assertEqual(unread.final.plan.state, "published", `an approved first binding with no actor waited: ${said(unread.final.plan)}`);
 });
 
 // ── SECURITY.md §5.5 and contract 3.0.0 (DEC-19) ─────────────────────────────
