@@ -744,7 +744,6 @@ await test("each check's bound, by name: five GitHub-scheduled checks moved to a
     "alarm-drill": 21 * D,
     "canary-tag": 21 * D,
     "release-canary": 21 * D,
-    "deadline-watch": 3 * D,
     "baseline-names": 3 * D,
     // unchanged: not posted from GitHub, so BOT-85's rule as it was
     probe: 90,

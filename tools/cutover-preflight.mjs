@@ -26,7 +26,8 @@
 //   ROLL-32  as 2.0.0 words it: MIG-19 closed (check 2); round 2's marker on
 //            `main` and the date it announced come, with NO interval between
 //            round 2 and cutover any more (check 3); the deadline at least 30
-//            days away, which stays because it is R7's arithmetic (check 4);
+//            days away was check 4 until contract 7.0.0 lifted the deadline
+//            (OD-36 (c)), and is gone with `policy/binding-deadline.json`;
 //            ROLL-25's steps (3) and (5) and ROLL-59 (d)'s approval recorded
 //            (check 5, a record in ops); the third-party walk (check 6).
 //   MOD-54   the report page, from a signed-in walk (check 7).
@@ -202,7 +203,7 @@
 // at least 1, `sent_at` and `cutover_planned_at` §0.7 times — and this
 // repository asserts them in `schema/migration-notice-v1.json`, the thirteenth
 // schema in TRUST-31's set. This file reads that schema FROM THE REF IT IS
-// JUDGING, the way `checkDeadline` reads `schema/deadline-v1.json`, and two
+// JUDGING, the way validate.mjs reads a record's schema, and two
 // things follow from it:
 //
 //   * every marker on the ref is judged against it, and a refusal is UNMET —
@@ -241,7 +242,7 @@
 // Every tree fact is read from a named git ref with `git show <ref>:<path>` and
 // `git ls-tree`, NEVER from the working copy. Several agents share this
 // checkout; a neighbour's uncommitted file lying in `state/queue/` or a
-// half-written `policy/binding-deadline.json` must not be able to move a
+// half-written record must not be able to move a
 // verdict. The ref, its sha and its date are printed above the checks, and
 // every tree verdict is a statement about that sha and nothing else.
 //
@@ -261,16 +262,8 @@ import { REPO_ROOT, QUEUE_DIR } from "./lib/sources.mjs";
 import { validate } from "./lib/jsonschema.mjs";
 import { POSITIVE_INTEGER_LITERAL, topLevelMembers } from "./lib/json-literal.mjs";
 import { isTime } from "./lib/time.mjs";
-// The deadline's path comes from the module that DECIDES on it (M-T5.1), so
-// this preflight cannot end up looking at a path the bot stopped writing.
-import { DEADLINE_FILE, DEADLINE_SCHEMA } from "../bot/lib/listing-state.mjs";
 
 const DAY = 86_400_000;
-// The DEADLINE's floor only (MIG-29, checked by `evalDeadline`): cutover waits
-// until the binding deadline is at least 30 days away, which is R7's arithmetic
-// and which contract 2.0.0 kept. Round 2 has no interval since 2.0.0 (ROLL-32),
-// so nothing in `evalRound2` reads this.
-const THIRTY_DAYS = 30 * DAY;
 
 /** `log/migration-notice-<n>.json` — MIG-13's markers, one per round (n10). */
 const MARKER_DIR = "log";
@@ -280,7 +273,7 @@ const MARKER_SCHEMA = "astra.registry.migration-notice/1";
 /**
  * The marker's schema, from contract 0.31.0: B.4 types the members and this
  * file asserts them. Read from the ref being judged and never from the working
- * copy, like `schema/deadline-v1.json` in `checkDeadline`.
+ * copy.
  */
 const MARKER_SCHEMA_FILE = "schema/migration-notice-v1.json";
 
@@ -624,32 +617,6 @@ export function evalRound2(markers, now, types = null) {
   return met("round 2's marker is on this ref and the cutover date it announced has come", lines);
 }
 
-/** MIG-29/ROLL-32: the deadline is at least 30 days away from now. */
-export function evalDeadline(doc, now) {
-  if (doc === null) {
-    return unmet(`no ${DEADLINE_FILE} on this ref`, [
-      "the deadline is the owner's, committed by hand before R4b (MIG-2; reg.87, OWNER DECISION).",
-      "absence is a state and not an error for the bot (every listing is `grandfathered`),",
-      "but ROLL-32 cannot be met by a deadline that does not exist.",
-    ]);
-  }
-  const at = rfc3339(doc.deadline);
-  if (!at) {
-    return unmet(`${DEADLINE_FILE} carries no readable \`deadline\``, [
-      `  deadline=${JSON.stringify(doc.deadline)}`,
-    ]);
-  }
-  const away = at.getTime() - now.getTime();
-  const lines = [`deadline: ${doc.deadline} (${days(away)} days away)`];
-  if (away < THIRTY_DAYS) {
-    return unmet("the deadline is under 30 days away", [
-      ...lines,
-      "MIG-29: the owner moves it later (never earlier) before cutover can begin.",
-    ]);
-  }
-  return met("the deadline is more than 30 days away", lines);
-}
-
 /**
  * The publication queue. `readQueue` in bot/lib/policy/queue.mjs keeps only the
  * entries carrying `repo`, `tag` and `publish_after` and silently skips the
@@ -755,8 +722,7 @@ function checkRound2(ctx, tree = refTree(ctx)) {
     }
     markers.push({ file: p, round: Number(m[1]), doc: doc ?? {}, raw });
   }
-  // The marker's schema, from THE SAME REF, for the reason `checkDeadline`
-  // reads `schema/deadline-v1.json` from it: this tool and the tree it judges
+  // The marker's schema, from THE SAME REF: this tool and the tree it judges
   // cannot then disagree about what a marker is. Absent is a state — every ref
   // from before contract 0.31.0 — and it is printed, not skipped; a schema
   // that does not parse is a no about this ref, because a reader that could
@@ -1299,32 +1265,6 @@ export function markerProblems(readable, doc, types = null) {
   return { missing, forbidden, withheld, mistyped };
 }
 
-function checkDeadline(ctx) {
-  const raw = showFile(ctx.repo, ctx.ref, DEADLINE_FILE);
-  if (raw === null) return evalDeadline(null, ctx.now);
-  let doc;
-  try {
-    doc = JSON.parse(raw);
-  } catch {
-    return unmet(`${DEADLINE_FILE} is not JSON`, []);
-  }
-  const r = evalDeadline(doc, ctx.now);
-  // Judged by the registry's own schema, from the same ref, so this tool and
-  // bot/lib/listing-state.mjs cannot disagree about what a deadline record is.
-  const schemaRaw = showFile(ctx.repo, ctx.ref, "schema/deadline-v1.json");
-  if (schemaRaw) {
-    const problems = validate(JSON.parse(schemaRaw), doc);
-    if (problems.length) {
-      return unmet(`${DEADLINE_FILE} does not validate against schema/deadline-v1.json`, [
-        ...r.lines,
-        ...problems.slice(0, 8).map((p) => `  ${p.path || "$"}: ${p.message || p}`),
-      ]);
-    }
-    r.lines.push(`validated against schema/deadline-v1.json (${DEADLINE_SCHEMA})`);
-  }
-  return r;
-}
-
 function checkQueue(ctx) {
   const entries = [];
   for (const p of lsTree(ctx.repo, ctx.ref, QUEUE_DIR)) {
@@ -1628,7 +1568,6 @@ const CHECKS = [
   { id: "r4b-open", clause: "R4b has opened: its registry marker is on the ref (§9's R6 gate-in, contract 2.2.0)", run: checkR4bOpen },
   { id: "listing-issues", clause: "zero open `listing` issues (MIG-19; ROLL-32)", run: checkListingIssues },
   { id: "round-2-marker", clause: "round 2's marker is on the ref and its announced date has come (ROLL-32 since 2.0.0; n10, n22, n28)", run: checkRound2 },
-  { id: "binding-deadline", clause: "the deadline is at least 30 days away (MIG-29; ROLL-32)", run: checkDeadline },
   { id: "roll-25-59-records", clause: "ROLL-25's steps (3) and (5) and ROLL-59 (d)'s approval are recorded (ROLL-32 since 2.0.0)", run: checkRollWalkRecords },
   { id: "roll-32-third-party-walk", clause: "ROLL-32's third-party walk", run: checkThirdPartyWalk },
   { id: "mod-54-report-page", clause: "MOD-54's page, from a signed-in walk", run: checkReportPage },
@@ -2064,24 +2003,6 @@ function selftest() {
   is("2.0.0: ROLL-32's walk records are asked", CHECKS.some((c) => c.id === "roll-25-59-records"), true);
   is("2.0.0: and are never answered here", checkRollWalkRecords().verdict, NOT_ASKED);
   is("2.0.0: no clause asks round 2 for an age", CHECKS.some((c) => /30 days old/.test(c.clause)), false);
-
-  // The deadline.
-  is("no deadline file", evalDeadline(null, T("2026-09-21T00:00:00Z")).verdict, UNMET);
-  is(
-    "deadline 31 days away",
-    evalDeadline({ deadline: "2026-10-22T00:00:00Z" }, T("2026-09-21T00:00:00Z")).verdict,
-    MET,
-  );
-  is(
-    "deadline 29 days away",
-    evalDeadline({ deadline: "2026-10-20T00:00:00Z" }, T("2026-09-21T00:00:00Z")).verdict,
-    UNMET,
-  );
-  is(
-    "deadline in the past",
-    evalDeadline({ deadline: "2026-09-01T00:00:00Z" }, T("2026-09-21T00:00:00Z")).verdict,
-    UNMET,
-  );
 
   // The queue, and the entry the drain cannot see.
   is("empty queue", evalQueue([]).verdict, MET);

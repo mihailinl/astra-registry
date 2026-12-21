@@ -549,20 +549,8 @@ const NOT_MEMBER_READERS = [
     reads: [],
     why:
       "names the token file in one report note, to say why an `author_request` yank is being counted by action " +
-      "and category while `fixed_reasons` is null. It opens no entry. From contract 0.31.0 it also names " +
-      "`astra.registry.migration-notice/1`, because it judges every marker on a tree against " +
-      "`schema/migration-notice-v1.json` — a JSON Schema, loaded by `loadSchemas`, and never the token file's " +
-      "member table",
-  },
-  {
-    file: "tools/selftest/migration-notice.mjs",
-    reads: ["condition", "member-table"],
-    why:
-      "contract 0.31.0's canary between two statements of ONE condition: it reads the marker entry's member " +
-      "table only to hold `schema/migration-notice-v1.json`'s members and `oneOf` to it, round by round, and " +
-      "judges no marker on any ref. The reader of that table is `tools/cutover-preflight.mjs`, which the bucket " +
-      "above proves — and this module deliberately does not import it, because tools/selftest/ is in TRUST-31's " +
-      "set and the publish path runs it",
+      "and category while `fixed_reasons` is null. It opens no entry. From contract 0.31.0 to 7.0.0 it also " +
+      "judged MIG-13's markers against their JSON Schema, never the token file's member table; MIG-13 is gone",
   },
   {
     file: "tools/coverage/roll47-promises.mjs",
@@ -591,21 +579,13 @@ const NOT_MEMBER_READERS = [
       "`$schema`, as it opens every file under `schema/`. It parses no entry and reads no member",
   },
   {
-    file: "tools/deadline-watch.mjs",
-    reads: [],
+    file: "bot/tests/moderation-coverage.test.mjs",
+    reads: ["member-table"],
     why:
-      "ROLL-63's watch (M-T5.4). It imports `tools/cutover-preflight.mjs` for one constant, `R4B_MARKER`, and asks " +
-      "only whether that path exists on the tree, to tell a 404 from the dark plugins zone before R4b from one after " +
-      "it (MIG-13, contract 2.7.0). The markers it reads come from `tools/lib/migration-notice.mjs`'s `readMarkers`, " +
-      "judged by `schema/migration-notice-v1.json`; it opens no entry of the token file and evaluates no condition",
-  },
-  {
-    file: "bot/tests/listing-state.test.mjs",
-    reads: [],
-    why:
-      "imports `tools/cutover-preflight.mjs` for `R4B_MARKER` alone: to hold it equal to `site/successors.mjs`'s, " +
-      "and to write R4b's marker into a fixture tree the deadline watch then reads. It opens no entry of the token " +
-      "file and evaluates no condition",
+      "writes migration-notice marker fixtures carrying the schema string, to hold the privacy scan's declaration " +
+      "and `log/`'s append-only rule over them (contract 7.0.0 retired MIG-13's re-send exception). The `members` " +
+      "tables it reads are the privacy scan's own document declarations (tools/lib/priv-rules.mjs's " +
+      "`DOCUMENT_MEMBERS`), never the token file's: it opens no entry of the token file and evaluates no condition",
   },
   {
     file: "tools/trust31-pr-check.mjs",

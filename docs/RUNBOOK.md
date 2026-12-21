@@ -979,7 +979,7 @@ page lists each stale run with its age, each workflow with no successful run
 inside its bound (`tools/run-watchdog-data.mjs`: 16 h ingest and moderation, 12 h
 coverage, signer, detectors and the index, 36 h served-set and the daily ones),
 and the known ghosts. A workflow that computes its own alert verdict and ends its
-run red on purpose when the verdict is red (Deadline watch, Moderation coverage,
+run red on purpose when the verdict is red (Moderation coverage and
 Detectors: the `verdict` of their rows in that file) is alive when its newest run
 inside the bound reached the verdict, red or not: it is listed apart as "alive,
 own verdict red" and its own alert pages for the verdict, so it is neither

@@ -233,29 +233,25 @@ suggest otherwise.
 ### 6.1 Listings published before the move to the plugins service
 
 A listing first published before the cutover to the plugins service, and never
-bound to a Minice account, is `grandfathered` until the later of the binding
-deadline below and the cutover, and `frozen` after it until it is bound: it
-stays listed and installable, and takes no new version. From the cutover, a
-release of a `grandfathered` listing that was held and approved also waits
-until the listing is bound (contract MIG-12). A release of it that nothing
-holds is published at once, marked not reviewed by moderators, as on any
-listing (§8). Binding needs a Minice account carrying `publish:plugin` (every
-Astra owner, or a `publisher`), a binding line in the repository, a new tag,
-and one `R_FIRST_BINDING` hold that a
-moderator approves — none when the repository's owner (or an admin or
-maintainer) built it with a live token, and one per binding, not per tag
-(since contract 6.7.0); a bound release unfreezes the listing, with no penalty
-(MIG-1, MIG-10). A listing of Astra's own, whose source repository belongs to
-an account named in `policy/first-party.json`, never freezes for want of a
-binding: with no identity record it stays `grandfathered` with no end (since
-contract 6.57.0). A listing that ever had an identity record, one whose binding
-is revoked and one an identity reset voided are `frozen` as for anybody. What
-the authors of these listings are told, and
-when, is `docs/migration-notice.md`. Enforced by
-the bot, which reads the deadline from `policy/binding-deadline.json` and from
-nowhere else (MIG-3).
+bound to a Minice account, is `grandfathered`: it stays listed and installable
+and takes new versions like any listing, with no end date. A release of it is
+published at once, marked not reviewed by moderators, as on any listing (§8).
+There is no binding deadline and no freeze for want of a binding (contract
+7.0.0, OD-36). The listing's GitHub repository id
+is pinned all the same: a release built from another repository, or by another
+account, is refused or held exactly as for a bound listing (§8).
 
-**Binding deadline:** 2026-12-15 (`2026-12-15T06:00:00Z`), the value committed in `policy/binding-deadline.json`, which is the one place the bot and the plugins service read it (contract MIG-2, MIG-3). It is never moved earlier (MIG-29).
+Binding needs a Minice account carrying `publish:plugin` (every Astra owner, or
+a `publisher`), a binding line in the repository, a new tag, and one
+`R_FIRST_BINDING` hold that a moderator approves — none when the repository's
+owner (or an admin or maintainer) built it with a live token, and one per
+binding, not per tag (since contract 6.7.0; MIG-10).
+
+A listing is `frozen` — listed and installable, taking only a bound release —
+in two cases a person or a revocation decided, never because of a date: while
+its binding is revoked, and after a moderator's identity reset deleted its
+identity record (the explicit transfer to a new holder). A bound release ends
+either, with no penalty (MIG-1).
 
 ## 7. Removal
 

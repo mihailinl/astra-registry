@@ -621,7 +621,6 @@ const ROUTINE = [
   { p: "state/deny/abc123.json", why: "an operator deny record (TRUST-33)", exists: false, by: "operator.yml's `act: deny`, M-T3.5" },
   { p: "state/ok/abc123.json", why: "an operator OK record (TRUST-32, contract 5.8.0)", exists: false, by: "operator.yml's `act: ok`, at the owner's dispatch" },
   { p: "state/alerts/abc123.json", why: "an alert record (TRUST-32); its delivery report is what the operator window counts from", exists: false, by: "the ingest run's alert job" },
-  { p: "policy/binding-deadline.json", why: "the binding deadline (MIG-2), committed 2026-10-16 for the R6 cutover the owner gave GO to", exists: true },
   // Until contract 0.38.0 two rows here held the update manifest signer and
   // `tools/signer/plan.mjs` OUTSIDE, as desk and ceremony tools the bot
   // never reaches — true of the bot's closure and false of its fifth gate,
@@ -961,7 +960,6 @@ export const DATA_OUTSIDE = [
   { path: "bot/moderation/", why: "MOD-47 moderation log entries, the moderation run's subject" },
   { path: "tools/revocations/", why: "advisories, compiled into the served list" },
   { path: "registry/v1/", why: "the served index and revocation list (outputs), and root.json, which bot/check-roots.mjs holds to the roots compiled into the code — the file is the subject of that comparison, not its rule" },
-  { path: "policy/binding-deadline.json", why: "committed by the owner by hand (MIG-2); TRUST-31 lists it outside" },
   // Deliberate, and each is TRUST-31's own words.
   { path: "schema/contract-tokens-v1.json", why: "generated from the contract, so hashing it would make every contract version a shadow transition (TRUST-31). It IS read at run time: fixedReason decides a moderation compile's reason_refused" },
   // Not files at all: operation paths relative to the plugins service's API

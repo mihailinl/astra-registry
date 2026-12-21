@@ -1818,117 +1818,25 @@ await test("POLICY.md points at the detail rather than restating it", () => {
     "and §8 has to carry the number now that there is one");
 });
 
-// MIG-3, and the shape of it that can run TODAY. The bot reads the binding
-// deadline only from `policy/binding-deadline.json` (contract MIG-2), and a
-// registry test must fail when that file and POLICY.md disagree. Neither the
-// file nor the sentence exists yet — the date is the owner's, committed before
-// R4b with the POLICY.md line in the same commit (M-T5.2, reg.87) — so the
-// check is written against the ABSENCE, and is live from today in both
-// directions:
-//
-//   file absent  → no policy document may state a deadline date. A date in
-//                  prose that no committed record backs is MIG-3's failure
-//                  arriving from the side nobody watches: the bot would read
-//                  no deadline at all while the published policy promised one,
-//                  and every listing would stay `grandfathered` past it.
-//   file present → at least one policy document states it, and every deadline
-//                  date either document carries is that one.
-//
-// The comparison is on the ISO form: a date counts as a deadline claim when
-// `deadline` appears within 200 characters of it, and the committed value is a
-// §0.7 time, so the prose must carry `YYYY-MM-DD` (spelling the date out as
-// well is fine). That requirement is this check's own rather than MIG-3's, and
-// it is the only way a machine can hold two documents to one date.
-await test("MIG-3 — the deadline is in one place, and no document states one that is not there", async () => {
-  const { DEADLINE_FILE, readMarkers } = await import("../lib/listing-state.mjs");
-  const committed = readMarkers(REPO_ROOT).deadline;
-
+// Contract 7.0.0 (OD-36 (c)): there is no binding deadline, so no deadline file
+// for the bot to read and no date for a policy document to promise. A date
+// claimed near the word "deadline" in either policy would be a promise nothing
+// enforces — the failure MIG-3 used to catch from the other side.
+await test("7.0.0 — no binding deadline is committed, and no policy document states one", () => {
+  assert(!fs.existsSync(path.join(REPO_ROOT, "policy", "binding-deadline.json")),
+    "policy/binding-deadline.json is back; contract 7.0.0 lifted the binding deadline and nothing reads the file");
   const claims = [];
   for (const rel of ["POLICY.md", "docs/POLICY.md"]) {
     const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
     for (const m of text.matchAll(/\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?/g)) {
       const around = text.slice(Math.max(0, m.index - 200), m.index + m[0].length + 200);
-      if (/deadline/i.test(around)) {
-        claims.push({ file: rel, date: m[0], line: text.slice(0, m.index).split("\n").length });
-      }
+      if (/binding deadline/i.test(around)) claims.push(`${rel}:${text.slice(0, m.index).split("\n").length} ${m[0]}`);
     }
   }
-  const where = claims.map((c) => `${c.file}:${c.line} ${c.date}`).join(", ");
-
-  if (committed === null) {
-    assertEqual(claims.length, 0,
-      `${DEADLINE_FILE} is not committed, so the bot reads no binding deadline — and these say there is one: ` +
-      `${where}. The date lands in the same commit as the file (MIG-2, MIG-3), never before it`);
-    return;
-  }
-  assert(claims.length >= 1,
-    `${DEADLINE_FILE} commits ${committed} and neither POLICY.md states it. MIG-14's notices send authors to the ` +
-    "published policy for the date, so write it there as `YYYY-MM-DD` and this check will compare the two");
-  for (const c of claims) {
-    assert(c.date === committed || c.date === committed.slice(0, 10),
-      `${c.file}:${c.line} states the deadline ${c.date} and ${DEADLINE_FILE} commits ${committed}. The bot reads ` +
-      "the file (MIG-3), so the document is the half that is wrong");
-  }
+  assertEqual(claims.length, 0, `a policy document states a binding deadline nothing enforces: ${claims.join(", ")}`);
 });
 
-// MIG-14, registry plan M-T5.3: what every notice to the authors of an
-// existing listing says, and what none may say. The texts are
-// `docs/migration-notice.md`'s three rounds, filled by
-// `tools/lib/migration-notice.mjs` — the same function the desk command sends
-// from — with fixture values, so "the deadline value" is asserted as a value
-// and not as a placeholder. ID-16's sentence is held to 0.14.0's test ("when
-// the rule is applied", never "at expiry" or "by then") and to 0.15.0's n25
-// consequent: committing the line is what KEEPS the token, so "an author who
-// commits the line and tags much later mints again" is the sentence that told
-// authors the opposite of the rule, and it is refused by name.
-await test("MIG-14 — every round of the migration notice says what a notice must, and nothing it must not", async () => {
-  const { NOTICE_DOC, renderRound } = await import("../../tools/lib/migration-notice.mjs");
-  const doc = fs.readFileSync(path.join(REPO_ROOT, NOTICE_DOC), "utf8");
-  const values = { deadline: "2031-05-06T07:08:09Z", cutover: "2031-03-04T05:06:07Z", listings: ["demo-listing"] };
-  for (const round of [1, 2, 3]) {
-    const text = renderRound(doc, round, values);
-    const where = `${NOTICE_DOC} round ${round}`;
-    const present = [
-      ["the deadline value", (t) => t.includes("2031-05-06") && t.includes(values.deadline)],
-      ["`publish:plugin`", (t) => t.includes("`publish:plugin`")],
-      ["a binding line", (t) => /binding line/.test(t) && t.includes("astra-binding: <your token>")],
-      ["a new tag", (t) => /\bnew tag\b/.test(t)],
-      ["one `R_FIRST_BINDING` review", (t) => /One `R_FIRST_BINDING` review/.test(t)],
-      ["what `frozen` does", (t) => /`frozen`: it stays listed[^.]*takes no new version until it is bound/.test(t)],
-      ["MIG-12's wait from cutover, and DEC-19's publication at once", (t) => /From the cutover\*\*, a held release[^.]*waits until the listing is bound[^.]*\. Every other release is published at once, marked as not reviewed by Astra moderators/.test(t)],
-      ["ID-16's expiry, tested when the rule is applied",
-        (t) => /expires 30 days after its mint unless a live submission names it or its line is on the repository's default branch when the rule is applied/.test(t)],
-      ["ID-16's consequent, the right way round (n25)",
-        (t) => /tags much later without the line on the default branch mints again, and one whose line is still on that branch when the rule is applied does not/.test(t)],
-      ["that the panel is the only place to act", (t) => /the panel is the only place to act/i.test(t)],
-      ["the listing it is about, with its page", (t) => t.includes("https://astra.minice.ai/plugins/demo-listing")],
-    ];
-    if (round >= 2) present.push(["the cutover date", (t) => t.includes("2031-03-04") && t.includes(values.cutover)]);
-    for (const [what, holds] of present) assert(holds(text), `${where} does not state ${what} (MIG-14)`);
-
-    const absent = [
-      ["\"at expiry\", 0.13.0's single test at the 30-day mark", /\bat expiry\b/i],
-      ["\"by then\", the same", /\bby then\b/i],
-      ["n25's inverted consequent", /commits? the line and tags? much later[^.]*mints? again/i],
-      ["a binding line carrying a token", /astra-binding[ \t]*:[ \t]*[A-Za-z0-9_-]{16,}/],
-      ["a string in §0.7's token grammar", /[A-Za-z0-9_-]{22,}/],
-      ["anything shaped like a Minice identifier", /\b\d{15,}\b/],
-      ["an address", /@/],
-      ["a request to reply", /\brepl(?:y|ies|ied|ying)\b/i],
-      ["an `issues/` link", /issues\//i],
-      ["contract 4.0.0's retired `astraUser` prerequisite (ID-5, MIG-14)", /astraUser/],
-    ];
-    for (const [what, re] of absent) {
-      const hit = re.exec(text);
-      assert(!hit, `${where} carries ${what}: ${JSON.stringify(hit?.[0])} (MIG-14)`);
-    }
-  }
-  assert(/highest `round` present on\s+`main`/.test(doc),
-    `${NOTICE_DOC} does not state which marker is authoritative — the highest \`round\` present on \`main\` — which ` +
-    "two parties read and an outside reader of the markers needs (M-T5.3)");
-});
-
-// M-T3.2's half of reg.61a, written — like MIG-3 above — against the ABSENCE,
+// M-T3.2's half of reg.61a, written against the ABSENCE,
 // because the number is not published yet and inventing one here would be the
 // registry promising a blast-radius cap nobody can read.
 //

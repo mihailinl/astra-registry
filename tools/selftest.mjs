@@ -249,22 +249,9 @@ const MODULES = [
   // same commit. Written here because the instruction to leave the line to
   // its owner assumed it was separable, and for this file it is not.
   "regenerate.mjs",
-  // Contract 0.31.0 — MIG-13's marker and the schema B.4's types let this
-  // repository write for it, held to the token file's condition. It prints its
-  // own section header, so inserting it after `regenerate.mjs`, which prints
-  // one too, moves no existing name under a header it does not belong to, and
-  // `baseline.mjs` stays after it. **This line, its FLOORS entry and the file are
-  // one change**, for the reason written out at `regenerate.mjs` above.
-  "migration-notice.mjs",
-  // Registry plan M-T5.2, M-T5.3 and M-T5.4 — the procedure around the two
-  // records B.4 fixes: the deadline's floors and its POLICY.md line, MIG-13's
-  // rounds and re-send branches, and ROLL-63's watch, each on fixture clocks
-  // and trees. It prints its own section header and sits between two modules
-  // that print theirs, so it moves no existing name under a header it does not
-  // belong to, and `baseline.mjs` stays after it. **This line, its FLOORS entry
-  // and the file are one change**, for the reason written out at
-  // `regenerate.mjs` above.
-  "deadline.mjs",
+  // Contract 0.31.0's MIG-13 marker module and registry plan M-T5.2–M-T5.4's
+  // deadline procedure module sat here until contract 7.0.0 retired the
+  // binding deadline and MIG-13 (OD-36 (c)); both went with their subjects.
   // Contract 0.34.0 — §0.7's time, one statement in every reader: the grammar
   // in tools/lib/time.mjs, every schema pattern held to it byte for byte, every
   // code reader driven with second 60, and no private spelling. It prints its
@@ -1956,8 +1943,6 @@ const FLOORS = new Map(Object.entries({
   "claims.mjs": 10,
   "contract-tokens.mjs": 28,
   "regenerate.mjs": 15,
-  "migration-notice.mjs": 6,
-  "deadline.mjs": 15,
   "times.mjs": 4,
   "settings.mjs": 14,
   "git-env.mjs": 8,
