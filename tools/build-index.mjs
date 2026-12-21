@@ -66,7 +66,7 @@ import { baselineFor, isVoidingRecord } from "../bot/lib/identity.mjs";
 import { canonicalGithubId, firstPartyClaimProblems, isFirstPartyRecord, loadFirstParty } from "./lib/first-party.mjs";
 import { INDEX_SCHEMA } from "../bot/lib/sign.mjs";
 import { ICON_FORMATS, MAX_README_BYTES, iconDataUri } from "../bot/lib/assets.mjs";
-import { FLOOR_READS_README_FILE, applyReadmeRule } from "./lib/index-budget.mjs";
+import { FLOOR_READS_README_FILE, OMIT_READMES_NOW, applyReadmeRule } from "./lib/index-budget.mjs";
 import { iconAsset, readmeAsset } from "./lib/catalogue-assets.mjs";
 import { flatDownloads } from "./lib/signed-shape.mjs";
 import { readWithheld, withheldPath, withheldVersions } from "./lib/withheld.mjs";
@@ -542,7 +542,7 @@ export function buildIndex(opts = {}) {
  *
  * @returns {{doc: object, assets: Map<string, Buffer>}}
  */
-export function buildCatalogue({ root = REPO_ROOT, serial, floorReadsReadmeFile = FLOOR_READS_README_FILE } = {}) {
+export function buildCatalogue({ root = REPO_ROOT, serial, floorReadsReadmeFile = FLOOR_READS_README_FILE || OMIT_READMES_NOW } = {}) {
   const { errors, plugins } = loadSources(root);
   const { errors: pubErrors, publishers } = loadPublishers(root);
   errors.push(...pubErrors);
