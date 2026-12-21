@@ -75,24 +75,18 @@ const REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const TAG_RE = new RegExp(TAG_PATTERN);
 
 /**
- * The reusable workflow every listed plugin is built by, in the form
- * `gh attestation verify --signer-workflow` wants.
+ * AstraPlugins' reusable release workflow, in the form `gh attestation verify
+ * --signer-workflow` wants.
  *
- * Pinning the *path* here and the *commit* in root-signed trust.json is
- * deliberate: the path is public knowledge and changing it is a code review,
- * while the commit is the thing an attacker would want to move and changing it
- * is a root-key ceremony.
- *
- * **It has to be the real filename.** This once read `release-plugin.yml`, and
- * the file in AstraPlugins is `plugin-release.yml` — every other reference in
- * this repository already said so. `gh attestation verify --signer-workflow`
- * matches on that path, so a transposed name matches no attestation at all:
- * every honest submission would have come back `E_ATTESTATION_MISSING`, telling
- * the author to add an attestation they already had, and 3.3's headline claim —
- * two facts become a listing with no human — would have been unreachable for
- * every plugin. The basename is asserted against
- * `AstraPlugins/.github/workflows/` by `the-signer-workflow-pin-names-a-file-
- * that-exists`, so the pair cannot drift again.
+ * **Not a condition of listing any more** (step R4, contract 7.0.0): ingest
+ * accepts a release built by any workflow in the listing's own repository, or
+ * uploaded by hand, and `verifyAttestation` asks `gh` for any GitHub workflow.
+ * Two readers keep it: `tools/release-canary.mjs`, whose subject IS this
+ * workflow, and `bot/baseline.mjs`'s once-only MIG-20 survey of the catalogue
+ * as it was built. **It has to be the real filename** — it once read
+ * `release-plugin.yml`, matched no attestation at all, and every honest
+ * submission came back as unattested — so the basename is asserted against
+ * `AstraPlugins/.github/workflows/` by a test.
  */
 export const DEFAULT_SIGNER_WORKFLOW =
   "mihailinl/AstraPlugins/.github/workflows/plugin-release.yml";
@@ -204,8 +198,7 @@ export function unholdableStrings(derived) {
 
 /**
  * @param {{repo: string, tag: string, submitter: string|null, root?: string,
- *          trustFile?: string, signerWorkflow?: string,
- *          hostAstraVersion?: string|null}} opts
+ *          trustFile?: string, hostAstraVersion?: string|null}} opts
  * @param {object} deps injection seam for the tests; production passes nothing.
  *   `deps.rootKeys` is where a test's `tools/testkeys` root set comes in. It
  *   is a DEP and not an opt, and moving it there was the point of B-T1.5:
@@ -218,7 +211,6 @@ export async function ingest(opts, deps = {}) {
   const root = opts.root ?? REPO_ROOT;
   const policy = loadPolicy(REPO_ROOT);
   const trademarks = loadTrademarks();
-  const signerWorkflow = opts.signerWorkflow ?? DEFAULT_SIGNER_WORKFLOW;
 
   const fetchRelease = deps.fetchRelease ?? gh.fetchRelease;
   const headAsset = deps.headAsset ?? gh.headAsset;
@@ -365,7 +357,6 @@ export async function ingest(opts, deps = {}) {
       att = await attest({
         file: spilled.file,
         repo: opts.repo,
-        signerWorkflow,
         artifactSha256: digest,
         // ID-28 row .14: the ref that built these bytes is the tag being
         // listed. Only this function knows which tag was submitted.
@@ -380,9 +371,13 @@ export async function ingest(opts, deps = {}) {
     }
     f.absorb(att.findings, where);
     if (att.findings.some((x) => x.level === "error")) continue;
-    f.pass("E_ATTESTATION_MISSING", where,
-      `built by ${att.facts?.signerUri ?? signerWorkflow} at ${att.facts?.signerDigest?.slice(0, 12) ?? "?"}…, ` +
-      `source ${att.facts?.sourceDigest?.slice(0, 12) ?? "?"}…, subject sha256:${digest.slice(0, 12)}…`);
+    // Step R4: an attestation is a badge. With none, the bundle was uploaded
+    // by its author and nothing is said; with one, it verified.
+    if (att.attested !== false) {
+      f.pass("E_ATTESTATION_INVALID", where,
+        `built on GitHub by ${att.facts?.signerUri ?? "?"} from ` +
+        `${att.facts?.sourceDigest?.slice(0, 12) ?? "?"}…, subject sha256:${digest.slice(0, 12)}…`);
+    }
 
     // ── the archive ────────────────────────────────────────────────────────
     const inspected = inspectBundle(bytes, { id: null, version: null, platformKey: null }, policy.limits);
@@ -1051,7 +1046,7 @@ function describeThrow(e) {
  * same batch for the same reason.
  *
  * @param {{ids: string[], leases: object, assetsDir: string, root?: string, trustFile?: string,
- *   signerWorkflow?: string, log?: (line: string) => void}} opts
+ *   log?: (line: string) => void}} opts
  * @param {object} deps the seam `verifyFacts` takes
  */
 export async function verifyBatch(opts, deps = {}) {
@@ -1062,7 +1057,7 @@ export async function verifyBatch(opts, deps = {}) {
     if (!lease) throw new Error(`claim reported ${id} and handed on no lease for it`);
     try {
       verified[id] = await verifyFacts({
-        lease, root: opts.root, assetsDir: opts.assetsDir, trustFile: opts.trustFile, signerWorkflow: opts.signerWorkflow,
+        lease, root: opts.root, assetsDir: opts.assetsDir, trustFile: opts.trustFile,
       }, deps);
     } catch (e) {
       // Cleared of any bytes the throw left behind before anything is said:
@@ -1090,8 +1085,7 @@ export async function verifyBatch(opts, deps = {}) {
  * no verifiable bundle; the result is a refusal, and its record carries no
  * identity value, because none was established).
  *
- * @param {{lease: object, root?: string, assetsDir: string, trustFile?: string,
- *   signerWorkflow?: string}} opts
+ * @param {{lease: object, root?: string, assetsDir: string, trustFile?: string}} opts
  * @param {object} deps the same seam `ingest` takes, plus the by-id readers
  */
 
@@ -1099,7 +1093,6 @@ export async function verifyFacts(opts, deps = {}) {
   const { lease } = opts;
   const root = opts.root ?? REPO_ROOT;
   const policy = loadPolicy(REPO_ROOT);
-  const signerWorkflow = opts.signerWorkflow ?? DEFAULT_SIGNER_WORKFLOW;
   const fetchRelease = deps.fetchRelease ?? gh.fetchRelease;
   const headAsset = deps.headAsset ?? gh.headAsset;
   const downloadAsset = deps.downloadAsset ?? gh.downloadAsset;
@@ -1216,9 +1209,12 @@ export async function verifyFacts(opts, deps = {}) {
     fs.writeFileSync(file, bytes);
 
     const att = await attest({
-      file, repo: lease.repo, signerWorkflow, artifactSha256: digest,
+      file, repo: lease.repo, artifactSha256: digest,
       tag: lease.tag, runner: deps.ghRunner,
     });
+    // Step R4: no attestation is an upload by the author, and accepted. Only
+    // an attestation that is THERE is held to anything below.
+    const attested = att.attested !== false;
     for (const x of att.findings) {
       // A certificate naming another repository is a RENAME when the ids agree
       // with the download repository's (TRUST-23; ID-41), and an alert when
@@ -1237,8 +1233,10 @@ export async function verifyFacts(opts, deps = {}) {
       if (code === "E_ATTESTATION_UNCHECKED") return out("wait", { code, reason: blocking[0].message });
       return out("refuse", { code });
     }
-    certificates.push({ where, fields: att.facts?.fields ?? {} });
-    sourceDigest = sourceDigest ?? att.facts?.sourceDigest ?? null;
+    if (attested) {
+      certificates.push({ where, fields: att.facts?.fields ?? {} });
+      sourceDigest = sourceDigest ?? att.facts?.sourceDigest ?? null;
+    }
     if (assets.some((a) => a.platform === named.platformKey)) {
       return refuse("E_MANIFEST_PLATFORM_MISMATCH", where, `two bundles claim ${named.platformKey}`);
     }
@@ -1254,39 +1252,19 @@ export async function verifyFacts(opts, deps = {}) {
   for (const x of agree) findings.push({ ...x, where: x.where ?? "provenance" });
   if (agree.some((x) => x.level === "error")) return out("refuse", { code: agree.find((x) => x.level === "error").code });
 
-  const identity = identityFromCertificate(certificates[0].fields);
-  if (!identity.ok) {
-    return out("alert", { code: "E_ATTESTATION_INVALID", reason: `the certificate is missing ${identity.missing.join(", ")}` });
-  }
-
-  // BOT-21: `.15` against the id of the repository the bytes came from.
+  // Where the bytes came from: the certificate when an attestation was
+  // attached, the repository GitHub serves them from when none was (R4).
   const download = await repoIds(lease.repo);
-  const checked = checkDownloadRepository({
-    identity,
-    downloadRepoIds: download?.status === "found"
-      ? { status: "found", id: download.id, owner_id: download.owner_id, full_name: download.full_name }
-      : { status: download?.status ?? "transient", reason: download?.reason ?? "no answer" },
-  });
-  if (checked.outcome === "wait") return out("wait", { code: checked.code, reason: checked.reason });
-  if (checked.outcome === "alert") return out("alert", { code: checked.code, reason: checked.reason });
-  if (certRepoMismatch) {
-    // The certificate names another repository than the lease, and the ids
-    // agree with the repository the bytes were downloaded from: the name moved
-    // between signing and now. That is a rename, and TRUST-23 or ID-41 rules
-    // on it — never this job, and never by refusing here.
-    findings.push({ level: "note", code: "E_ATTESTATION_REPO_MISMATCH", where: "provenance", message: "the ids agree and the name differs: a rename, which the identity comparison decides" });
+  const built = certificates.length
+    ? builtOnGitHub({ certificates, download, release, sourceDigest, certRepoMismatch, findings })
+    : await uploadedByAuthor({ lease, download, release, tagCommit: deps.tagCommit ?? gh.tagCommit });
+  if (built.outcome !== "ok") {
+    if (built.outcome === "refuse") return refuse(built.code, "provenance", built.reason);
+    return out(built.outcome, { code: built.code, reason: built.reason });
   }
+  const { identity, commit: attested, renamed, provenance } = built;
 
-  const attested = identity.commit && /^[0-9a-f]{40}$/.test(identity.commit) ? identity.commit : sourceDigest;
-  if (!attested || !/^[0-9a-f]{40}$/.test(attested)) {
-    return out("alert", { code: "E_ATTESTATION_INVALID", reason: "the certificate names no source commit (.13)" });
-  }
-  const releaseCommit = /^[0-9a-f]{40}$/.test(release.target_commitish ?? "") ? release.target_commitish : null;
-  if (releaseCommit && releaseCommit !== attested) {
-    return refuse("E_RELEASE_COMMIT_MISMATCH", "provenance", `the Release names ${releaseCommit} and the attestation names ${attested}`);
-  }
-
-  // ID-22: the binding line at the ATTESTED commit, by repository id.
+  // ID-22: the binding line at the release's commit, by repository id.
   const line = await readBindingLine({ repositoryId: identity.repository_id, commit: attested, deps: deps.binding ?? {} });
   const binding = {
     outcome: line.outcome,
@@ -1317,11 +1295,92 @@ export async function verifyFacts(opts, deps = {}) {
     repo: identity.repo,
     repository_id: identity.repository_id,
     repository_owner_id: identity.repository_owner_id,
-    renamed: Boolean(checked.renamed),
+    renamed: Boolean(renamed),
+    provenance,
     published_at: normaliseTime(release.published_at),
     assets: assets.map(({ id: _i, version: _v, ...a }) => a),
     binding,
   });
+}
+
+/**
+ * The identity of a release built on GitHub, from its attestation's
+ * certificate (BOT-21): `.12`, `.15` and `.17`, held by id to the repository
+ * the bytes were downloaded from (TRUST-23), and `.13` to the Release.
+ *
+ * @returns {{outcome: "ok", identity: object, commit: string, renamed: boolean, provenance: object} |
+ *           {outcome: "wait"|"alert"|"refuse", code: string, reason: string}}
+ */
+function builtOnGitHub({ certificates, download, release, sourceDigest, certRepoMismatch, findings }) {
+  const identity = identityFromCertificate(certificates[0].fields);
+  if (!identity.ok) {
+    return { outcome: "alert", code: "E_ATTESTATION_INVALID", reason: `the certificate is missing ${identity.missing.join(", ")}` };
+  }
+  // BOT-21: `.15` against the id of the repository the bytes came from.
+  const checked = checkDownloadRepository({
+    identity,
+    downloadRepoIds: download?.status === "found"
+      ? { status: "found", id: download.id, owner_id: download.owner_id, full_name: download.full_name }
+      : { status: download?.status ?? "transient", reason: download?.reason ?? "no answer" },
+  });
+  if (checked.outcome !== "ok") return { outcome: checked.outcome, code: checked.code, reason: checked.reason };
+  if (certRepoMismatch) {
+    // The certificate names another repository than the download, and the ids
+    // agree: the name moved between signing and now. That is a rename, and
+    // TRUST-23 or ID-41 rules on it — never this job, and never by refusing.
+    findings.push({ level: "note", code: "E_ATTESTATION_REPO_MISMATCH", where: "provenance", message: "the ids agree and the name differs: a rename, which the identity comparison decides" });
+  }
+  const commit = identity.commit && /^[0-9a-f]{40}$/.test(identity.commit) ? identity.commit : sourceDigest;
+  if (!commit || !/^[0-9a-f]{40}$/.test(commit)) {
+    return { outcome: "alert", code: "E_ATTESTATION_INVALID", reason: "the certificate names no source commit (.13)" };
+  }
+  const releaseCommit = /^[0-9a-f]{40}$/.test(release.target_commitish ?? "") ? release.target_commitish : null;
+  if (releaseCommit && releaseCommit !== commit) {
+    return { outcome: "refuse", code: "E_RELEASE_COMMIT_MISMATCH", reason: `the Release names ${releaseCommit} and the attestation names ${commit}` };
+  }
+  return {
+    outcome: "ok", identity, commit, renamed: Boolean(checked.renamed),
+    // "Built on GitHub from repo@commit" — the badge, for whatever shows it.
+    provenance: { kind: "github_attestation", repo: identity.repo, commit },
+  };
+}
+
+/**
+ * The identity of a release that carries no attestation (step R4, contract
+ * 7.0.0: an author builds with their own CI or by hand): the repository GitHub
+ * serves the assets from, by its ids, and the commit the tag points at, read
+ * by that id. The digest and the tag still bind it: the bytes are hashed here
+ * and the commit is the tag's, never a name the submission supplied.
+ *
+ * @returns {Promise<{outcome: "ok", identity: object, commit: string, renamed: boolean, provenance: object} |
+ *           {outcome: "wait"|"refuse", code: string, reason: string}>}
+ */
+async function uploadedByAuthor({ lease, download, release, tagCommit }) {
+  if (!download || download.status === "transient" || (download.status !== "found" && download.status !== "not_found")) {
+    return { outcome: "wait", code: "W_GITHUB_RATE_LIMITED", reason: `GitHub did not answer for ${lease.repo} (${download?.reason ?? "no answer"})` };
+  }
+  if (download.status === "not_found") {
+    return { outcome: "refuse", code: "E_RELEASE_NOT_FOUND", reason: `GitHub has no repository at ${lease.repo}, which the assets were downloaded from` };
+  }
+  const identity = {
+    ok: true, repo: download.full_name, repository_id: download.id, repository_owner_id: download.owner_id, missing: [],
+  };
+  const tagged = await tagCommit(download.id, lease.tag);
+  if (tagged?.status === "not_found") {
+    return { outcome: "refuse", code: "E_RELEASE_NOT_FOUND", reason: `${lease.repo} has no tag ${lease.tag} that names a commit` };
+  }
+  if (tagged?.status !== "found" || !/^[0-9a-f]{40}$/.test(String(tagged.sha ?? ""))) {
+    return { outcome: "wait", code: "W_GITHUB_RATE_LIMITED", reason: `the commit of ${lease.tag} could not be read (${tagged?.reason ?? "no answer"})` };
+  }
+  const releaseCommit = /^[0-9a-f]{40}$/.test(release.target_commitish ?? "") ? release.target_commitish : null;
+  if (releaseCommit && releaseCommit !== tagged.sha) {
+    return { outcome: "refuse", code: "E_RELEASE_COMMIT_MISMATCH", reason: `the Release names ${releaseCommit} and ${lease.tag} points at ${tagged.sha}` };
+  }
+  return {
+    outcome: "ok", identity, commit: tagged.sha, renamed: Boolean(download.renamed),
+    // "Uploaded by the author" — no build attestation was attached.
+    provenance: { kind: "author_upload" },
+  };
 }
 
 /**
@@ -1490,7 +1549,7 @@ export function parseArgs(argv) {
   // own set in through `deps.rootKeys`, which no command line can reach.
   const opts = {
     repo: null, tag: null, submitter: null, root: REPO_ROOT,
-    trustFile: null, signerWorkflow: null, out: null,
+    trustFile: null, out: null,
     hostAstraVersion: null,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -1500,7 +1559,6 @@ export function parseArgs(argv) {
     else if (a === "--submitter") opts.submitter = String(argv[++i]).replace(/^@/, "");
     else if (a === "--registry-dir") opts.root = path.resolve(argv[++i]);
     else if (a === "--trust") opts.trustFile = path.resolve(argv[++i]);
-    else if (a === "--signer-workflow") opts.signerWorkflow = argv[++i];
     else if (a === "--astra-version") opts.hostAstraVersion = argv[++i];
     else if (a === "--out") opts.out = path.resolve(argv[++i]);
     else throw new Error(`unknown argument: ${a}`);

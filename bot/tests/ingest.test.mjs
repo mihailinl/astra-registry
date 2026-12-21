@@ -148,7 +148,6 @@ async function run({
   signerDigest = ALLOWED_WORKFLOW_SHA, attestRepo = repo, ghFail = null,
   ownershipOk = true, signerUri = undefined, subjectOverride = null, certRepo = null,
   rootKeys = TEST_ROOT_KEYS, trustFile = TRUST_FILE,
-  signerWorkflow = DEFAULT_SIGNER_WORKFLOW,
   // ID-28's other rows, so a test can move one field of the certificate and
   // leave the rest of a healthy release alone (registry plan B-T1.1).
   cert = {},
@@ -165,7 +164,7 @@ async function run({
   // asset it is looking at the way `gh` does: by digest.
   const nameByDigest = new Map(assets.map((a) => [crypto.createHash("sha256").update(a.bytes).digest("hex"), a.name]));
   const result = await ingest(
-    { repo, tag, submitter, root, trustFile, signerWorkflow },
+    { repo, tag, submitter, root, trustFile },
     {
       rootKeys,
       ...(signedHistory === undefined ? {} : { signedHistory: () => signedHistory }),
@@ -718,9 +717,13 @@ await test("E_ARTIFACT_TOO_LARGE — refused from the HEAD, before the download"
 
 section("provenance");
 
-await test("E_ATTESTATION_MISSING — a hand-built bundle", async () => {
+// Step R4 (contract 7.0.0): an attestation is a badge. These two were
+// `E_ATTESTATION_MISSING` refusals; turned round, not deleted. Watched failing:
+// with the 404 branch of `verifyAttestation` raising again, both block.
+await test("R4: a hand-built bundle with no attestation is listed, and nothing raises E_ATTESTATION_MISSING", async () => {
   const r = await run({ assets: [conformingAsset()], ghFail: "no attestations found for a-stranger/dice-roller" });
-  assertBlockedWith(r, "E_ATTESTATION_MISSING");
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
+  assert(!codes(r).includes("E_ATTESTATION_MISSING"), "a retired refusal was raised");
 });
 
 await test("E_ATTESTATION_INVALID — the verification failed for some other reason", async () => {
@@ -733,12 +736,13 @@ await test("E_ATTESTATION_SUBJECT_MISMATCH — attested bytes that are not these
   assertBlockedWith(r, "E_ATTESTATION_SUBJECT_MISMATCH");
 });
 
-await test("E_ATTESTATION_REPO_MISMATCH — built somewhere other than the listed repository", async () => {
+await test("R4: an attestation stored under another repository is not this release's badge, and it is listed unattested", async () => {
+  // gh looks attestations up under `--repo`, so one made in another
+  // repository answers 404 here: the release has no badge, and is listed as
+  // the author's upload. One FOUND here that names another repository is the
+  // refusal (below).
   const r = await run({ assets: [conformingAsset()], attestRepo: "someone-else/other" });
-  // `gh --repo` would refuse it too; the bot checks the certificate itself so
-  // the answer does not depend on which flags a future gh honours.
-  assert(r.blocked, JSON.stringify(codes(r)));
-  assert(errorCodes(r).some((c) => c.startsWith("E_ATTESTATION")), JSON.stringify(errorCodes(r)));
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
 });
 
 await test("E_ATTESTATION_REPO_MISMATCH — a certificate naming another repository", async () => {
@@ -770,15 +774,6 @@ await test("R4a: a valid attestation from a workflow commit nobody allowlisted i
 await test("R4a: an unlisted workflow commit does not excuse a certificate from another repository", async () => {
   const r = await run({ assets: [conformingAsset()], signerDigest: PLUGIN_RELEASE_V1, certRepo: "someone-else/other" });
   assertBlockedWith(r, "E_ATTESTATION_REPO_MISMATCH");
-});
-
-await test("R4a: an unlisted workflow commit does not excuse a missing attestation", async () => {
-  const r = await run({
-    assets: [conformingAsset()],
-    signerDigest: PLUGIN_RELEASE_V1,
-    ghFail: "no attestations found for a-stranger/dice-roller",
-  });
-  assertBlockedWith(r, "E_ATTESTATION_MISSING");
 });
 
 await test("R4a: a certificate with no .10 at all is still refused", async () => {
@@ -818,16 +813,15 @@ await test("the default signer-workflow pin names a file that actually exists", 
     `AstraPlugins/.github/workflows/ contains ${JSON.stringify(names)}`);
 });
 
-await test("E_ATTESTATION_MISSING — a pin that matches no attestation", async () => {
-  // The class the transposition belonged to, made catchable: `gh` is asked
-  // about a workflow path the build was not signed by, and answers the way the
-  // real one does. Before `fakeGh` read `--signer-workflow` this test passed
-  // whatever the constant said.
+// Step R4: any workflow in the listing's own repository is accepted. Watched
+// failing: with `--signer-workflow` passed again, the run blocks
+// E_ATTESTATION_INVALID (gh's policy refusal).
+await test("R4: a build by the author's own workflow, in its own repository, is listed", async () => {
   const r = await run({
     assets: [conformingAsset()],
-    signerWorkflow: "mihailinl/AstraPlugins/.github/workflows/release-plugin.yml",
+    signerUri: `https://github.com/${REPO}/.github/workflows/build.yml@refs/tags/${TAG}`,
   });
-  assertBlockedWith(r, "E_ATTESTATION_MISSING");
+  assert(!r.blocked, JSON.stringify(r.findings.filter((i) => i.level === "error")));
 });
 
 await test("an attestation carrying no resolved signer commit proves nothing", () => {
@@ -846,13 +840,14 @@ await test("an attestation carrying no resolved signer commit proves nothing", (
 // 18/18. Enforcing a row the catalogue fails would have delisted the
 // catalogue; the survey is why these are errors and not notes.
 
-await test("ID-28 .9 — a build signed by some other workflow's path", async () => {
+// Step R4: `.9`, `.11` and `.20` hold a build to nothing. These were three
+// refusals; watched failing with each row restored in `checkCertificateRows`.
+await test("R4 .9 — a build signed by some other workflow's path is listed", async () => {
   const r = await run({
     assets: [conformingAsset()],
     signerUri: `https://github.com/mihailinl/AstraPlugins/.github/workflows/something-else.yml@${"c".repeat(40)}`,
   });
-  assertBlockedWith(r, "E_ATTESTATION_INVALID");
-  assert(r.findings.some((i) => i.message.includes("job_workflow_ref (.9)")), JSON.stringify(errorCodes(r)));
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
 });
 
 await test("ID-28 .9 — the suffix is a commit today, and the matcher still takes any ref", async () => {
@@ -870,10 +865,9 @@ await test("ID-28 .9 — the suffix is a commit today, and the matcher still tak
   }
 });
 
-await test("ID-28 .11 — a self-hosted runner is a machine the registry knows nothing about", async () => {
+await test("R4 .11 — a build on a self-hosted runner is listed", async () => {
   const r = await run({ assets: [conformingAsset()], cert: { runnerEnvironment: "self-hosted" } });
-  assertBlockedWith(r, "E_ATTESTATION_INVALID");
-  assert(r.findings.some((i) => i.message.includes("runner_environment (.11)")), JSON.stringify(errorCodes(r)));
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
 });
 
 await test("ID-28 .14 — built from a ref that is not the tag being listed", async () => {
@@ -882,10 +876,11 @@ await test("ID-28 .14 — built from a ref that is not the tag being listed", as
   assert(r.findings.some((i) => i.message.includes("ref (.14)")), JSON.stringify(errorCodes(r)));
 });
 
-await test("ID-28 .20 — a dispatch somebody typed is not a tag push", async () => {
-  const r = await run({ assets: [conformingAsset()], cert: { eventName: "workflow_dispatch" } });
-  assertBlockedWith(r, "E_ATTESTATION_INVALID");
-  assert(r.findings.some((i) => i.message.includes("event_name (.20)")), JSON.stringify(errorCodes(r)));
+await test("R4 .20 — a build from a release event or a dispatch is listed; the tag (.14) still binds it", async () => {
+  for (const eventName of ["release", "workflow_dispatch"]) {
+    const r = await run({ assets: [conformingAsset()], cert: { eventName } });
+    assert(!r.blocked, `${eventName}: ${JSON.stringify(errorCodes(r))}`);
+  }
 });
 
 await test("ID-28 — a missing field is refused by name, one row at a time", async () => {
@@ -906,7 +901,7 @@ await test("ID-28 .15/.17 — the two ids reach the caller, as base-10 strings",
   assert(!r.blocked, JSON.stringify(errorCodes(r)));
   const facts = extractSignerFacts(JSON.parse((await fakeGh({
     repo: REPO, signerDigest: ALLOWED_WORKFLOW_SHA, subjectDigest: "d".repeat(64), tag: TAG,
-  })(["attestation", "verify", "x", "--repo", REPO])).stdout), "d".repeat(64));
+  })(["attestation", "verify", "x", "--repo", REPO, "--cert-identity-regex", "^https://github\\.com/"])).stdout), "d".repeat(64));
   assertEqual(facts.fields.repository_id, FIXTURE_REPOSITORY_ID, ".15 is read from the certificate");
   assertEqual(facts.fields.repository_owner_id, FIXTURE_OWNER_ID, ".17 is read from the certificate");
   assertEqual(typeof facts.fields.repository_id, "string", "SCOPE-5: base-10 STRINGS, never numbers");
@@ -1027,15 +1022,17 @@ await test("gh's policy refusal is not a missing attestation", async () => {
   assertBlockedWith(r, "E_ATTESTATION_INVALID");
   assert(!errorCodes(r).includes("E_ATTESTATION_MISSING"), "a policy refusal is not an absence");
   const finding = r.findings.find((i) => i.code === "E_ATTESTATION_INVALID");
-  assert(finding.message.includes("NOT a missing attestation"), finding.message);
+  assert(finding.message.includes("names no check"), finding.message);
 });
 
-await test("a 404 is the only thing that means there is no attestation", async () => {
+await test("a 404 is the only thing that means there is no attestation, and since R4 it is listed", async () => {
   const r = await run({
     assets: [conformingAsset()],
     ghFail: "Error: HTTP 404: Not Found (https://api.github.com/repos/a-stranger/dice-roller/attestations/sha256:abc)",
   });
-  assertBlockedWith(r, "E_ATTESTATION_MISSING");
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
+  const other = await run({ assets: [conformingAsset()], ghFail: "signature verification failed" });
+  assertBlockedWith(other, "E_ATTESTATION_INVALID");
 });
 
 await test("the two functions bot/baseline.mjs refuses to run without", async () => {
@@ -1048,7 +1045,7 @@ await test("the two functions bot/baseline.mjs refuses to run without", async ()
   // like an unstarted task, on a file whose comment says the task is done.
   const bundle = JSON.parse((await fakeGh({
     repo: REPO, signerDigest: ALLOWED_WORKFLOW_SHA, subjectDigest: "e".repeat(64), tag: TAG,
-  })(["attestation", "verify", "x", "--repo", REPO])).stdout);
+  })(["attestation", "verify", "x", "--repo", REPO, "--cert-identity-regex", "^https://github\\.com/"])).stdout);
   const ids = certificateIds({ bundle, artifactSha256: "e".repeat(64) });
   assertEqual(ids.repository_id, FIXTURE_REPOSITORY_ID, "base-10 string or null, and this one is the string");
   assertEqual(ids.repository_owner_id, FIXTURE_OWNER_ID, "the same for .17");
@@ -3272,8 +3269,9 @@ const svcLease = { submission_id: SVC_SID, repo: REPO, tag: TAG, trigger: "poll"
 /** One `verify` run against a world assembled from the arguments. */
 async function verifyRun({
   assets, certRepo = null, repoIds = null, ghFail = null, ownerFile = null, spy = null, fail = {}, extraReads = null,
+  signerUri = undefined, onGh = null, tagCommit = null, targetCommitish = undefined,
 } = {}) {
-  const github = fakeGitHub({ repo: REPO, tag: TAG, assets });
+  const github = fakeGitHub({ repo: REPO, tag: TAG, assets, ...(targetCommitish ? { commit: targetCommitish } : {}) });
   const assetsDir = fs.mkdtempSync(path.join(os.tmpdir(), "astra-svc-assets-"));
   scratch.push(assetsDir);
   const v = await verifyFacts({ lease: svcLease, root: REPO_ROOT, assetsDir, trustFile: TRUST_FILE }, {
@@ -3293,11 +3291,13 @@ async function verifyRun({
     },
     ghRunner: (args) => {
       spy?.ghFiles.push(path.basename(args[2]));
+      onGh?.(args);
       return fakeGh({
-        repo: REPO, signerDigest: ALLOWED_WORKFLOW_SHA, certRepo, fail: ghFail, tag: TAG,
+        repo: REPO, signerDigest: ALLOWED_WORKFLOW_SHA, certRepo, fail: ghFail, tag: TAG, signerUri,
         subjectDigest: crypto.createHash("sha256").update(fs.readFileSync(args[2])).digest("hex"),
       })(args);
     },
+    ...(tagCommit ? { tagCommit } : {}),
     fetchRepositoryIds: async () => repoIds ?? { status: "found", id: FIXTURE_REPOSITORY_ID, owner_id: FIXTURE_OWNER_ID, full_name: REPO },
     binding: {
       commitInRepository: async () => ({ status: "found", reason: "HTTP 200" }),
@@ -3333,10 +3333,41 @@ await test("verify: companion-cat 0.1.8's shape — linux-x64, macos-arm64 and w
   assertEqual(v.plugin_id, "dice-roller", "the id comes from the attested asset names");
 });
 
-await test("verify: a certificate naming another repository id than the download's writes nothing and alerts (BOT-21)", async () => {
+// Step R4: an attestation from another repository is refused, by repository
+// id (~TRUST-23). Until R4 this wrote nothing and paged an operator; it is the
+// author's to fix (build in the listed repository, or attach none), so it is
+// a refusal with its code. Watched failing: with `checkDownloadRepository`
+// answering `alert` again, the outcome is `alert`.
+await test("verify: R4 — an attestation built in another repository (by id) is refused E_ATTESTATION_REPO_MISMATCH", async () => {
   const { v } = await verifyRun({ assets: [conformingAsset()], repoIds: { status: "found", id: "999", owner_id: FIXTURE_OWNER_ID, full_name: REPO } });
-  assertEqual(v.outcome, "alert", JSON.stringify(v));
+  assertEqual(v.outcome, "refuse", JSON.stringify(v));
   assertEqual(v.code, "E_ATTESTATION_REPO_MISMATCH", "the two repositories cannot both have produced one artifact");
+});
+
+await test("verify: R4 — gh refusing a certificate from another source repository is E_ATTESTATION_REPO_MISMATCH", async () => {
+  const { v } = await verifyRun({
+    assets: [conformingAsset()],
+    ghFail: 'Error: verifying with issuer "sigstore.dev": expected SourceRepositoryURI to be "https://github.com/a-stranger/dice-roller", got "https://github.com/someone-else/fork"',
+  });
+  assertEqual(v.outcome, "refuse", JSON.stringify(v));
+  assertEqual(v.code, "E_ATTESTATION_REPO_MISMATCH");
+});
+
+await test("verify: R4 — another workflow in the listing's own repository verifies; gh is asked for any GitHub workflow", async () => {
+  const asked = [];
+  const { v } = await verifyRun({
+    assets: [conformingAsset()],
+    signerUri: `https://github.com/${REPO}/.github/workflows/my-build.yml@refs/tags/${TAG}`,
+    onGh: (args) => asked.push(args),
+  });
+  assertEqual(v.outcome, "ok", JSON.stringify(v.findings.filter((f) => f.level === "error")));
+  assertEqual(v.provenance.kind, "github_attestation", "the badge: built on GitHub from repo@commit");
+  assertEqual(v.provenance.commit, "a".repeat(40));
+  for (const args of asked) {
+    assert(!args.includes("--signer-workflow"), `no workflow is pinned: ${args.join(" ")}`);
+    assertEqual(args[args.indexOf("--cert-identity-regex") + 1], "^https://github\\.com/");
+    assertEqual(args[args.indexOf("--repo") + 1], REPO);
+  }
 });
 
 await test("verify: agreeing ids under another name are a rename for the identity comparison, not a refusal", async () => {
@@ -3345,14 +3376,47 @@ await test("verify: agreeing ids under another name are a rename for the identit
   assertEqual(v.repo, "a-stranger/dice-roller-old", "`.12` is what the listing will be compared under (TRUST-23; ID-41)");
 });
 
-await test("verify: no attestation is a refusal; a transient id read is a wait (FLOW-72)", async () => {
-  const missing = await verifyRun({ assets: [conformingAsset()], ghFail: "HTTP 404: Not Found (no attestations found)" });
-  assertEqual(missing.v.outcome, "refuse", JSON.stringify(missing.v));
-  assertEqual(missing.v.code, "E_ATTESTATION_MISSING", "the author's fix, named");
+// Step R4: a release uploaded by hand, with no attestation, publishes. Its
+// identity is the repository GitHub serves the assets from, by id, and its
+// commit is the tag's, read by that id. Watched failing: with the 404 branch
+// of `verifyAttestation` raising E_ATTESTATION_MISSING again, it refuses.
+await test("verify: R4 — a hand upload with no attestation verifies, from the download repository's ids and the tag's commit", async () => {
+  const asked = [];
+  const { v, assetsDir } = await verifyRun({
+    assets: [conformingAsset()],
+    ghFail: "HTTP 404: Not Found (no attestations found)",
+    tagCommit: async (id, tag) => { asked.push([id, tag]); return { status: "found", reason: "HTTP 200", sha: "a".repeat(40) }; },
+  });
+  assertEqual(v.outcome, "ok", JSON.stringify(v));
+  assert(!v.findings.some((f) => f.code === "E_ATTESTATION_MISSING"), "a retired refusal was raised");
+  assertEqual(v.repo, REPO);
+  assertEqual(v.repository_id, FIXTURE_REPOSITORY_ID);
+  assertEqual(v.repository_owner_id, FIXTURE_OWNER_ID);
+  assertEqual(v.commit, "a".repeat(40), "the tag's commit");
+  assertEqual(v.provenance.kind, "author_upload", "the badge: uploaded by the author");
+  assertEqual(JSON.stringify(asked), JSON.stringify([[FIXTURE_REPOSITORY_ID, TAG]]), "the tag is read by repository id");
+  const onDisk = fs.readdirSync(path.join(assetsDir, SVC_SID)).filter((n) => n.endsWith(".astraplugin"));
+  assertEqual(onDisk.length, 1, "the verified bytes are left for check");
+  // The tag still binds it: a Release naming another commit than the tag is refused.
+  const moved = await verifyRun({
+    assets: [conformingAsset()], ghFail: "HTTP 404: Not Found (no attestations found)",
+    targetCommitish: "c".repeat(40),
+    tagCommit: async () => ({ status: "found", reason: "HTTP 200", sha: "b".repeat(40) }),
+  });
+  assertEqual(moved.v.code, "E_RELEASE_COMMIT_MISMATCH", JSON.stringify(moved.v));
+  // A tag GitHub cannot read is a wait; a tag that is not there refuses.
+  const unread = await verifyRun({
+    assets: [conformingAsset()], ghFail: "HTTP 404: Not Found (no attestations found)",
+    tagCommit: async () => ({ status: "transient", reason: "HTTP 502", sha: null }),
+  });
+  assertEqual(unread.v.outcome, "wait", JSON.stringify(unread.v));
+});
+
+await test("verify: a transient id read is a wait (FLOW-72), and leaves no bytes for check", async () => {
   const transient = await verifyRun({ assets: [conformingAsset()], repoIds: { status: "transient", reason: "HTTP 403 with rate-limit headers" } });
   assertEqual(transient.v.outcome, "wait", JSON.stringify(transient.v));
   assertEqual(transient.v.code, "W_GITHUB_RATE_LIMITED", "a read that did not happen is not a difference");
-  const left = fs.readdirSync(path.join(missing.assetsDir, SVC_SID)).filter((n) => n.endsWith(".astraplugin"));
+  const left = fs.readdirSync(path.join(transient.assetsDir, SVC_SID)).filter((n) => n.endsWith(".astraplugin"));
   assertEqual(left.join(","), "", "no unverified bytes are left for the check job to open");
 });
 

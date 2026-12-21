@@ -188,10 +188,13 @@ export function idAndVersionFromAssetName(name) {
  * Three outcomes, and the difference between them is the whole point:
  *
  *   * `ok` — the ids agree. The names may still differ, and `renamed` says so.
- *   * `alert` — `.15` is not the id of the repository the bytes came from.
- *     Nothing is written, no result is posted, and an operator is paged: the
- *     attestation and the download disagree about where the artifact came
- *     from, which no author action fixes and no listing should absorb.
+ *   * `refuse` — `.15` is not the id of the repository the bytes came from:
+ *     the attestation was built in another repository (TRUST-23, by id).
+ *     Since step R4 an attestation is a badge the author chose to attach, so
+ *     this is the author's to fix — build in the listed repository, or attach
+ *     none — and a refusal says so; until R4 it paged an operator instead.
+ *   * `alert` — GitHub has no repository at the download's name at all, which
+ *     no author action explains. Nothing is written and an operator is paged.
  *   * `wait` — the id could not be read. `transient` is never a difference.
  *
  * @param {{identity: object, downloadRepoIds: {status: string, id?: string|null,
@@ -217,12 +220,12 @@ export function checkDownloadRepository({ identity, downloadRepoIds }) {
   }
   if (downloadRepoIds.id !== identity.repository_id) {
     return {
-      outcome: "alert",
+      outcome: "refuse",
       code: "E_ATTESTATION_REPO_MISMATCH",
       reason:
-        `the certificate says the bytes were built in repository ${identity.repository_id} and the assets ` +
-        `were downloaded from repository ${downloadRepoIds.id} (${downloadRepoIds.full_name}). Nothing is ` +
-        "written and no result is posted: two different repositories cannot both have produced one artifact.",
+        `the attestation says the bytes were built in repository ${identity.repository_id} and the assets ` +
+        `were downloaded from repository ${downloadRepoIds.id} (${downloadRepoIds.full_name}): an attestation ` +
+        "from another repository is not this release's. Build it in the listed repository, or attach none.",
     };
   }
   const renamed = typeof downloadRepoIds.full_name === "string" &&

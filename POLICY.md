@@ -42,8 +42,8 @@ A plugin is listed when all of the following hold.
 A card may also carry its name and summary in any other language Astra can be
 set to. Those come out of the bundle — `locales/<code>.json`, under
 the reserved keys `listing.name` and `listing.description` — and never out of a
-form, so they are covered by the same build attestation as everything else in a
-listing, and they are re-derived on every release rather than carried forward.
+form, so they are covered by the same digest (and build attestation, when there is one) as
+everything else in a listing, and they are re-derived on every release rather than carried forward.
 **Every locale's name is held to the same name rules as the English one** (§3):
 a listing whose English card reads `Media Tools` and whose Russian card reads
 `Telegram` is impersonation that happens to be invisible to whoever approved it.
@@ -54,24 +54,28 @@ It exists because a self-hosted or staging catalogue serves its own bytes and
 Astra's daemon supports that; it is refused here without an explicit
 `--allow-direct`, which nothing in this repository passes. The reason is not
 that a direct URL is untrustworthy — it is pinned by the same digest — but that
-it names no build: nothing for the build attestation to be checked against, and
-no release for the bot to read an asset list from. A listing here must be re-derivable by
+it names no release: no tag to bind the bytes to, and no release for the bot to
+read an asset list from. A listing here must be re-derivable by
 a third party from the author's repository alone.
 
-Two further requirements apply **on the release path**, and are checked there:
-the artifact carries a GitHub build attestation, and the submitter is proved to
-control the repository. Control is proved by
+On the **release path** the submitter is proved to control the repository.
+Control is proved by
 `.well-known/astra-plugin-owner` on the repository's default branch naming the
 submitter's login, read live on every run. Asking GitHub who holds `admin` or
 `maintain` is tried first and is an opportunistic shortcut only: GitHub answers
 that endpoint solely for a caller that can already see the repository, so for
 any repository this registry does not itself own it returns `403` — no answer,
 never a denial, and never a substitute for the file. `bot/ingest.mjs` proves
-ownership (`bot/lib/ownership.mjs`) and verifies the attestation against a
-reusable-workflow allowlist read out of the root-signed `trust.json`
-(`bot/lib/attestation.mjs`, which passes both `--repo` and `--signer-workflow`
-to `gh attestation verify`, so "some workflow in that repository built it"
-becomes "the workflow we allow built it").
+ownership (`bot/lib/ownership.mjs`).
+
+**A build attestation is a badge, not a requirement** (since 2026-12-20, step
+R4): an author builds with their own CI, with AstraPlugins' release workflow,
+or by hand, and a release with no attestation is listed as uploaded by its
+author. An attestation that is attached is verified
+(`bot/lib/attestation.mjs`, `gh attestation verify --repo <owner/name>
+--cert-identity-regex '^https://github\.com/'`: any GitHub workflow, in the
+listed repository), and one that fails, names another repository, covers
+other bytes or was built from another tag refuses the release.
 
 On the **pull-request path** — a listing somebody hand-edited — neither is
 checked, because there is no submitter to attribute an attestation to and the

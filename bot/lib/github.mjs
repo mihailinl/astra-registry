@@ -392,6 +392,29 @@ export async function commitInRepository(repositoryId, sha, { fetchImpl = fetch 
 }
 
 /**
+ * The commit a tag points at, by repository id (step R4: a release uploaded
+ * with no attestation has no certificate `.13`, and its commit is the tag's).
+ *
+ * `/commits/<ref>` peels an annotated tag to its commit — the `init-ci` bug
+ * of resolving to the tag object is not reachable here — and `refs/tags/` keeps
+ * a branch of the same name from answering. By id, so a rename between the
+ * release and this read cannot point it at another repository.
+ *
+ * @returns {Promise<{status: string, reason: string, sha: string|null}>}
+ */
+export async function tagCommit(repositoryId, tag, { fetchImpl = fetch } = {}) {
+  if (!BASE10_RE.test(String(repositoryId))) {
+    return { status: "transient", reason: `${JSON.stringify(repositoryId)} is not a repository id`, sha: null };
+  }
+  const ref = `refs/tags/${String(tag).split("/").map(encodeURIComponent).join("/")}`;
+  const answer = await read(`${API}/repositories/${repositoryId}/commits/${ref}`, { fetchImpl });
+  if (answer.status !== "found") return { status: answer.status, reason: answer.reason, sha: null };
+  const sha = typeof answer.parsed?.sha === "string" && /^[0-9a-f]{40}$/.test(answer.parsed.sha) ? answer.parsed.sha : null;
+  if (!sha) return { status: "transient", reason: "HTTP 200 without a 40-hex `sha`", sha: null };
+  return { status: "found", reason: answer.reason, sha };
+}
+
+/**
  * A file at one commit, raw, by repository id (ID-22: at the ATTESTED commit,
  * never at the default branch — deleting a line from `main` ends nothing).
  */

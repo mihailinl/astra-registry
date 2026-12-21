@@ -38,7 +38,7 @@ export const PHASE_3_CHECKS = [
   {
     code: "E_WORKFLOW_NOT_ALLOWED",
     name: "reusable-workflow allowlist",
-    why: "retired on 2026-12-20 (step R4a): there is no pinned build workflow, so neither path holds the commit of the release workflow that built a release to a list. bot/ingest.mjs still requires the attestation, issued to the repository being listed, signed and covering the bytes.",
+    why: "retired on 2026-12-20 (step R4a): there is no pinned build workflow, so neither path holds the commit of the release workflow that built a release to a list. Since step R4 bot/ingest.mjs does not require an attestation either: one that is attached must be issued to the repository being listed, at the tag, and cover the bytes.",
   },
   {
     code: "E_OWNERSHIP_UNPROVEN",

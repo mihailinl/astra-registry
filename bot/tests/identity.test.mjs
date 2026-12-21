@@ -143,7 +143,10 @@ test(".15 against the repository the assets were downloaded from", () => {
     identity,
     downloadRepoIds: { status: "found", id: "999999", owner_id: "280318216", full_name: "someone/else" },
   });
-  assert.equal(wrong.outcome, "alert", "nothing is written and no result is posted");
+  // Step R4: an attestation from another repository is the author's to fix,
+  // so it is refused with its code; until R4 it paged an operator.
+  assert.equal(wrong.outcome, "refuse", "an attestation from another repository is refused");
+  assert.equal(wrong.code, "E_ATTESTATION_REPO_MISMATCH");
   assert.ok(wrong.reason.includes("1343092393"), wrong.reason);
 
   const unread = checkDownloadRepository({
