@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:80b790ebd1e35a528938b23c06a938f5561d8b0f60bf98d858a94914fc6c6d6d",
+    "windows-x64:d531199502114590ed7281e69aa3a542814adb86136d10c404193eeaed721b52"
+  ],
+  "commit": "67994bba89aa4e1055451a8df4ea955324a7821c",
+  "decided_at": "2026-12-21T22:06:43Z",
+  "decision_id": "9e615d074892ceb754ba0a5e30924005",
+  "fingerprint": "d152d56fa852e70f",
+  "plugin_id": "prime-vpn",
+  "reasons": [
+    "P_PUBLISHED"
+  ],
+  "repo": "dwertyfa288/PrimeBoostVPN",
+  "repository_id": "1436738957",
+  "repository_owner_id": "296277844",
+  "run": "50909218082/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "ff13fb4e-529e-4ff0-8196-1d2338af39f8",
+  "tag": "v0.4.1",
+  "trigger": "ci",
+  "version": "0.4.1"
+}
