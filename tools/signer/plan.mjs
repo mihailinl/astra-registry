@@ -387,7 +387,7 @@ export async function catalogueGate({ root, serial, head, limit }) {
 
   // The checks the key job no longer runs (contract 6.48.0's TRUST-31): it
   // signs this catalogue only on this gate's pass, and holds the signed bytes
-  // to SERVE-50's ceiling itself.
+  // to `max_index_bytes` (and root's 16 MiB bound) itself.
   //
   // BOT-109: the files the candidate's members name, from the generator's own
   // read of plugins/**, each within its cap, the total within 6.29.0's, and

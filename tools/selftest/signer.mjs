@@ -39,7 +39,10 @@ import {
   servedBytesProblems,
 } from "../signer/plan.mjs";
 import { armingState, pagesRegistryFiles, pagesTree } from "../signer/pages.mjs";
-import { budgetWarning, indexBudget, warnLine } from "../lib/index-budget.mjs";
+import { budgetAlert, budgetWarning, indexBudget, warnLine } from "../lib/index-budget.mjs";
+import {
+  FLOOR_READS_2MIB_CATALOGUE, HARD_MAX_SIGNED_DOCUMENT_BYTES, INDEX_WARN_PERCENT, LEGACY_CLIENT_INDEX_BYTES, indexBudgetText, indexCeiling,
+} from "../lib/signed-shape.mjs";
 import { test, assert, assertEqual, neverAsk, tmp } from "./harness.mjs";
 
 const KEY_A = "TEST-ONLY-DO-NOT-TRUST-index-2026a";
@@ -565,29 +568,69 @@ export async function run() {
 
   await test("SERVE-49's cap is policy/limits.json's number, refused one byte over", () => {
     const limit = maxIndexBytes();
-    assertEqual(limit, 1048576, "max_index_bytes is not 1 MiB; SERVE-50 and this test disagree");
+    // Contract 6.55.0: 2 MiB. Contract 6.56.0: it is the one knob, so root holds no copy of it, only a 16 MiB
+    // memory-safety bound a policy that names more is cut to (tools/signer/run.mjs).
+    assertEqual(limit, 2097152, "max_index_bytes is not 2 MiB; the contract and this test disagree");
+    assertEqual(HARD_MAX_SIGNED_DOCUMENT_BYTES, 16777216, "root's one hard bound moved");
+    assert(limit <= HARD_MAX_SIGNED_DOCUMENT_BYTES, "the knob is above root's hard bound");
     assertEqual(indexSizeVerdict(limit, limit).ok, true, "a catalogue exactly at the cap is refused");
     const over = indexSizeVerdict(limit + 1, limit);
-    assertEqual(over.ok, false, "1,048,577 bytes was accepted");
+    assertEqual(over.ok, false, "2,097,153 bytes was accepted");
     assert(over.message.includes("SERVE-49") && over.message.includes(String(limit + 1)),
       `the refusal has to name the size and the rule: ${over.message}`);
   });
 
-  await test("the catalogue's early warning is at 75% of max_index_bytes, and not one byte before", () => {
+  await test("the catalogue's early warning is at 70% of its ceiling, and not one byte before; the ceiling is 1 MiB until the floor reads 2 MiB", () => {
     // The word before SERVE-49's wall (tools/lib/index-budget.mjs). Asked at
     // the real cap as well as a small one, because the line is a rounding and
     // a rounding is where `>` and `>=`, or floor and ceil, quietly swap.
     const cap = maxIndexBytes();
-    assertEqual(warnLine(cap), 786432, "75% of 1 MiB is 786,432 bytes");
+    assertEqual(FLOOR_READS_2MIB_CATALOGUE, false, "the floor ships false until the oldest supported Astra reads 2 MiB");
+    assertEqual(LEGACY_CLIENT_INDEX_BYTES, 1048576, "the legacy line is what Astra 0.2.7 reads");
+    assertEqual(indexCeiling(cap), 1048576, "at the 2 MiB cap the ceiling is the legacy line while the floor is false");
+    assertEqual(indexCeiling(cap, true), cap, "a floor that reads 2 MiB makes the cap the ceiling");
+    assertEqual(indexCeiling(1000), 1000, "a cap under the legacy line is its own ceiling");
     const doc = { signed: { plugins: [] } };
-    assertEqual(indexBudget({ bytes: 786431, cap, doc }).near, false, "one byte under three quarters was called near");
-    assertEqual(indexBudget({ bytes: 786432, cap, doc }).near, true, "exactly three quarters was not called near");
+    // Floor false: 70% of 1 MiB (734,003.2, so 734,004), not of 2 MiB; the wall is still `cap`; the legacy line is a third verdict.
+    assertEqual(INDEX_WARN_PERCENT, 70, "contract 6.56.0: the early warning is at 70%");
+    assertEqual(warnLine(indexCeiling(cap)), 734004, "70% of 1 MiB, rounded up, is 734,004 bytes");
+    assertEqual(indexBudget({ bytes: 734003, cap, doc }).near, false, "one byte under 70% of 1 MiB was called near");
+    assertEqual(indexBudget({ bytes: 734004, cap, doc }).near, true, "exactly 70% of 1 MiB was not called near");
+    assertEqual(indexBudget({ bytes: 882766, cap, doc }).near, true, "the 2026-12-20 catalogue (882,766 bytes) is not near the legacy line's 70%");
+    assertEqual(indexBudget({ bytes: 1048576, cap, doc }).legacyOver, false, "the legacy line itself is inside it");
+    assertEqual(indexBudget({ bytes: 1048577, cap, doc }).legacyOver, true, "one byte over 1,048,576 was not over the legacy line");
+    assertEqual(indexBudget({ bytes: 1048577, cap, doc }).over, false, "1,048,577 bytes is over SERVE-49's wall, which is 2 MiB");
     assertEqual(indexBudget({ bytes: cap, cap, doc }).over, false, "the cap itself is inside it (SERVE-49 refuses OVER)");
     assertEqual(indexBudget({ bytes: cap + 1, cap, doc }).over, true, "one byte over the cap was not over");
-    // 75% of 10 is 7.5; the line is 8, so 7 bytes is under it on a cap where
+    // Floor true: every line is a share of the cap, and the legacy line is gone.
+    assertEqual(indexBudget({ bytes: 1468006, cap, doc, floorReads2MiB: true }).near, false, "floor true: one byte under 70% of 2 MiB was near");
+    assertEqual(indexBudget({ bytes: 1468007, cap, doc, floorReads2MiB: true }).near, true, "floor true: exactly 70% of 2 MiB (1,468,006.4, so 1,468,007) was not near");
+    assertEqual(indexBudget({ bytes: cap, cap, doc, floorReads2MiB: true }).legacyOver, false, "floor true: the legacy line still alerts");
+    // 70% of 11 is 7.7; the line is 8, so 7 bytes is under it on a cap where
     // rounding down would call it near.
-    assertEqual(warnLine(10), 8, "the line rounds up");
-    assertEqual(indexBudget({ bytes: 7, cap: 10, doc }).near, false, "7 of 10 is under 75%");
+    assertEqual(warnLine(11), 8, "the line rounds up");
+    assertEqual(indexBudget({ bytes: 7, cap: 11, doc }).near, false, "7 of 11 is under 70%");
+    // A cap under the legacy line is judged as before 6.55.0: no legacy verdict at all.
+    assertEqual(indexBudget({ bytes: 900, cap: 1000, doc }).legacyOver, false, "a cap under 1 MiB has a legacy line");
+  });
+
+  await test("contract 6.55.0: the legacy-line alert says what 0.2.7 does, is absent under the line and once the floor reads 2 MiB", () => {
+    const cap = maxIndexBytes();
+    const under = indexBudgetText({ bytes: 1048576, cap });
+    assertEqual(under.alert, null, "an alert at exactly 1,048,576");
+    const over = indexBudgetText({ bytes: 1048577, cap });
+    for (const want of ["1,048,577", "1,048,576", "0.2.7", "refuse", "revocations", "FLOOR_READS_2MIB_CATALOGUE"]) {
+      assert(over.alert.includes(want), `the alert does not say ${JSON.stringify(want)}: ${over.alert}`);
+    }
+    assertEqual(indexBudgetText({ bytes: 1048577, cap, floorReads: true }).alert, null, "floor true: still alerting");
+    assertEqual(indexBudgetText({ bytes: 1048577, cap: 1000 }).alert, null, "a cap under the legacy line alerted as legacy");
+    const b = indexBudget({ bytes: 1048577, cap, doc: { signed: { plugins: [] } } });
+    assertEqual(budgetAlert(b, "the unsigned deploy candidate")?.startsWith("LEGACY CLIENT LINE: the unsigned deploy candidate is 1,048,577"), true,
+      "the workflow's wording is not the key job's");
+    // The warning, while the legacy line stands, names the number it is measured against, and not 2 MiB's 70%.
+    const w = indexBudgetText({ bytes: 882766, cap, largest: "x" });
+    assert(w.warning.includes("734,004") && w.warning.includes("1,048,576") && w.warning.includes("2,097,152"), `the warning's numbers: ${w.warning}`);
+    assert(!w.warning.includes("1,468,007"), `the warning measured against 2 MiB: ${w.warning}`);
   });
 
   await test("the early warning names the three heaviest listings and what their icons cost", () => {
@@ -609,7 +652,7 @@ export async function run() {
     assertEqual(b.largest[0].icon_media, "image/png", "the icon's media type");
     assertEqual(b.largest[2].icon_bytes, 1200, "an SVG icon's decoded size");
     const w = budgetWarning(b);
-    for (const want of ["heaviest", "icon 3,000 bytes image/png", "middle", "icon 2,000 bytes", "svg-one", "900,000", "85.8%", "786,432"]) {
+    for (const want of ["heaviest", "icon 3,000 bytes image/png", "middle", "icon 2,000 bytes", "svg-one", "900,000", "85.8%", "734,004"]) {
       assert(w.includes(want), `the warning does not say ${JSON.stringify(want)}: ${w}`);
     }
     assert(!w.includes("light") && !w.includes("no-icon"), `the warning named more than three: ${w}`);

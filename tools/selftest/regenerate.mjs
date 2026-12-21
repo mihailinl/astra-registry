@@ -23,7 +23,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fixtureEnv } from "../lib/git-env.mjs";
 
 import { buildCatalogue, buildIndex, indexContent } from "../build-index.mjs";
-import { FLOOR_READS_README_FILE, applyReadmeRule, omitReadmeLine } from "../lib/index-budget.mjs";
+import {
+  FLOOR_READS_2MIB_CATALOGUE, FLOOR_READS_README_FILE, applyReadmeRule, omitReadmeLine, readmeCeiling,
+} from "../lib/index-budget.mjs";
 import { isShallow } from "../coverage/git.mjs";
 import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
 import { validate as validateSchema } from "../lib/jsonschema.mjs";
@@ -700,6 +702,42 @@ export async function run() {
     const floor = make();
     assertEqual(applyReadmeRule(floor, { cap, floorReads: true, stringify: sized(10) }).omitted, true, "(a) omits regardless of size");
     assertEqual(floor.signed.plugins.filter((p) => p.readme !== undefined).length, 1, "(a) kept a README that has a readme_file");
+  });
+
+  // ── contract 6.55.0 (SERVE-49's legacy line): the README line does not follow the cap up to 2 MiB ──
+  await test("the README rule at the 2 MiB cap: the line stays at 90% of 1,048,576 until the floor reads 2 MiB, then it is 90% of the cap", () => {
+    assertEqual(FLOOR_READS_2MIB_CATALOGUE, false, "the floor ships false until the oldest supported Astra reads a 2 MiB catalogue");
+    const cap = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8")).max_index_bytes;
+    assertEqual(cap, 2097152, "this test is about the 2 MiB cap policy/limits.json now holds");
+    assertEqual(readmeCeiling(cap), 1048576, "the ceiling at the 2 MiB cap while the floor is false");
+    assertEqual(omitReadmeLine(readmeCeiling(cap)), 943719, "the README line at the 2 MiB cap is still 943,719");
+    assertEqual(omitReadmeLine(readmeCeiling(cap, true)), 1887437, "with the floor true it is 90% of 2 MiB");
+    assertEqual(readmeCeiling(null), null, "a tree with no limits.json has no line, floor or not");
+    assertEqual(readmeCeiling(1000), 1000, "a cap under the legacy line is its own");
+    const make = () => ({
+      signed: { plugins: [
+        { id: "a", readme: "# a", readme_file: { path: "assets/x.md", sha256: "0".repeat(64), size: 3 } },
+        { id: "c", readme: "# c" },
+      ] },
+    });
+    const sized = (n) => () => "x".repeat(n);
+    const run = (n, extra = {}) => {
+      const doc = make();
+      const r = applyReadmeRule(doc, { cap, floorReads: false, stringify: sized(n), ...extra });
+      return { omitted: r.omitted, readmes: doc.signed.plugins.map((p) => p.readme).join("|") };
+    };
+    // Floor false (the default): fires at 943,719, one byte under keeps, and 1,887,437 is not the line.
+    assertEqual(run(943718).omitted, false, "one byte under 943,719 omitted at the 2 MiB cap");
+    assertEqual(run(943719).omitted, true, "943,719 did not omit at the 2 MiB cap: the catalogue would keep READMEs past what 0.2.7 reads");
+    assertEqual(run(943719).readmes, "|# c", "all-or-none, and the listing without readme_file keeps its README");
+    assertEqual(run(1048577).omitted, true, "a catalogue over 1,048,576 kept its READMEs");
+    assertEqual(run(1887437).omitted, true, "1,887,437 kept its READMEs");
+    // Floor true: the line is 90% of the cap and nothing earlier fires.
+    assertEqual(run(943719, { floorReads2MiB: true }).omitted, false, "floor true: 943,719 still omitted");
+    assertEqual(run(1887436, { floorReads2MiB: true }).omitted, false, "floor true: one byte under 90% of 2 MiB omitted");
+    assertEqual(run(1887437, { floorReads2MiB: true }).omitted, true, "floor true: 90% of 2 MiB did not omit");
+    // The caps this suite's fixtures use, under 1 MiB, are not touched by the legacy line.
+    assertEqual(run(900, { cap: 1000 }).omitted, true, "a cap under the legacy line stopped being its own line");
   });
 
   await test("the generator measures the build WITH every inline README, and omits only at the line", () => {

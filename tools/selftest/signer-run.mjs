@@ -1110,7 +1110,7 @@ export async function run() {
   // Three listings with icons of known sizes, a head carrying two of them, and
   // a Source-Commit adding the third. The cap is chosen per case, from the
   // signed size this fixture measures, so each case sits on the side of the
-  // 75% line it claims to.
+  // 70% line it claims to.
   const budgetFixture = (name) => {
     const t = makeTree(name, { trustKeys: [KEY_A] });
     const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -1149,7 +1149,7 @@ export async function run() {
     return { t, head, sourceCommit, now, serial, served, run };
   };
 
-  await test("a catalogue that grows past 75% of the cap is published and pages, naming its three largest listings", async () => {
+  await test("a catalogue that grows past 70% of the cap is published and pages, naming its three largest listings", async () => {
     const f = budgetFixture("budget-grew-near");
     // 80% of the cap: over the line, under the wall.
     const limit = Math.ceil((f.served * 100) / 80);
@@ -1170,7 +1170,7 @@ export async function run() {
       `the budget line is missing from the notes: ${record.notes.join(" | ")}`);
   });
 
-  await test("under 75% of the cap there is a note and nothing else", async () => {
+  await test("under 70% of the cap there is a note and nothing else", async () => {
     const f = budgetFixture("budget-under");
     const limit = f.served * 2;
     const record = await f.run({ limit });
@@ -1750,7 +1750,7 @@ export async function run() {
     assert(refused?.includes("root code never builds one"), `signRun ran without a prepared catalogue: ${refused}`);
   });
 
-  await test("6.48.0 review F1/F2: a catalogue root cannot sign, or over SERVE-50 under a raised policy cap, is carried and the list still commits", async () => {
+  await test("6.48.0 review F1/F2: a catalogue root cannot sign, or over the knob or root's 16 MiB bound, is carried and the list still commits", async () => {
     // The withdrawal list must always go out. Each catalogue below reaches
     // signRun past readPrepared (as a bent prepare job's catalogueGate would
     // hand it in a suite), and each is carried at the head while the list,
@@ -1785,10 +1785,39 @@ export async function run() {
     // A schema signIndex refuses: the signing throws, and that refusal is the catalogue's alone.
     const schema = await carried("another schema", bend({ schema: "astra.registry.trust/1" }));
     assert(schema.alerts.some((a) => a.includes("could not be signed as built")), `no alert names the refused signing: ${schema.alerts.join(" | ")}`);
-    // F2: policy raised to 4 MiB, the catalogue over SERVE-50's 1 MiB: root's literal holds.
-    const big = bend({ plugins: gate.candidate.signed.plugins.map((p, i) => (i ? p : { ...p, description: "x".repeat(1_100_000) })) });
-    const over = await carried("over SERVE-50 under a 4 MiB policy cap", big, { limit: 4 * 1024 * 1024 });
-    assert(over.alerts.some((a) => a.includes("1048576")), `the carry does not name SERVE-50's cap: ${over.alerts.join(" | ").slice(0, 400)}`);
+    // F2, since contract 6.56.0: `max_index_bytes` is the one knob, and root holds no copy of it, only a 16 MiB
+    // memory-safety bound. A catalogue over the knob it is handed is carried, naming that number...
+    const wide = bend({ plugins: gate.candidate.signed.plugins.map((p, i) => (i ? p : { ...p, description: "x".repeat(2_200_000) })) });
+    const overKnob = await carried("over the 2 MiB knob", wide, { limit: 2 * 1024 * 1024 });
+    assert(overKnob.alerts.some((a) => a.includes("2097152")), `the carry does not name the knob: ${overKnob.alerts.join(" | ").slice(0, 400)}`);
+    // ...the same catalogue under a knob raised to the desktop's 4 MiB is signed, not carried...
+    const raised = await signPrepared({ ...opts, prepared: wide, limit: 4 * 1024 * 1024 });
+    assertEqual(`${raised.documents.index.decision} ${raised.commit}`, "changed true",
+      `a catalogue under the raised knob was not signed: ${raised.alerts.join(" | ").slice(0, 300)}`);
+    // ...and a knob above root's 16 MiB bound is cut to it, whatever policy/limits.json says.
+    const huge = bend({ plugins: gate.candidate.signed.plugins.map((p, i) => (i ? p : { ...p, description: "x".repeat(17_000_000) })) });
+    const overHard = await carried("over root's 16 MiB bound under a 64 MiB knob", huge, { limit: 64 * 1024 * 1024 });
+    assert(overHard.alerts.some((a) => a.includes("16777216")), `the carry does not name root's bound: ${overHard.alerts.join(" | ").slice(0, 400)}`);
+    assert(!overHard.alerts.some((a) => a.includes("LEGACY CLIENT LINE")),
+      "a carried catalogue was also called signed over the legacy line: the head's bytes are what is served");
+
+    // Contract 6.55.0: between 1 MiB and the 2 MiB knob it is SIGNED, and the run is red with an alert that says why.
+    const between = bend({ plugins: gate.candidate.signed.plugins.map((p, i) => (i ? p : { ...p, description: "x".repeat(1_100_000) })) });
+    const signedOver = await signPrepared({ ...opts, prepared: between });
+    assertEqual(`${signedOver.documents.index.decision} ${signedOver.commit}`, "changed true",
+      `a catalogue over the legacy line but under the knob was not signed: ${signedOver.alerts.join(" | ").slice(0, 300)}`);
+    const servedBytes = signedOver.files[SIGNED_FILES.index];
+    assert(Buffer.byteLength(servedBytes, "utf8") > 1048576 && Buffer.byteLength(servedBytes, "utf8") <= 2097152,
+      `the fixture is not between the legacy line and the knob: ${Buffer.byteLength(servedBytes, "utf8")}`);
+    const legacy = signedOver.alerts.filter((a) => a.startsWith("LEGACY CLIENT LINE"));
+    assertEqual(legacy.length, 1, `the legacy alert was raised ${legacy.length} times: ${signedOver.alerts.join(" | ").slice(0, 300)}`);
+    assert(legacy[0].includes("1,048,576") && legacy[0].includes("0.2.7"), `the alert does not say what it is: ${legacy[0]}`);
+    assertEqual(signedOver.status, "red", "the legacy alert did not turn the run red");
+    assertEqual(signedOver.refusals.length, 0, `the legacy line refused: ${signedOver.refusals.join(" | ")}`);
+    assert(commitMessage(signedOver, "https://example.invalid/run").includes("LEGACY CLIENT LINE"), "the commit message does not carry the alert");
+    // And the ordinary catalogue, under 1 MiB, raises none.
+    const ordinary = await signPrepared({ ...opts, prepared: gate });
+    assertEqual(ordinary.alerts.filter((a) => a.includes("LEGACY CLIENT LINE")).length, 0, "a catalogue under the legacy line alerted");
   });
 
   await test("6.48.0 re-check: any throw on the catalogue side is a carried catalogue, and the list commits; a null listing through the artifact too", async () => {

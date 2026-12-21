@@ -110,7 +110,9 @@ export const GENERATOR_PATHS = ["tools/build-index.mjs", "tools/lib", "bot/lib"]
 // `log/decisions` since contract 6.35.3: a listing with no identity record
 // takes `owner_id` from its effective baseline, which those records are.
 // `policy/limits.json` since contract 6.38.0: the generator omits the inline
-// README when the catalogue nears `max_index_bytes`, so the cap is an input.
+// README when the catalogue nears its ceiling (`max_index_bytes`, or 1,048,576
+// while the generator has not stated the 2 MiB floor, contract 6.55.0), so the
+// cap is an input; the floor flag is code, under GENERATOR_PATHS.
 export const INPUT_PATHS = ["plugins", "publishers", "policy/first-party.json", "policy/limits.json", "log/decisions"];
 /** The one module the closure starts from. */
 export const ENTRY = "tools/build-index.mjs";
