@@ -566,7 +566,7 @@ export async function run() {
       `the refusal is not SERVE-95's: ${solo.codes.join(" ")}`);
   });
 
-  await test("the commit message carries D2's four trailers, and a carry keeps its Index-Source-Commit", async () => {
+  await test("the commit message carries D2's trailers, Built-From among them, and a carry keeps its Index-Source-Commit", async () => {
     // The trailers are not decoration: `tools/served-set/provenance.mjs` reads
     // `Run:` and `Source-Commit:` to decide whether a `signed` commit was made
     // by a signer run at all (SERVE-90), and `Index-Source-Commit` is what says
@@ -595,6 +595,56 @@ export async function run() {
       "a freshly generated catalogue's Index-Source-Commit is this run's Source-Commit");
     assert(commitMessage(record, run).includes("CARRY registry/v1/index.json"),
       "the carry is not in the commit message, so `git log signed` cannot say why a document stopped moving");
+
+    // Contract 6.56.0 (SERVE-50): `Built-From`, the full `main` sha the catalogue was built from, one line in the
+    // trailer block, under the subject that has always been `... at <sha12>`.
+    const FULL = /^[0-9a-f]{40}$/;
+    for (const [what, r, want] of [["carried", record, carriedFrom], ["fresh", fresh, source]]) {
+      const message = commitMessage(r, run);
+      assertEqual(trailersOf(message)["Built-From"], want, `${what}: Built-From is not the main commit the catalogue was built from`);
+      assert(FULL.test(trailersOf(message)["Built-From"]), `${what}: Built-From is not 40 lowercase hex`);
+      assertEqual(message.match(/^Built-From:/gm).length, 1, `${what}: Built-From is not exactly one line`);
+      assert(message.trimEnd().split("\n").at(-1).startsWith("Built-From: "), `${what}: Built-From is not in the trailer block, at its end`);
+      assertEqual(message.split("\n")[0], `signed: catalogue ${r.serials.index}, withdrawal list 3 at ${source.slice(0, 12)}`,
+        `${what}: the subject changed`);
+    }
+    // `--no-built-from` (`{ builtFrom: false }`) is the message the rehearsal cuts made before 6.56.0 have, byte for
+    // byte: their commit shas are pinned, so it is the same text with that one line gone and nothing else moved.
+    const legacy = commitMessage(fresh, run, { builtFrom: false });
+    assertEqual(legacy, commitMessage(fresh, run).replace(/^Built-From: .*\n/m, ""), "the legacy message differs by more than Built-From");
+    assert(!/Built-From/.test(legacy), "the legacy message still carries Built-From");
+    assert(legacy.endsWith(`Index-Source-Commit: ${source}\n`), "the legacy message does not end where it used to");
+  });
+
+  await test("contract 6.56.0: a signed commit a real run writes carries `Built-From`, the full sha of the main commit the catalogue was built from", async () => {
+    const t = makeTree("built-from");
+    t.addListing("dice-roller");
+    const m0 = t.commit("a listing");
+    const available = [signerFor(KEY_A)];
+    const delegatedAt = new Map([[KEY_A, "2026-09-01T00:00:00Z"]]);
+    const RUN_URL = "https://github.com/mihailinl/astra-registry/actions/runs/44";
+    const run = (sourceCommit, head, now) => signRun({ root: t.dir, sourceCommit, head, now, available, delegatedAt });
+    const written = (record, parent) => {
+      const sha = buildSignedCommit({ root: t.dir, files: record.files, parent, message: commitMessage(record, RUN_URL) });
+      return { sha, message: t.git("log", "-1", "--format=%B", sha),
+        head: headFrom({
+          index: JSON.parse(record.files[SIGNED_FILES.index]), revocations: JSON.parse(record.files[SIGNED_FILES.revocations]),
+          trust: JSON.parse(record.files[SIGNED_FILES.trust]), sha,
+        }) };
+    };
+    // Opening commit: no head, the catalogue is built from this run's Source-Commit.
+    const first = written(await run(m0, { present: false }, "2026-09-19T00:00:00Z"), null);
+    assertEqual(trailersOf(first.message)["Built-From"], m0, "the opening commit's Built-From is not its Source-Commit");
+    assert(/^[0-9a-f]{40}$/.test(trailersOf(first.message)["Built-From"]), "Built-From is not 40 lowercase hex in the commit git stored");
+    assertEqual(first.message.split("\n")[0], `signed: catalogue 1, withdrawal list 1 at ${m0.slice(0, 12)}`, "the subject changed");
+    // A later main commit that changes nothing under plugins/: a re-sign names it, and Built-From follows.
+    t.write("docs/notes.md", "a note\n");
+    const m1 = t.commit("a note, outside plugins/");
+    const second = written(await run(m1, first.head, "2026-09-20T00:00:00Z"), first.sha);
+    assertEqual(trailersOf(second.message)["Built-From"], m1, "a re-sign's Built-From is not the new Source-Commit");
+    assertEqual(trailersOf(second.message)["Source-Commit"], m1, "the fixture's Source-Commit is not the main commit it names");
+    assertEqual(trailersOf(second.message)["Built-From"], trailersOf(second.message)["Index-Source-Commit"],
+      "Built-From and Index-Source-Commit are one value under two names");
   });
 
   // ── the lineage guard (TRUST-43a, contract 3.5.0) ──────────────────────────

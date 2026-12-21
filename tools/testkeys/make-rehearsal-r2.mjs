@@ -134,11 +134,17 @@ const REPO = path.resolve(HERE, "..", "..");
 // compares content, and lineage is git parentage.) The signer writes the catalogue one member per line since
 // 2026-11-22; these cuts ask it for the old layout (`--index-layout`), and a
 // new cut omits the key.
+//
+// `built_from: false`: the same for the `Built-From:` trailer (contract 6.56.0, SERVE-50), which the signer
+// writes into every `signed` commit from that version on. The first two cuts are records whose step 0 shas
+// the runbook and the suite pin, canary-4 holds the fourth's, and a commit message is part of a commit's sha,
+// so each asks the commit step for the message it had (`--no-built-from`); a new cut omits the key and gets
+// the trailer.
 export const REHEARSALS = Object.freeze({
-  "rehearsal-r2": Object.freeze({ t0: "2026-09-22T00:00:00Z", hard_end: "2026-09-29T00:00:00Z", index_layout: "indented" }),
-  "rehearsal-r2b": Object.freeze({ t0: "2026-09-26T00:00:00Z", hard_end: "2026-10-03T00:00:00Z", index_layout: "indented" }),
-  "rehearsal-r2c": Object.freeze({ t0: "2026-10-24T00:00:00Z", hard_end: "2026-10-31T00:00:00Z", index_layout: "indented" }),
-  "rehearsal-r2d": Object.freeze({ t0: "2026-10-03T00:00:00Z", hard_end: "2026-10-10T00:00:00Z", index_layout: "indented" }),
+  "rehearsal-r2": Object.freeze({ t0: "2026-09-22T00:00:00Z", hard_end: "2026-09-29T00:00:00Z", index_layout: "indented", built_from: false }),
+  "rehearsal-r2b": Object.freeze({ t0: "2026-09-26T00:00:00Z", hard_end: "2026-10-03T00:00:00Z", index_layout: "indented", built_from: false }),
+  "rehearsal-r2c": Object.freeze({ t0: "2026-10-24T00:00:00Z", hard_end: "2026-10-31T00:00:00Z", index_layout: "indented", built_from: false }),
+  "rehearsal-r2d": Object.freeze({ t0: "2026-10-03T00:00:00Z", hard_end: "2026-10-10T00:00:00Z", index_layout: "indented", built_from: false }),
 });
 
 /** A cut's directory, and its manifest. */
@@ -432,6 +438,7 @@ function signStep(reg, { id, sourceCommit, now, testKeys, outDir, commitIt = tru
     const commitArgv = [
       "node", path.join("tools", "signer", "run.mjs"), "--step", "commit",
       "--root", reg.dir, "--record", recordFile, "--tree", tree,
+      ...(reg.builtFrom === false ? ["--no-built-from"] : []),
     ];
     run(commitArgv, { env: { ...RUN_ENV, GIT_AUTHOR_DATE: now, GIT_COMMITTER_DATE: now } });
     rec.$signed_sha = reg.git("rev-parse", "refs/heads/signed");
@@ -502,7 +509,7 @@ function signerNotes(notes) {
  * because a generator that quietly produced the wrong shape would write a
  * fixture the selftest then judged against the same wrong shape.
  */
-export function buildSeries({ outDir, work, t0, indexLayout }) {
+export function buildSeries({ outDir, work, t0, indexLayout, builtFrom = true }) {
   // No default T0: a caller that forgot to say which cut it wanted would get
   // the first one, whose lists may already have expired, and no error.
   if (typeof t0 !== "string" || !/^\d{4}-\d{2}-\d{2}T00:00:00Z$/.test(t0)) {
@@ -520,6 +527,7 @@ export function buildSeries({ outDir, work, t0, indexLayout }) {
     .sort((a, b) => b[0].length - a[0].length);
   const reg = makeRegistry(work);
   reg.indexLayout = indexLayout;
+  reg.builtFrom = builtFrom;
   reg.prepared = path.join(preparedDir, "prepared");
   const steps = [];
 
@@ -905,7 +913,7 @@ function writeManifest(dir, manifest) {
 /** One cut: rewrite its directory, check it against a fresh build, or print its commands. Returns an exit code. */
 function one(name, { check, printOnly }) {
   const fixtureDir = fixtureDirOf(name);
-  const { t0, index_layout: indexLayout } = REHEARSALS[name];
+  const { t0, index_layout: indexLayout, built_from: builtFromKey } = REHEARSALS[name];
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "rehearsal-r2-"));
   const outDir = check || printOnly
     ? fs.mkdtempSync(path.join(os.tmpdir(), "rehearsal-r2-out-"))
@@ -924,7 +932,7 @@ function one(name, { check, printOnly }) {
       if (kept) fs.writeFileSync(readme, kept);
     }
     fs.mkdirSync(outDir, { recursive: true });
-    const manifest = buildSeries({ outDir, work, t0, indexLayout });
+    const manifest = buildSeries({ outDir, work, t0, indexLayout, builtFrom: builtFromKey !== false });
     writeManifest(outDir, manifest);
 
     if (printOnly) {

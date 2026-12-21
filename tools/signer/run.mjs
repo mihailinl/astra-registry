@@ -93,7 +93,10 @@ const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)))
 /** Root's one hard-coded bound on a signed document (a memory-safety bound, not a policy); spelt in tools/lib/signed-shape.mjs. */
 export { HARD_MAX_SIGNED_DOCUMENT_BYTES };
 
-/** D2's four trailers, in the order they are written. */
+/**
+ * D2's trailers, in the order they are written: `Source-Commit`, `Run`, `Signer`, `Index-Source-Commit`, and (contract
+ * 6.56.0, SERVE-50) `Built-From`, the same `main` commit as `Index-Source-Commit` under the name the plugins service reads.
+ */
 export const SIGNER_TRAILER = "sign.yml";
 
 /** The verdict codes this run can report. Fixed, because the channel refuses a sentence. */
@@ -676,8 +679,8 @@ export async function signRun({
   };
 }
 
-/** The commit subject and body D2 asks for, with its four trailers last. */
-export function commitMessage(record, runUrl) {
+/** The commit subject and body D2 asks for, with its trailers last (`Built-From` since 6.56.0). */
+export function commitMessage(record, runUrl, { builtFrom = true } = {}) {
   const decisions = ["index", "revocations"]
     .map((n) => `${SIGNED_FILES[n]}: ${record.documents[n]?.decision ?? "absent"} at serial ${record.documents[n]?.serial ?? "?"}`)
     .join("\n");
@@ -691,7 +694,12 @@ export function commitMessage(record, runUrl) {
     `Source-Commit: ${record.source_commit}\n` +
     `Run: ${runUrl}\n` +
     `Signer: ${SIGNER_TRAILER}\n` +
-    `Index-Source-Commit: ${record.index_source_commit}\n`
+    `Index-Source-Commit: ${record.index_source_commit}\n` +
+    // Contract 6.56.0 (SERVE-50): the full `main` sha the catalogue in this commit was built from. It is the run's
+    // own Source-Commit when the catalogue was signed now, and the head's when the catalogue was carried (D4).
+    // `builtFrom: false` (`--no-built-from`) reproduces the rehearsal cuts made before it, whose commit shas are
+    // pinned (tools/testkeys/make-rehearsal-r2.mjs); nothing else passes it.
+    (builtFrom ? `Built-From: ${record.index_source_commit}\n` : "")
   );
 }
 
@@ -809,7 +817,7 @@ export function pushSigned({ root, sha, parent, remote = "origin", branch = SIGN
 function parseArgs(argv) {
   const args = {
     step: "sign", root: REPO_ROOT, out: null, record: null, tree: null, prepared: null,
-    sourceCommit: null, workflowSha: null, now: null, testKeys: [], event: null, indexLayout: "lines",
+    sourceCommit: null, workflowSha: null, now: null, testKeys: [], event: null, indexLayout: "lines", builtFrom: true,
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
@@ -825,6 +833,7 @@ function parseArgs(argv) {
     else if (flag === "--event") args.event = argv[++i] ?? "";
     else if (flag === "--test-key") args.testKeys.push(argv[++i]);
     else if (flag === "--index-layout") args.indexLayout = argv[++i];
+    else if (flag === "--no-built-from") args.builtFrom = false;
     else throw new Error(`unknown argument: ${flag}`);
   }
   return args;
@@ -1128,7 +1137,7 @@ function stepCommit(args) {
 
   const runUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${process.env.GITHUB_REPOSITORY}` +
     `/actions/runs/${process.env.GITHUB_RUN_ID}`;
-  const sha = buildSignedCommit({ root, files, parent: record.parent, message: commitMessage(record, runUrl) });
+  const sha = buildSignedCommit({ root, files, parent: record.parent, message: commitMessage(record, runUrl, { builtFrom: args.builtFrom }) });
   const pushed = pushSigned({ root, sha, parent: record.parent });
   if (!pushed.pushed) {
     console.error(`::error::${CODES.pushRace}: ${pushed.reason}`);

@@ -481,7 +481,7 @@
       "command": "node tools/signer/run.mjs --step sign --root $WORK --source-commit 849fbde3e2ed68d193994d6ccf9353e09a319c8d --prepared $PREPARED/prepared --now 2026-10-24T00:00:00Z --test-key astra-index-2026a=TEST-ONLY-DO-NOT-TRUST-index-2026a --out $WORK/.dist-signed --record $WORK/.record-rotation-00-baseline.json --index-layout indented"
     },
     {
-      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-00-baseline.json --tree $WORK/.dist-signed",
+      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-00-baseline.json --tree $WORK/.dist-signed --no-built-from",
       "env": {
         "GITHUB_SERVER_URL": "https://github.com",
         "GITHUB_REPOSITORY": "mihailinl/astra-registry",
@@ -500,7 +500,7 @@
       "command": "node tools/signer/run.mjs --step sign --root $WORK --source-commit 16df5771617a032f9e048fccebe8e93f2d13cf49 --prepared $PREPARED/prepared --now 2026-10-24T01:00:00Z --test-key astra-index-2026a=TEST-ONLY-DO-NOT-TRUST-index-2026a --test-key TEST-ONLY-DO-NOT-TRUST-index-2026b=TEST-ONLY-DO-NOT-TRUST-index-2026b --out $WORK/.dist-signed --record $WORK/.record-rotation-01-delegate.json --index-layout indented"
     },
     {
-      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-01-delegate.json --tree $WORK/.dist-signed",
+      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-01-delegate.json --tree $WORK/.dist-signed --no-built-from",
       "env": {
         "GITHUB_SERVER_URL": "https://github.com",
         "GITHUB_REPOSITORY": "mihailinl/astra-registry",
@@ -516,7 +516,7 @@
       "command": "node tools/signer/run.mjs --step sign --root $WORK --source-commit bf9c250f8a396039903c361c4ea5de940c5ea141 --prepared $PREPARED/prepared --now 2026-10-24T04:00:00Z --test-key astra-index-2026a=TEST-ONLY-DO-NOT-TRUST-index-2026a --test-key TEST-ONLY-DO-NOT-TRUST-index-2026b=TEST-ONLY-DO-NOT-TRUST-index-2026b --out $WORK/.dist-signed --record $WORK/.record-rotation-02-mid-window.json --index-layout indented"
     },
     {
-      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-02-mid-window.json --tree $WORK/.dist-signed",
+      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-02-mid-window.json --tree $WORK/.dist-signed --no-built-from",
       "env": {
         "GITHUB_SERVER_URL": "https://github.com",
         "GITHUB_REPOSITORY": "mihailinl/astra-registry",
@@ -535,7 +535,7 @@
       "command": "node tools/signer/run.mjs --step sign --root $WORK --source-commit 8b9a0802fefc573781e64a2bf3acd190fe8bd6ae --prepared $PREPARED/prepared --now 2026-10-24T05:00:00Z --test-key TEST-ONLY-DO-NOT-TRUST-index-2026b=TEST-ONLY-DO-NOT-TRUST-index-2026b --out $WORK/.dist-signed --record $WORK/.record-compromise-00-drop-2026a.json --index-layout indented"
     },
     {
-      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-compromise-00-drop-2026a.json --tree $WORK/.dist-signed",
+      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-compromise-00-drop-2026a.json --tree $WORK/.dist-signed --no-built-from",
       "env": {
         "GITHUB_SERVER_URL": "https://github.com",
         "GITHUB_REPOSITORY": "mihailinl/astra-registry",
@@ -566,7 +566,7 @@
       "command": "node tools/signer/run.mjs --step sign --root $WORK --source-commit d298121a2c40b37199db5d843051f3a7b67dbc76 --prepared $PREPARED/prepared --now 2026-10-24T09:00:00Z --test-key astra-index-2026a=TEST-ONLY-DO-NOT-TRUST-index-2026a --test-key TEST-ONLY-DO-NOT-TRUST-index-2026b=TEST-ONLY-DO-NOT-TRUST-index-2026b --out $WORK/.dist-signed --record $WORK/.record-rotation-03-window-open.json --index-layout indented"
     },
     {
-      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-03-window-open.json --tree $WORK/.dist-signed",
+      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-03-window-open.json --tree $WORK/.dist-signed --no-built-from",
       "env": {
         "GITHUB_SERVER_URL": "https://github.com",
         "GITHUB_REPOSITORY": "mihailinl/astra-registry",
@@ -585,7 +585,7 @@
       "command": "node tools/signer/run.mjs --step sign --root $WORK --source-commit 03874fcbf09bc054a7626208eef2eb689856402b --prepared $PREPARED/prepared --now 2026-10-24T10:00:00Z --test-key astra-index-2026a=TEST-ONLY-DO-NOT-TRUST-index-2026a --test-key TEST-ONLY-DO-NOT-TRUST-index-2026b=TEST-ONLY-DO-NOT-TRUST-index-2026b --out $WORK/.dist-signed --record $WORK/.record-rotation-04-root-change.json --index-layout indented"
     },
     {
-      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-04-root-change.json --tree $WORK/.dist-signed",
+      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-04-root-change.json --tree $WORK/.dist-signed --no-built-from",
       "env": {
         "GITHUB_SERVER_URL": "https://github.com",
         "GITHUB_REPOSITORY": "mihailinl/astra-registry",
@@ -601,7 +601,7 @@
       "command": "node tools/signer/run.mjs --step sign --root $WORK --source-commit 90c5c3f0e98bb148f951bbf93a1aa3e7b1d69c28 --prepared $PREPARED/prepared --now 2026-10-24T11:00:00Z --test-key astra-index-2026a=TEST-ONLY-DO-NOT-TRUST-index-2026a --test-key TEST-ONLY-DO-NOT-TRUST-index-2026b=TEST-ONLY-DO-NOT-TRUST-index-2026b --out $WORK/.dist-signed --record $WORK/.record-rotation-05-after-root.json --index-layout indented"
     },
     {
-      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-05-after-root.json --tree $WORK/.dist-signed",
+      "command": "node tools/signer/run.mjs --step commit --root $WORK --record $WORK/.record-rotation-05-after-root.json --tree $WORK/.dist-signed --no-built-from",
       "env": {
         "GITHUB_SERVER_URL": "https://github.com",
         "GITHUB_REPOSITORY": "mihailinl/astra-registry",
