@@ -202,6 +202,20 @@ function publisherReach(root, noListingText) {
   return { fail, note, records: records.length, plugins: plugins.length };
 }
 
+/**
+ * Takes a listing's identity record out of a COPY of the tree.
+ *
+ * A case that asks about the login join needs a listing with no identity
+ * record, and must make one: the committed listings gain theirs as authors
+ * bind them. Until 2026-12-21 three cases here picked listings that happened to
+ * be unbound; the publish that bound bad-apple turned the suite red on main and
+ * on every open pull request.
+ */
+function unbind(tree, ...ids) {
+  assert(path.resolve(tree) !== path.resolve(REPO_ROOT), "unbind is for a copy of the tree, never the tree itself");
+  for (const id of ids) fs.rmSync(path.join(tree, "plugins", id, "identity.json"), { force: true });
+}
+
 export async function run() {
   // Through the loader's schema, `loadSchemas().publisher`, and not a read of
   // the file of this test's own. Until gap 91 this opened
@@ -359,6 +373,7 @@ export async function run() {
         fs.cpSync(path.join(REPO_ROOT, dir), path.join(tree, dir), { recursive: true });
       }
       fs.mkdirSync(path.join(tree, "publishers"));
+      unbind(tree, "text-utils", "json-tools", "echo-stt");
       const repoOf = (id, repo) => {
         const file = path.join(tree, "plugins", id, "plugin.json");
         const doc = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -489,6 +504,7 @@ export async function run() {
       const plugin = JSON.parse(fs.readFileSync(pluginFile, "utf8"));
       assert(plugin.source.repo === "mihailinl/astra-dice-roller" && plugin.unlisted !== true,
         `plugins/dice-roller is ${plugin.source.repo}${plugin.unlisted ? ", unlisted" : ""}; this fixture needs a LISTED mihailinl listing`);
+      unbind(tree, "bad-apple");
       const identityFile = path.join(tree, "plugins", "dice-roller", "identity.json");
       const identity = (over = {}) => fs.writeFileSync(identityFile, JSON.stringify({
         schema: "astra.registry.identity/1", plugin_id: "dice-roller", repository_id: "1001",
@@ -604,8 +620,8 @@ export async function run() {
       }
       const pluginFile = path.join(tree, "plugins", "bad-apple", "plugin.json");
       const plugin = JSON.parse(fs.readFileSync(pluginFile, "utf8"));
-      assert(plugin.unlisted !== true && !fs.existsSync(path.join(tree, "plugins", "bad-apple", "identity.json")),
-        "this fixture needs bad-apple listed and with no identity record, so the login join is what it asks");
+      unbind(tree, "bad-apple");
+      assert(plugin.unlisted !== true, "this fixture needs bad-apple listed");
       const moveTo = (owner) => {
         fs.writeFileSync(pluginFile, JSON.stringify({ ...plugin, source: { ...plugin.source, repo: `${owner}/astra-bad-apple` } }, null, 2) + "\n");
       };
