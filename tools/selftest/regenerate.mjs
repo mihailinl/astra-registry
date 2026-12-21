@@ -80,7 +80,11 @@ function fixtureClone(name) {
     fs.cpSync(path.join(FIXTURE, rel), path.join(dir, rel), { recursive: true });
   }
   // `max_index_bytes`, which the generator's README rule (contract 6.38.0) reads.
-  fs.copyFileSync(path.join(REPO_ROOT, "policy", "limits.json"), path.join(dir, "policy", "limits.json"));
+  // Without contract 7.3.0's `omit_inline_readmes`: the fixture models rules
+  // (a) and (b), and one test below sets the switch itself.
+  const { omit_inline_readmes: _omit, omit_inline_readmes_note: _omitNote, ...limits } =
+    JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
+  fs.writeFileSync(path.join(dir, "policy", "limits.json"), JSON.stringify(limits, null, 2) + "\n");
   git("add", "-A");
   git("commit", "-qm", "the fixture tree");
   return { dir, git, head: () => git("rev-parse", "HEAD") };
@@ -754,7 +758,8 @@ export async function run() {
       fs.cpSync(FIXTURE, dir, { recursive: true });
       fs.mkdirSync(path.join(dir, "policy"), { recursive: true });
       const limits = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
-      fs.writeFileSync(path.join(dir, "policy", "limits.json"), JSON.stringify({ ...limits, max_index_bytes: n }));
+      const { omit_inline_readmes: _o, omit_inline_readmes_note: _on, ...rest } = limits;
+      fs.writeFileSync(path.join(dir, "policy", "limits.json"), JSON.stringify({ ...rest, max_index_bytes: n }));
       return buildCatalogue({ root: dir, serial: 1 }).doc;
     };
     const omitted = withCap(cap);
@@ -763,6 +768,25 @@ export async function run() {
     assert(kept.signed.plugins.every((p) => typeof p.readme === "string"), "one byte under the line a README was omitted");
     assert(buildCatalogue({ root: FIXTURE, serial: 1, floorReadsReadmeFile: true }).doc.signed.plugins.every((p) => p.readme === undefined),
       "(a) did not omit");
+  });
+
+  await test("contract 7.3.0 (c): omit_inline_readmes in the tree's limits.json omits every README below the line; false or absent keeps them", () => {
+    const withSwitch = (value) => {
+      const dir = fs.mkdtempSync(path.join(tmp, "readme-switch-"));
+      fs.cpSync(FIXTURE, dir, { recursive: true });
+      fs.mkdirSync(path.join(dir, "policy"), { recursive: true });
+      const { omit_inline_readmes: _o, omit_inline_readmes_note: _on, ...rest } =
+        JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
+      fs.writeFileSync(path.join(dir, "policy", "limits.json"),
+        JSON.stringify(value === undefined ? rest : { ...rest, omit_inline_readmes: value }));
+      return buildCatalogue({ root: dir, serial: 1 }).doc.signed.plugins;
+    };
+    assert(withSwitch(true).every((p) => p.readme === undefined && p.readme_file), "the switch on did not omit every README that has a readme_file");
+    assert(withSwitch(false).every((p) => typeof p.readme === "string"), "the switch off omitted a README below the line");
+    assert(withSwitch("yes").every((p) => typeof p.readme === "string"), "a non-boolean switch counted as on");
+    assert(withSwitch(undefined).every((p) => typeof p.readme === "string"), "an absent switch omitted a README below the line");
+    const real = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
+    assertEqual(real.omit_inline_readmes, true, "the registry's own tree is meant to carry the switch on (contract 7.3.0)");
   });
 
   await test("the regeneration applies the README rule: agrees with a correct candidate, exits 1 on a wrong omission and a wrong keep", () => {

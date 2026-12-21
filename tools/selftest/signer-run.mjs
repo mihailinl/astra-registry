@@ -169,7 +169,12 @@ function makeTree(name, { trustKeys = [KEY_A] } = {}) {
   write(SIGNED_FILES.trust, trustDelegating(trustKeys));
   write(SIGNED_FILES.root, ROOT_DOC);
   // The generator reads the README rule's cap from the tree it builds (contract 6.38.0).
-  write("policy/limits.json", fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
+  // Without contract 7.3.0's `omit_inline_readmes`: these fixtures model the README rule's (a) and (b).
+  {
+    const { omit_inline_readmes: _o, omit_inline_readmes_note: _on, ...limits } =
+      JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "policy", "limits.json"), "utf8"));
+    write("policy/limits.json", JSON.stringify(limits, null, 2) + "\n");
+  }
   return { dir, git, write, commit, addListing, head: () => git("rev-parse", "HEAD") };
 }
 
