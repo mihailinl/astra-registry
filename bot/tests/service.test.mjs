@@ -2073,15 +2073,11 @@ import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   ALERT_EVENTS,
-  OK_SCHEMA,
-  OPERATOR_RETRY_HINT_MINUTES,
-  OPERATOR_WINDOW_HOURS,
-  UPDATE_WINDOW_HOURS,
+  OBJECTION_WINDOW_SECONDS,
   CHECK_FACTS_SCHEMA,
+  alertName,
   decideSubmission,
   id41,
-  heldReasonsFor,
-  noticeExempt,
 } from "../lib/service-decide.mjs";
 import * as serviceDecide from "../lib/service-decide.mjs";
 
@@ -2092,7 +2088,7 @@ import * as serviceDecide from "../lib/service-decide.mjs";
  * have aged under it.
  */
 const WITHDRAWN_APPROVAL_MAX_DAYS = 7;
-import { askJob, claimJob, heldReasonsOnTree, leaseProblems, reportJob, resultBytes, verdictOutcome } from "../lib/service-jobs.mjs";
+import { askJob, claimJob, leaseProblems, reportJob, resultBytes, verdictOutcome } from "../lib/service-jobs.mjs";
 import { RESULT_KINDS, recordAgreement, resultBody } from "../lib/service-results.mjs";
 import { ALERT_MEMBERS, ALERT_REQUIRED, ALERT_SCHEMA, HELD_BACK, alertProblems, commitTrailers, composePublication, finalizeResults } from "../lib/service-publish.mjs";
 import { TRUST14_CODES, mergeAlerts } from "../lib/trust14.mjs";
@@ -2170,22 +2166,14 @@ const git = (over = {}) => ({
   markers: { r3_exit: false, cutover: false, baseline: false },
   existing: null, queueEntry: null, listingState: null, listingNamesRepo: true, siblings: [], track: undefined, ...over,
 });
-const ask = (over = {}) => ({ verdict: null, gates: { stop_status: "no_stop", decisions: [] }, notice: null, shadow: false, ...over });
+const ask = (over = {}) => ({ verdict: null, gates: { stop_status: "no_stop", decisions: [] }, shadow: false, ...over });
 const decideWith = (over = {}) => decideSubmission({
   lease: lease(over.lease), shadow: over.shadow ?? false, verified: over.verified ?? verified(),
   facts: over.facts === undefined ? facts() : over.facts, listing: over.listing === undefined ? listing() : over.listing,
   ask: over.ask ?? ask(), git: over.git ?? git(), now: over.now ?? P.now, startedAt: over.now ?? P.now,
   readCommit: "f".repeat(40),
-  ...(over.operatorWindowHours !== undefined ? { operatorWindowHours: over.operatorWindowHours } : {}),
 });
 const codes = (plan) => plan.record?.reasons ?? [];
-/**
- * TRUST-32's window machinery, tested at a reinstated window. Since contract
- * 6.32.0 `OPERATOR_WINDOW_HOURS` is 0 and nothing waits; the tests that hold
- * the machinery (an OK, `window_ends_at`, the retry hint, the digest binding)
- * pass this, and the tests marked 6.32.0 run at the module's own 0.
- */
-const WINDOW_H = 6;
 
 // ── B-T3.3a: identity and binding ───────────────────────────────────────────
 
@@ -2392,7 +2380,7 @@ test("ID-41 row 6 is `R_BINDING_CHANGED`, and its result carries the objection w
   });
   assert.equal(plan.state, "held");
   assert.ok(codes(plan).includes("R_BINDING_CHANGED"));
-  assert.equal(typeof plan.result_extra.objection_window, "number");
+  assert.equal(plan.result_extra.objection_window, OBJECTION_WINDOW_SECONDS, "the window ID-61's `retry_after` counts on the service's side");
   assert.ok(!("owner_file_commit" in plan.result_extra), "7.0.0: the owner-file commit is no longer read or reported");
 });
 
@@ -2592,14 +2580,17 @@ const heldRecord = (over = {}) => ({ ...HELD_FACTS, submission_id: P.sid, finger
 const approval = (over = {}) => ({ code: "M_APPROVE", category: "review_passed", decided_at: "2026-09-26T08:00:00Z", moderator: "mod-7", declared_interest: false, ...over });
 const approvedRun = (over = {}) => decideWith({
   lease: { claimed_from: "approved" },
-  ask: ask({ gates: { stop_status: "no_stop", decisions: [approval(over.approval)] }, notice: over.notice === undefined ? { kind: "approved", status: "sent", accepted_at: "2026-09-26T05:00:00Z" } : over.notice }),
+  ask: ask({ gates: { stop_status: "no_stop", decisions: [approval(over.approval)] } }),
   git: git({ existing: existing(), records: [transfer, heldRecord(over.held)], alerts: over.alerts ?? new Map(), denied: over.denied ?? new Set(), ...(over.git ?? {}) }),
   now: over.now,
-  operatorWindowHours: over.windowHours,
 });
 
-test("TRUST-14/TRUST-32 (6.32.0): with no operator window an approved change of hands publishes in the run that names its alert", () => {
-  assert.equal(OPERATOR_WINDOW_HOURS, 0, "the report row \"После одобрения смены владельца плагина релиз ждёт 6 ч\": the window is 0");
+// Contract 7.0.0 (R5): no window stands between an approval and its
+// publication — not the operator's (TRUST-32, 0 for a change of hands since
+// 6.32.0) and not the author's after a notice (BOT-28, ID-60). Watched
+// failing: with the BOT-28 notice read restored in `decideSubmission`, this
+// approved change of hands with no binding line waits `W_NOTICE_PENDING`.
+test("R5: an approved change of hands publishes in the run that names its alert, whatever the alert, with no W_OPERATOR_WINDOW or W_NOTICE_PENDING", () => {
   const first = approvedRun();
   assert.equal(first.state, "published", `run 1 waited: ${first.kind} ${first.wait?.code ?? ""} ${first.wait?.cause ?? ""}`);
   // The alert still goes, in this run, carrying what a deny or a revert names.
@@ -2607,46 +2598,35 @@ test("TRUST-14/TRUST-32 (6.32.0): with no operator window an approved change of 
     fingerprint: FP, event: "approval", approval_decided_at: approval().decided_at, digest: FULL, held_decision_id: "1".repeat(32),
   });
   assert.equal(first.record.trigger, "approval");
-  // W_ALERT_UNDELIVERED no longer holds: a record without a delivery publishes.
+  assert.equal(first.record.moderator, "mod-7");
+  // DEC-19 and INV-1: an approval is not a review.
+  assert.equal(first.listing.version.review, "unreviewed");
+  // An alert already on main, delivered or not, a minute ago or never: no wait, and not named again.
   const rec = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: approval().decided_at, delivered_at: null, run: "1/1" };
-  const undelivered = approvedRun({ alerts: new Map([[FP, rec]]) });
-  assert.equal(undelivered.state, "published", `an undelivered alert held the release: ${undelivered.wait?.code ?? undelivered.kind}`);
-  assert.equal(undelivered.alert, null, "an alert already recorded is named again");
-  // A delivered one a minute ago is no window either.
-  const fresh = approvedRun({ alerts: new Map([[FP, { ...rec, delivered_at: hoursBefore(P.now, 1 / 60) }]]) });
-  assert.equal(fresh.state, "published", `${fresh.kind} ${fresh.wait?.code ?? ""}`);
-  // The gates the window never was: a deny withholds, a stop publishes nothing, the notice still waits.
+  for (const delivered_at of [null, hoursBefore(P.now, 1 / 60)]) {
+    const again = approvedRun({ alerts: new Map([[FP, { ...rec, delivered_at }]]) });
+    assert.equal(again.state, "published", `${delivered_at}: ${again.kind} ${again.wait?.code ?? ""}`);
+    assert.equal(again.alert, null, "an alert already recorded is named again");
+  }
+  // The gates that are not windows: a deny withholds, a stop publishes nothing.
   assert.deepEqual(codes(approvedRun({ denied: new Set([FP]) })), ["P_OPERATOR_DENIED"], "a deny record no longer withholds");
-  assert.equal(approvedRun({ notice: { kind: "approved", status: "pending" } }).wait?.code, "W_NOTICE_PENDING");
-  // Mutation: the same run at the old window waits, so the 0 is what publishes it.
-  assert.equal(approvedRun({ windowHours: WINDOW_H }).kind, "wait");
 });
 
-test("TRUST-14/TRUST-32 at a reinstated window: the three-run sequence — alert only, then the window, then publish", () => {
-  const first = approvedRun({ windowHours: WINDOW_H });
-  assert.equal(first.kind, "wait", `run 1 names the alert and publishes nothing: ${first.kind} ${first.state ?? ""}`);
-  assert.deepEqual(first.alert, {
-    fingerprint: FP, event: "approval", approval_decided_at: approval().decided_at, digest: FULL, held_decision_id: "1".repeat(32),
-  });
-  const rec = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: approval().decided_at, delivered_at: "2026-09-26T11:00:00Z", run: "1/1" };
-  const second = approvedRun({ alerts: new Map([[FP, rec]]), windowHours: WINDOW_H });
-  assert.equal(second.kind, "wait");
-  assert.equal(second.wait.code, "W_OPERATOR_WINDOW");
-  // Contract 5.8.0: the window's end travels as `window_ends_at`, and
-  // `earliest_retry_at` is a retry hint 15 minutes out, so an OK is read soon.
-  assert.equal(second.wait.window_ends_at, "2026-09-26T17:00:00Z", `the window's end, ${WINDOW_H} h after delivery`);
-  assert.equal(second.wait.earliest_retry_at, "2026-09-26T12:15:00Z", `${OPERATOR_RETRY_HINT_MINUTES} minutes after the run, sooner than the end`);
-  const third = approvedRun({ alerts: new Map([[FP, rec]]), now: "2026-09-26T17:00:01Z", windowHours: WINDOW_H });
-  assert.equal(third.state, "published", JSON.stringify(third.wait ?? third.reasons));
-  assert.equal(third.record.trigger, "approval");
-  assert.equal(third.record.moderator, "mod-7");
-  // DEC-19 and INV-1: an approval is not a review. The approved change of
-  // hands publishes `unreviewed` like every other release.
-  assert.equal(third.listing.version.review, "unreviewed");
-  // An undelivered alert waits: a record with no delivery is W_ALERT_UNDELIVERED.
-  const undelivered = approvedRun({ alerts: new Map([[FP, { ...rec, delivered_at: null }]]), windowHours: WINDOW_H });
-  assert.equal(undelivered.wait.code, "W_ALERT_UNDELIVERED");
+test("R5: `alertName` names an approval's alert once, per digest, held record and approval", () => {
+  const args = { fingerprint: FP, event: "approval", approvalDecidedAt: approval().decided_at, digest: FULL, heldDecisionId: "1".repeat(32) };
+  const named = alertName({ ...args, record: null });
+  assert.deepEqual(named, { fingerprint: FP, event: "approval", approval_decided_at: approval().decided_at, digest: FULL, held_decision_id: "1".repeat(32) });
+  const rec = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: approval().decided_at, delivered_at: null, run: "1/1", digest: FULL, held_decision_id: "1".repeat(32) };
+  assert.equal(alertName({ ...args, record: rec }), null, "an alert already on main is named again");
+  // 6.7.0: a twin sharing the 16-hex label, another held record, another approval: each a new alert.
+  assert.equal(alertName({ ...args, record: rec, digest: `${FP}${"f".repeat(48)}` })?.digest, `${FP}${"f".repeat(48)}`);
+  assert.ok(alertName({ ...args, record: rec, heldDecisionId: "2".repeat(32) }), "an alert for another held record counted for this one");
+  assert.ok(alertName({ ...args, record: rec, approvalDecidedAt: "2026-09-27T00:00:00Z" }), "a new approval reused an old alert");
+  // A record from before 6.7.0 carries no digest, and is read for the release honourApproval already bound.
+  const old = (({ digest, held_decision_id, ...rest }) => rest)(rec);
+  assert.equal(alertName({ ...args, record: old }), null);
 });
+
 
 test("BOT-26: no held record is not honoured, an approval of any age is (5.8.0), and a first binding held before 7.0.0 publishes when its claim comes round", () => {
   const rec = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: approval().decided_at, delivered_at: "2026-09-20T00:00:00Z", run: "1/1" };
@@ -2661,7 +2641,7 @@ test("BOT-26: no held record is not honoured, an approval of any age is (5.8.0),
   const binding = decideWith({
     lease: { claimed_from: "approved" },
     verified: verified({ binding: line }),
-    ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval()] }, notice: { kind: "approved", status: "sent", accepted_at: "2026-09-20T00:00:00Z" } }),
+    ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval()] } }),
     git: git({ existing: existing(), records: [baseline(), heldRecord({ reasons: ["R_FIRST_BINDING"], decided_at: hoursBefore(P.now, 24) })], alerts: new Map([[FP, rec]]) }),
   });
   // Contract 7.0.0: a first binding is not held, so a release held
@@ -2710,7 +2690,7 @@ test("BOT-26 since 5.8.0 with MIG-31: an approval given in a floor that ended we
   const plan = decideWith({
     lease: { claimed_from: "approved" },
     verified: verified({ binding: line, owner_file: { commit: "9".repeat(40), pull_request: false }, actor: { triggering_actor_id: "700000555", floor_days: ACTOR_MISMATCH_FLOOR_DAYS } }),
-    ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval({ decided_at: givenAt })] }, notice: { kind: "approved", status: "pending" } }),
+    ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval({ decided_at: givenAt })] } }),
     git: git({ existing: existing(), listingState: { state: "grandfathered" }, records: [baseline(), heldRecord({ reasons: ["R_FIRST_BINDING"], decided_at: heldAt })], alerts: new Map([[FP, rec]]) }),
   });
   assert.equal(plan.state, "published", `${plan.kind} ${JSON.stringify(plan.wait ?? codes(plan))}`);
@@ -2729,7 +2709,7 @@ test("BOT-26 since 5.8.0 with MIG-31: an approval given in a floor that ended we
 test("DEC-19: an approval of a release nothing holds any more clears nothing, and nothing waits on it", () => {
   const plan = decideWith({
     lease: { claimed_from: "approved" },
-    ask: ask({ gates: { stop_status: "no_stop", decisions: [approval()] }, notice: { kind: "approved", status: "pending" } }),
+    ask: ask({ gates: { stop_status: "no_stop", decisions: [approval()] } }),
     git: git({ records: [heldRecord({ reasons: ["R_FIRST_LISTING"] })] }),
   });
   assert.equal(plan.state, "published", `${plan.kind} ${plan.wait?.code ?? ""}`);
@@ -2738,199 +2718,103 @@ test("DEC-19: an approval of a release nothing holds any more clears nothing, an
   assert.ok(!("moderator" in plan.record), "the record names no moderator: no approval cleared anything");
 });
 
-test("BOT-28: `pending`, `none_unbound`, and a notice younger than the window each wait `W_NOTICE_PENDING`", () => {
-  for (const notice of [
-    { kind: "approved", status: "pending" },
-    { kind: "approved", status: "none_unbound" },
-    { kind: "approved", status: "previous_ended", ended_at: P.now },
-    null,
-  ]) {
-    const plan = approvedRun({ notice });
-    assert.equal(plan.kind, "wait", `${JSON.stringify(notice)}`);
-    assert.equal(plan.wait.code, "W_NOTICE_PENDING");
-    // BOT-29 by name: `none_unbound` is `pending`, not "a status with no time".
-    if (notice?.status === "none_unbound") assert.match(plan.wait.cause, /BOT-29/);
-  }
-  // An approved change of hands waits the update window (BOT-28, 3.0.0),
-  // whatever the plugin holds: the window is no longer a delay's length.
-  const young = approvedRun({ notice: { kind: "approved", status: "sent", accepted_at: hoursBefore(P.now, UPDATE_WINDOW_HOURS - 1) } });
-  assert.equal(young.wait?.code, "W_NOTICE_PENDING", `${UPDATE_WINDOW_HOURS} h for an approved change of hands`);
-  const hiRisk = listing({ version: { ...listing().version, capabilities: ["dom_access"] } });
-  const riskyYoung = decideWith({
-    lease: { claimed_from: "approved" }, listing: hiRisk,
-    ask: ask({ gates: { stop_status: "no_stop", decisions: [approval()] }, notice: { kind: "approved", status: "sent", accepted_at: hoursBefore(P.now, UPDATE_WINDOW_HOURS + 1) } }),
-    git: git({ existing: existing(), records: [transfer, heldRecord()] }),
-  });
-  assert.notEqual(riskyYoung.wait?.code, "W_NOTICE_PENDING",
-    "a high-risk plugin's approved change of hands waited more than the update window: the window is not a delay any more");
-});
-
-// MIG-12 at 3.0.0: "the bot MUST NOT publish an approved release of it (a
-// `delayed` one before 3.0.0)". The delayed half went with the service path's
-// delay (DEC-19); the approved half is a change of hands, and it waits.
-test("MIG-12: after cutover a grandfathered listing's approved change of hands waits, whatever the notice says", () => {
-  for (const status of ["sent", "previous_sent"]) {
-    const plan = approvedRun({
-      notice: { kind: "approved", status, accepted_at: "2026-09-01T00:00:00Z" },
-      git: { listingState: { state: "grandfathered" }, markers: { r3_exit: true, cutover: true, baseline: true } },
+// Contract 7.0.0 (R5) retired BOT-28's author window: no notice status is read
+// and none is waited for, whatever it would have said. Watched failing: with
+// `noticeElapsed` restored in `decideSubmission`, every case below waits.
+test("R5: an approved change of hands waits for no notice — none read, pending, unbound or young", () => {
+  for (const notice of [null, { kind: "approved", status: "pending" }, { kind: "approved", status: "none_unbound" }, { kind: "approved", status: "sent", accepted_at: P.now }]) {
+    const plan = decideWith({
+      lease: { claimed_from: "approved" },
+      ask: { ...ask({ gates: { stop_status: "no_stop", decisions: [approval()] } }), notice },
+      git: git({ existing: existing(), records: [transfer, heldRecord()] }),
     });
-    assert.equal(plan.kind, "wait", status);
-    assert.equal(plan.wait.code, "W_NOTICE_PENDING");
-    assert.match(plan.wait.cause, /MIG-12/, "keyed on git, not on the service's answer");
+    assert.equal(plan.state, "published", `${JSON.stringify(notice)}: ${plan.kind} ${plan.wait?.code ?? ""}`);
   }
 });
 
-// ── BOT-28 since contract 5.8.0: an approved hold with one account in it ────
+test("R5: MIG-12 is retired — after cutover a grandfathered listing's approved change of hands publishes", () => {
+  const plan = approvedRun({ git: { listingState: { state: "grandfathered" }, markers: { r3_exit: true, cutover: true, baseline: true } } });
+  assert.equal(plan.state, "published", `${plan.kind} ${plan.wait?.code ?? ""} ${plan.wait?.cause ?? ""}`);
+});
+
+// ── approved holds with a binding line (row 5 rename, row 6 changed binding) ──
 //
-// DEC-8 (D2a, OD-28): an approved hold whose held record and run carry no
-// `R_BINDING_CHANGED`, and whose run read exactly one binding line (`one`),
-// sends its notices to the account that made the release; it reads stop
-// status alone and waits for no notice. Voltur792/SPT v1.2.1 (approved
-// 2026-10-15) sat 46 hours on 92 `pending` answers for an account with no
-// notice destination. `R_BINDING_CHANGED` keeps ID-60's wait; no line keeps
-// BOT-29's.
-//
-// Watched red (each by hand): `noticeExempt` returning true for every
-// outcome — the no-line case publishes; reading only the held record's codes
-// — the run-only `R_BINDING_CHANGED` case publishes; reading only the run's —
-// the row 1b case still waits (both codes are in both), so that one is held
-// by the record-only case; `askJob` asking notice status anyway — the stub
-// sees a notice call.
+// Until contract 7.0.0 BOT-28 decided which of these waited for a notice
+// (`noticeExempt`). Since R5 none does: the approval clears the hold and the
+// release publishes in the run that reads it. `R_BINDING_CHANGED` and
+// `R_IDENTITY_CHANGED` still HOLD (the hijack guard); only the wait after the
+// approval went.
 const H_OLD = "1".repeat(16);
 const lineOf = (hash) => ({ outcome: "one", token: "t".repeat(24), token_hash: hash, code: null, alert: false, reason: null });
-const alertsFor = (decidedAt = approval().decided_at, deliveredAt = hoursBefore(P.now, WINDOW_H + 1)) =>
+const alertsFor = (decidedAt = approval().decided_at, deliveredAt = hoursBefore(P.now, 7)) =>
   new Map([[FP, { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: decidedAt, delivered_at: deliveredAt, run: "1/1" }]]);
-const boundRun = ({ identity, line, heldReasons, notice = { kind: "approved", status: "pending" }, alerts = alertsFor(), oks = new Map(), denied = new Set(), stop = "no_stop", now, windowHours } = {}) => decideWith({
+const boundRun = ({ identity, line, heldReasons, alerts = alertsFor(), denied = new Set(), stop = "no_stop", now } = {}) => decideWith({
   lease: { claimed_from: "approved" },
   verified: verified({ binding: line, owner_file: { commit: "9".repeat(40), pull_request: false } }),
-  ask: ask({ verdict: "pass", gates: { stop_status: stop, decisions: [approval()] }, notice }),
-  git: git({ existing: existing({ identity }), records: [baseline(), heldRecord({ reasons: heldReasons })], alerts, oks, denied }),
+  ask: ask({ verdict: "pass", gates: { stop_status: stop, decisions: [approval()] } }),
+  git: git({ existing: existing({ identity }), records: [baseline(), heldRecord({ reasons: heldReasons })], alerts, denied }),
   now,
-  operatorWindowHours: windowHours,
 });
 /** ID-41 row 5: the repository was renamed; same id, same owner, same token. */
 const renamed = () => ({ identity: { repo: "a-stranger/dice-roller-old", repository_id: P.rid, repository_owner_id: P.oid, token_hash: H_OLD }, line: lineOf(H_OLD), heldReasons: ["R_IDENTITY_CHANGED"] });
 
-test("BOT-28 (5.8.0): `R_IDENTITY_CHANGED` alone (ID-41 row 5) with one line publishes once the operator window passes, whatever the notice says", () => {
+test("R_IDENTITY_CHANGED alone (ID-41 row 5) with one line is held, and its approval publishes at once; a stop still publishes nothing", () => {
   const row5 = renamed();
   assert.deepEqual(id41({ identity: { repo: P.repo, repository_id: P.rid, repository_owner_id: P.oid }, record: row5.identity, lineHash: H_OLD }).rows, ["5"], "the fixture is row 5");
-  for (const notice of [{ kind: "approved", status: "pending" }, { kind: "approved", status: "none_unbound" }, null]) {
-    const plan = boundRun({ ...row5, notice });
-    assert.equal(plan.state, "published", `${JSON.stringify(notice)}: ${plan.kind} ${plan.wait?.code ?? ""} ${plan.wait?.cause ?? ""}`);
-    assert.equal(plan.record.moderator, "mod-7");
-  }
-  // At a reinstated window it still waits, and names the alert first (6.32.0: 0).
-  const first = boundRun({ ...row5, alerts: new Map(), windowHours: WINDOW_H });
-  assert.equal(first.kind, "wait");
-  assert.equal(first.alert?.event, "approval", "the alert is still named before anything publishes");
-  const running = boundRun({ ...row5, alerts: alertsFor(approval().decided_at, hoursBefore(P.now, 1)), windowHours: WINDOW_H });
-  assert.equal(running.wait?.code, "W_OPERATOR_WINDOW");
-  // And a stop still publishes nothing.
+  const plan = boundRun(row5);
+  assert.equal(plan.state, "published", `${plan.kind} ${plan.wait?.code ?? ""} ${plan.wait?.cause ?? ""}`);
+  assert.equal(plan.record.moderator, "mod-7");
+  const first = boundRun({ ...row5, alerts: new Map() });
+  assert.equal(first.state, "published");
+  assert.equal(first.alert?.event, "approval", "the alert is named in the run that publishes");
   assert.equal(boundRun({ ...row5, stop: "stopped" }).kind, "none", "a stop publishes nothing");
-  assert.equal(noticeExempt({ heldReasons: ["R_IDENTITY_CHANGED"], runReasons: ["R_IDENTITY_CHANGED"], bindingOutcome: "one" }), true);
 });
 
-test("BOT-28 (5.8.0): row 1b with a new line holds `R_BINDING_CHANGED` and keeps ID-60's wait", () => {
+// R_BINDING_CHANGED is kept as a hold (it guards a hijack of an existing
+// listing: another repository or account now binds it); since R5 its
+// approval publishes without waiting for the previous account's notice.
+// Watched failing: with ID-60's notice wait restored, the approved run waits.
+test("R5: row 1b with a new line still holds `R_BINDING_CHANGED`, and its approval publishes with no notice wait", () => {
   const identity = { repo: P.repo, repository_id: "999000111", repository_owner_id: P.oid, token_hash: H_OLD };
   const line = lineOf("2".repeat(16));
   assert.deepEqual(id41({ identity: { repo: P.repo, repository_id: P.rid, repository_owner_id: P.oid }, record: identity, lineHash: line.token_hash }).codes,
     ["R_IDENTITY_CHANGED", "R_BINDING_CHANGED"], "the fixture is row 1b with a new line");
-  const heldReasons = ["R_IDENTITY_CHANGED", "R_BINDING_CHANGED"];
-  const pending = boundRun({ identity, line, heldReasons, notice: { kind: "binding_changed", status: "pending" } });
-  assert.equal(pending.wait?.code, "W_NOTICE_PENDING", `${pending.kind} ${pending.state ?? ""}`);
-  const incoming = boundRun({ identity, line, heldReasons, notice: { kind: "binding_changed", status: "sent", accepted_at: hoursBefore(P.now, 30) } });
-  assert.equal(incoming.wait?.code, "W_NOTICE_PENDING", "ID-60: an incoming-account notice never counts");
-  const previous = boundRun({ identity, line, heldReasons, notice: { kind: "binding_changed", status: "previous_sent", accepted_at: hoursBefore(P.now, UPDATE_WINDOW_HOURS + 1) } });
-  assert.equal(previous.state, "published", `the previous account's notice, older than the window: ${previous.kind} ${previous.wait?.code ?? ""}`);
+  const unapproved = decideWith({
+    verified: verified({ binding: line }), ask: ask({ verdict: "pass" }),
+    git: git({ existing: existing({ identity }), records: [baseline()] }),
+  });
+  assert.equal(unapproved.state, "held", "the hijack guard: a changed binding is still held for a moderator");
+  assert.ok(codes(unapproved).includes("R_BINDING_CHANGED"));
+  const approvedPlan = boundRun({ identity, line, heldReasons: ["R_IDENTITY_CHANGED", "R_BINDING_CHANGED"] });
+  assert.equal(approvedPlan.state, "published", `${approvedPlan.kind} ${approvedPlan.wait?.code ?? ""}`);
 });
 
-test("BOT-28 (5.8.0): `R_BINDING_CHANGED` in this run alone, not in the held record, keeps the wait", () => {
-  // Renamed (row 5) on the record; this run's line is a new token (row 6).
-  const { identity, heldReasons } = renamed();
-  const plan = boundRun({ identity, line: lineOf("2".repeat(16)), heldReasons });
-  assert.equal(plan.wait?.code, "W_NOTICE_PENDING", `${plan.kind} ${plan.state ?? ""}: the run's own codes count (BOT-28's Why)`);
-});
 
-test("BOT-28 (5.8.0): `R_BINDING_CHANGED` on the held record alone, not in this run, keeps the wait", () => {
-  // Held as row 1b with a new line; since the hold, the identity record has
-  // come to name this line's token (a sibling's release bound it), so this
-  // run reads row 1b alone. The moderator approved a change of binding, and
-  // a second account is in play whatever the run reads now.
-  const identity = { repo: P.repo, repository_id: "999000111", repository_owner_id: P.oid, token_hash: "2".repeat(16) };
-  const line = lineOf("2".repeat(16));
-  assert.deepEqual(id41({ identity: { repo: P.repo, repository_id: P.rid, repository_owner_id: P.oid }, record: identity, lineHash: line.token_hash }).codes,
-    ["R_IDENTITY_CHANGED"], "the fixture's run reads no changed binding");
-  const plan = boundRun({ identity, line, heldReasons: ["R_IDENTITY_CHANGED", "R_BINDING_CHANGED"] });
-  assert.equal(plan.wait?.code, "W_NOTICE_PENDING", `${plan.kind} ${plan.state ?? ""}: the held record's codes count (BOT-28's Why)`);
-});
 
-test("BOT-28 (5.8.0) / BOT-29: an approved hold whose run read no binding line keeps waiting for its notice", () => {
-  // The transfer of `approvedRun` has no line: MIG-20's baseline holds it.
-  const plan = approvedRun({ notice: { kind: "approved", status: "pending" }, alerts: alertsFor() });
-  assert.equal(plan.wait?.code, "W_NOTICE_PENDING", `${plan.kind} ${plan.state ?? ""}`);
-  assert.equal(noticeExempt({ heldReasons: ["R_IDENTITY_CHANGED"], runReasons: [], bindingOutcome: "none" }), false);
-  for (const outcome of ["malformed", "wait", undefined]) {
-    assert.equal(noticeExempt({ heldReasons: [], runReasons: [], bindingOutcome: outcome }), false, String(outcome));
-  }
-});
 
-test("BOT-28 (5.8.0): `ask` does not ask notice status for an exempt hold, and asks it with the binding-changed kind for row 6", async () => {
+// Since R5 `ask` asks no notice status at all: nothing waits for one.
+// Watched failing: with the notice block restored in `askJob`, the stub sees
+// a notice call for the row 6 line.
+test("R5: `ask` asks no notice status, for any hold", async () => {
   const s = await stub((call) => {
     if (call.url.endsWith("/verdicts")) return ok({ schema: "astra.plugins.bot-verdict/1", shadow: false, token_state: "bound", minted_for_repository: true, eligibility: "eligible" });
     if (call.url.endsWith("/gates")) {
       return ok({ schema: "astra.plugins.bot-gates/1", shadow: false, items: [{ submission_id: P.sid, fingerprint: FP, stop_status: "no_stop", decisions: [approval()] }] });
     }
-    if (call.url.endsWith("/notice-status")) return { status: 503, body: {} };
     return ok({});
   });
   try {
-    const run = (identityHash, heldReasons = ["R_IDENTITY_CHANGED"]) => askJob({
+    const out = await askJob({
       client: client(s), submissions: [P.sid],
-      leases: { [P.sid]: lease({ claimed_from: "approved" }) },
-      verified: { [P.sid]: verified({ binding: lineOf(H_OLD) }) },
-      heldReasons: () => heldReasons,
-      identityHash: () => identityHash,
+      verified: { [P.sid]: verified({ binding: lineOf("9".repeat(16)) }) },
     });
-    const before = s.calls.length;
-    const exempt = await run(H_OLD);
-    const noticeCalls = s.calls.slice(before).filter((c) => c.url.endsWith("/notice-status"));
-    assert.equal(noticeCalls.length, 0, "an exempt hold was asked for a notice");
-    assert.equal(exempt.outcome[P.sid].wait, undefined, `a notice read that could not happen held an exempt hold: ${JSON.stringify(exempt.outcome[P.sid])}`);
-    assert.equal(exempt.outcome[P.sid].gates.stop_status, "no_stop", "it still read the stop status");
-
-    const mark = s.calls.length;
-    const changed = await run("9".repeat(16));
-    const asked = s.calls.slice(mark).filter((c) => c.url.endsWith("/notice-status"));
-    assert.ok(asked.length >= 1, "a row 6 line was not asked for a notice");
-    assert.match(asked[0].raw, /"kind":"binding_changed"/, `asked with the wrong kind: ${asked[0].raw}`);
-    assert.ok(changed.outcome[P.sid].wait, "a notice read that failed is a wait when the notice counts");
-
-    const mark2 = s.calls.length;
-    await run(H_OLD, ["R_IDENTITY_CHANGED", "R_BINDING_CHANGED"]);
-    assert.ok(s.calls.slice(mark2).some((c) => c.url.endsWith("/notice-status")), "a held record naming `R_BINDING_CHANGED` was not asked");
+    assert.equal(s.calls.filter((c) => c.url.endsWith("/notice-status")).length, 0, "a notice status was asked");
+    assert.equal(out.outcome[P.sid].gates.stop_status, "no_stop", "it still reads the stop status");
+    assert.ok(!("notice" in out.outcome[P.sid]), "the outcome still carries a notice member");
   } finally {
     await s.close();
   }
 });
-
-// ── TRUST-32 since contract 5.8.0: the operator OK ──────────────────────────
-//
-// An operator OK record, `state/ok/<fingerprint>.json`, written only by
-// operator.yml's act `ok`, ends `W_OPERATOR_WINDOW` for the alert it answers
-// and nothing else. While the window runs the wait carries `window_ends_at`
-// and a retry hint at most 15 minutes away.
-//
-// Watched red (each by hand): `okAnswers` ignoring `approval_decided_at` —
-// the other-approval case publishes; ignoring `fingerprint` — the
-// other-fingerprint case publishes; the OK read before the delivery check —
-// the undelivered case publishes; `readGitState` keying an OK by its member
-// instead of its file name — the disagreeing file is honoured.
-const okFor = (over = {}) => ({
-  schema: OK_SCHEMA, fingerprint: FP, approval_decided_at: approval().decided_at,
-  run: "https://github.com/mihailinl/astra-registry/actions/runs/1", at: "2026-09-26T11:30:00Z",
-  digest: over.fingerprint && over.fingerprint !== FP ? over.fingerprint.repeat(4) : FULL, held_decision_id: "1".repeat(32), ...over,
-});
-const runningWindow = () => alertsFor(approval().decided_at, hoursBefore(P.now, 1));
 
 // ── 6.7.0 (MIG-10, A2): R_FIRST_BINDING no longer holds every new tag ──────
 //
@@ -2950,7 +2834,7 @@ const fbVerified = (over = {}) => {
   // The owner file: the owner's own direct commit unless a case says otherwise (ID-63).
   return verified({ binding: FB_LINE, owner_file: { commit: "9".repeat(40), pull_request: false, author_id: P.oid, committer_id: P.oid }, version, tag, fingerprint: fp, ...over });
 };
-const fbRun = ({ actor = null, version, tag, verdict = "pass", records = [baseline()], alerts = new Map(), denied = new Set(), listingState = { state: "grandfathered" }, windowHours, firstParty, ownerFile } = {}) => decideWith({
+const fbRun = ({ actor = null, version, tag, verdict = "pass", records = [baseline()], alerts = new Map(), denied = new Set(), listingState = { state: "grandfathered" }, firstParty, ownerFile } = {}) => decideWith({
   ...(tag ? { lease: { tag } } : {}),
   verified: fbVerified({ actor, ...(version ? { version } : {}), ...(tag ? { tag } : {}), ...(ownerFile ? { owner_file: ownerFile } : {}) }),
   facts: facts(version ? { version } : {}),
@@ -2958,9 +2842,8 @@ const fbRun = ({ actor = null, version, tag, verdict = "pass", records = [baseli
     release: { kind: "github_release", repo: "placeholder/placeholder", tag: tag ?? `v${version}`, commit: null },
     artifacts: { "linux-x64": { url: null, filename: `${P.id}-${version}-linux-x64.astraplugin`, sha256: P.sha, size: 100 } },
   }) }) } : {}),
-  ask: ask({ verdict, gates: { stop_status: "no_stop", decisions: [] }, notice: { kind: "first", status: "pending" } }),
+  ask: ask({ verdict, gates: { stop_status: "no_stop", decisions: [] } }),
   git: git({ existing: existing(), listingState, records, alerts, denied, ...(firstParty ? { firstParty } : {}) }),
-  operatorWindowHours: windowHours,
 });
 const heldCodesOf = (plan) => plan.record?.reasons ?? [];
 
@@ -2974,16 +2857,14 @@ const heldCodesOf = (plan) => plan.record?.reasons ?? [];
 // collision. A deterministic build and a ground commit message give two of
 // its own releases one 16-hex label in about 2^32 hashes a side; it gets the
 // benign one approved and re-tags the other under the same label, and
-// `honourApproval`, `operatorWindow` and `okAnswers` compared the label alone.
+// `honourApproval` and the operator window compared the label alone.
 // No real 64-bit collision is in reach of a test, so the colliding release is
 // one whose WHOLE digest shares the label's 16 hex and differs after them —
 // exactly what a collision is to every comparison here.
 //
 // Watched red (each by hand): `honourApproval` without the digest comparison
-// clears the twin; `operatorWindow` without `otherBytes` counts the twin's
-// window from the first release's alert; `okAnswers` without the digest
-// comparison ends the twin's window with the first release's OK; the held
-// record's digest taken from a member instead of derived from its facts.
+// clears the twin; the held record's digest taken from a member instead of
+// derived from its facts. (`alertName`'s own binding is tested above.)
 const TWIN = `${FP}${"f".repeat(48)}`;
 test("6.7.0: an approval of one release does not clear another that shares its 64-bit label; an exact match still clears", () => {
   assert.notEqual(TWIN, FULL);
@@ -3006,29 +2887,6 @@ test("6.7.0: an approval of one release does not clear another that shares its 6
   assert.equal(otherRepo.approval, null, "a held record of another repository id cleared this release");
 });
 
-test("6.7.0: the operator window and an OK bind the whole digest and the held record", () => {
-  const alert = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: approval().decided_at,
-    delivered_at: hoursBefore(P.now, 1), run: "1/1", digest: FULL, held_decision_id: "1".repeat(32) };
-  const args = { record: alert, fingerprint: FP, event: "approval", approvalDecidedAt: approval().decided_at, now: P.now, windowHours: WINDOW_H };
-  const running = operatorWindow({ ...args, digest: FULL, heldDecisionId: "1".repeat(32) });
-  assert.equal(running.wait?.code, "W_OPERATOR_WINDOW", "the fixture's window is running");
-  const twin = operatorWindow({ ...args, digest: TWIN, heldDecisionId: "1".repeat(32) });
-  assert.ok(twin.name, "the twin's window was counted from another release's alert");
-  assert.equal(twin.name.digest, TWIN, "the alert the twin raises does not bind its own digest");
-  const otherHold = operatorWindow({ ...args, digest: FULL, heldDecisionId: "2".repeat(32) });
-  assert.ok(otherHold.name, "an alert for another held record counted for this one");
-  const ok = okFor();
-  assert.equal(operatorWindow({ ...args, ok, digest: FULL, heldDecisionId: "1".repeat(32) }).okd, true, "an exact OK did not end the window");
-  assert.equal(okAnswers({ ok, record: alert, fingerprint: FP, digest: TWIN, heldDecisionId: "1".repeat(32) }), false,
-    "an OK of one release ended the window of another sharing its label");
-  // A record from before 6.7.0 carries no digest: it is read for the release
-  // `honourApproval` bound by the whole digest, and no OK can answer it.
-  const old = (({ digest, held_decision_id, ...rest }) => rest)(alert);
-  assert.equal(operatorWindow({ ...args, record: old, digest: FULL, heldDecisionId: "1".repeat(32) }).wait?.code, "W_OPERATOR_WINDOW");
-  const labelOk = (({ digest, held_decision_id, ...rest }) => rest)(ok);
-  assert.ok(okRecordProblems(labelOk, { fingerprint: FP }).length > 0, "an OK that names only the label is read");
-  assert.ok(okRecordProblems({ ...ok, digest: TWIN.replace(/^./, "0") }, { fingerprint: FP }).length > 0, "an OK whose digest is not its label's is read");
-});
 
 test("6.7.0: the operator's `ok` act copies the alert's digest and held record, and refuses an alert that has none", async () => {
   const { operatorAct } = await import("../../tools/operator.mjs");
@@ -3059,104 +2917,27 @@ test("6.7.0: end to end, a held record carrying this label over other facts clea
   const twin = decideWith({
     lease: { claimed_from: "approved" },
     verified: verified({ binding: renamed().line, owner_file: { commit: "9".repeat(40), pull_request: false } }),
-    ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval()] }, notice: { kind: "approved", status: "pending" } }),
+    ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval()] } }),
     git: git({ existing: existing({ identity: renamed().identity }), records: [baseline(), heldRecord({ commit: "c".repeat(40), reasons: renamed().heldReasons })], alerts: alertsFor() }),
   });
   assert.notEqual(twin.state, "published", "an approval bound by the label alone published a release");
   assert.ok((twin.reasons ?? []).some((r) => r.code === "P_APPROVAL_STALE"), `no P_APPROVAL_STALE: ${JSON.stringify(twin.reasons)}`);
 });
 
-test("TRUST-32 (5.8.0) at a reinstated window: an operator OK for the alert's approval ends the operator window", () => {
-  const waiting = boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: runningWindow() });
-  assert.equal(waiting.wait?.code, "W_OPERATOR_WINDOW", "the fixture's window is running");
-  const okd = boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: runningWindow(), oks: new Map([[FP, okFor()]]) });
-  assert.equal(okd.state, "published", `${okd.kind} ${okd.wait?.code ?? ""}`);
-  // The same through the change of hands with no line, which also waits the
-  // notice: the OK ends the window, and the notice was read first.
-  const transfer = approvedRun({ windowHours: WINDOW_H, alerts: runningWindow(), git: { oks: new Map([[FP, okFor()]]) } });
-  assert.equal(transfer.state, "published", `${transfer.kind} ${transfer.wait?.code ?? ""}`);
-});
 
-test("TRUST-32 (5.8.0): an OK for another fingerprint, or for another approval of this one, ends nothing", () => {
-  const otherApproval = boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: runningWindow(), oks: new Map([[FP, okFor({ approval_decided_at: "2026-09-20T00:00:00Z" })]]) });
-  assert.equal(otherApproval.wait?.code, "W_OPERATOR_WINDOW", "an OK given for an earlier approval ended the window of a new one");
-  const otherFp = boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: runningWindow(), oks: new Map([[FP, okFor({ fingerprint: "0".repeat(16) })]]) });
-  assert.equal(otherFp.wait?.code, "W_OPERATOR_WINDOW", "an OK naming another fingerprint ended this one's window");
-  const malformed = boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: runningWindow(), oks: new Map([[FP, { ...okFor(), extra: 1 }]]) });
-  assert.equal(malformed.wait?.code, "W_OPERATOR_WINDOW", "an OK with an unnamed member ended the window");
-  // On disk: a file whose name and member disagree is not read at all.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "astra-svc-ok-"));
-  try {
-    fs.mkdirSync(path.join(dir, "state", "ok"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "state", "ok", `${FP}.json`), JSON.stringify(okFor({ fingerprint: "0".repeat(16) })));
-    fs.writeFileSync(path.join(dir, "state", "ok", `${"0".repeat(16)}.json`), JSON.stringify(okFor()));
-    fs.writeFileSync(path.join(dir, "state", "ok", `${"a".repeat(16)}.json`), JSON.stringify(okFor({ fingerprint: "a".repeat(16) })));
-    const read = readGitState(dir).oks;
-    assert.deepEqual([...read.keys()], ["a".repeat(16)], "an OK whose file name and `fingerprint` disagree was read");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
 
-test("TRUST-32 (5.8.0): an OK never ends `W_ALERT_UNDELIVERED`, a deny record, a stop or a notice wait", () => {
-  const oks = new Map([[FP, okFor()]]);
-  const undelivered = boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: new Map([[FP, { ...runningWindow().get(FP), delivered_at: null }]]), oks });
-  assert.equal(undelivered.wait?.code, "W_ALERT_UNDELIVERED");
-  const unnamed = boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: new Map(), oks });
-  assert.equal(unnamed.kind, "wait", "an OK before the alert was even raised published");
-  assert.ok(unnamed.alert, "the alert is still named");
-  const denied = boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: runningWindow(), oks, denied: new Set([FP]) });
-  assert.deepEqual(codes(denied), ["P_OPERATOR_DENIED"], "an OK overrode a deny record");
-  assert.equal(boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: runningWindow(), oks, stop: "stopped" }).kind, "none", "an OK overrode a stop");
-  const notice = approvedRun({ windowHours: WINDOW_H, notice: { kind: "approved", status: "pending" }, alerts: runningWindow(), git: { oks } });
-  assert.equal(notice.wait?.code, "W_NOTICE_PENDING", "an OK ended a notice wait");
-});
 
-test("§4.4 (5.8.0): `window_ends_at` rides every `W_OPERATOR_WINDOW` wait and no other code, with a hint at most 15 minutes out", () => {
-  const plans = {
-    window: boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: runningWindow() }),
-    windowNearEnd: boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: alertsFor(approval().decided_at, hoursBefore(P.now, WINDOW_H - 0.1)) }),
-    undelivered: boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: new Map([[FP, { ...runningWindow().get(FP), delivered_at: null }]]) }),
-    named: boundRun({ ...renamed(), windowHours: WINDOW_H, alerts: new Map() }),
-    notice: approvedRun({ windowHours: WINDOW_H, notice: { kind: "approved", status: "pending" } }),
-    unreachable: decideWith({ ask: ask({ gates: null }) }),
-    checks: decideWith({ facts: facts({ findings: [{ code: "E_PROBE_UNAVAILABLE", level: "error" }] }) }),
-  };
-  for (const [name, plan] of Object.entries(plans)) {
-    assert.equal(plan.kind, "wait", `${name}: ${plan.kind}`);
-    const body = resultBody(plan, { reportedAt: P.now });
-    const isWindow = body.wait.code === "W_OPERATOR_WINDOW";
-    assert.equal("window_ends_at" in body.wait, isWindow, `${name}: ${body.wait.code} ${JSON.stringify(body.wait)}`);
-    assert.equal("window_ends_at" in plan.wait, isWindow, `${name}: the plan's wait`);
-  }
-  const end = plans.window.wait.window_ends_at;
-  assert.equal(end, hoursBefore(P.now, 1 - WINDOW_H), "the window's end, from the delivery");
-  const atReport = resultBody(plans.window, { reportedAt: "2026-09-26T12:02:00Z" });
-  assert.equal(atReport.wait.earliest_retry_at, "2026-09-26T12:17:00Z", "the hint counts from the report");
-  assert.equal(atReport.wait.window_ends_at, end);
-  const near = resultBody(plans.windowNearEnd, { reportedAt: P.now });
-  assert.equal(near.wait.earliest_retry_at, near.wait.window_ends_at, "never later than the window's end");
-  // The first read of an approval: the composer turns the named alert into
-  // the window from the delivery this run's alert job reported.
-  const first = resultBody(plans.named, { deliveredAt: "2026-09-26T12:01:00Z", reportedAt: "2026-09-26T12:03:00Z" });
-  assert.equal(first.wait.code, "W_OPERATOR_WINDOW");
-  assert.equal(first.wait.window_ends_at, "2026-09-26T18:01:00Z");
-  assert.equal(first.wait.earliest_retry_at, "2026-09-26T12:18:00Z");
-  const lost = resultBody(plans.named, { deliveredAt: null, reportedAt: P.now });
-  assert.equal(lost.wait.code, "W_ALERT_UNDELIVERED");
-  assert.ok(!("window_ends_at" in lost.wait));
-  // A forged member on another wait code never reaches the wire.
-  const forged = resultBody({ ...plans.notice, wait: { ...plans.notice.wait, window_ends_at: end } }, { reportedAt: P.now });
-  assert.ok(!("window_ends_at" in forged.wait), "`window_ends_at` reached the wire on a W_NOTICE_PENDING");
-});
 
-test("DEC-8 and TRUST-33: never before `publish_after`, and a deny record refuses", () => {
-  const early = decideWith({
+// Contract 7.0.0 (R5) retired DEC-8's wait: a queue entry's `publish_after`
+// on main delays nothing on this path. Watched failing: with the DEC-8 check
+// restored in `decideSubmission`, the drained release waits `W_NOTICE_PENDING`.
+test("R5 and TRUST-33: a queue entry's `publish_after` delays nothing, and a deny record refuses", () => {
+  const queued = decideWith({
     lease: { claimed_from: "delayed" },
     git: git({ existing: existing(), records: [baseline()], queueEntry: { id: P.id, version: P.version, repo: P.repo, tag: P.tag, fingerprint: FP, queued_at: "2026-09-26T00:00:00Z", publish_after: "2026-09-27T00:00:00Z", delay_hours: 24, artifact_digests: DIGESTS } }),
   });
-  assert.equal(early.kind, "wait");
-  assert.equal(early.wait.earliest_retry_at, "2026-09-27T00:00:00Z");
+  assert.equal(queued.state, "published", `${queued.kind} ${queued.wait?.code ?? ""}`);
+  assert.equal(queued.drop_queue, true, "the stale queue entry goes with the publication");
   const denied = decideWith({ git: git({ existing: existing(), records: [baseline()], denied: new Set([FP]) }) });
   assert.equal(denied.state, "refused");
   // Contract 2.4.0: the deny is refused with its own code, whose `fix` is the
@@ -3225,7 +3006,6 @@ const domRun = ({ ids = DOM_STRANGER, previous = null, over = {} } = {}) => deci
   }),
   ...(over.ask ? { ask: over.ask } : {}),
   ...(over.now ? { now: over.now } : {}),
-  operatorWindowHours: over.windowHours,
 });
 
 test("R_DOM_ACCESS_HOLD: a release asking for dom_access is held on the service path — a first listing, a new version, newly or already", () => {
@@ -3257,35 +3037,26 @@ test("R_DOM_ACCESS_HOLD: the first-party SDK repository's ids are exempt on the 
 // An approval clears it exactly as it clears a change of hands, and every
 // window an approval waits on this path still applies after it: BOT-28's
 // notice and TRUST-14's operator alert and window. No `P_DELAY_*` (DEC-19).
-test("R_DOM_ACCESS_HOLD: a moderator's approval clears it on the service path, after the windows every approval waits — its operator window stays 6 h (6.32.0)", async () => {
-  // Contract 6.32.0 (review of #512, M3): the owner's 0 is for a change of
-  // hands; an approval clearing R_DOM_ACCESS_HOLD keeps 6 h, at the module's
-  // own table and no test override. Watched red: with the approval's window
-  // not taken from the table, the run an hour after delivery publishes.
-  const { OPERATOR_WINDOW_HOURS_BY_CODE, operatorWindowFor } = await import("../lib/service-decide.mjs");
-  assert.equal(OPERATOR_WINDOW_HOURS_BY_CODE.R_DOM_ACCESS_HOLD, 6);
-  assert.equal(operatorWindowFor(["R_DOM_ACCESS_HOLD"]), 6);
-  assert.equal(operatorWindowFor(["R_IDENTITY_CHANGED", "R_DOM_ACCESS_HOLD"]), 6, "the longest window of the held codes");
-  for (const code of ["R_IDENTITY_CHANGED", "R_BINDING_CHANGED", "R_FIRST_BINDING"]) assert.equal(operatorWindowFor([code]), 0, `${code} is a change of hands`);
+// Since contract 7.0.0 (R5) the hold stays (a dom_access release still needs
+// a moderator until a fixed Astra ships) but its 6-hour operator window went:
+// the approval publishes in the run that reads it. Watched failing: with
+// `OPERATOR_WINDOW_HOURS_BY_CODE.R_DOM_ACCESS_HOLD` and `operatorWindow`
+// restored, the approved run waits.
+test("R_DOM_ACCESS_HOLD: a moderator's approval clears it on the service path and publishes at once, with no 6 h window (R5)", async () => {
+  const sd = await import("../lib/service-decide.mjs");
+  assert.equal("OPERATOR_WINDOW_HOURS_BY_CODE" in sd, false, "the DOM operator window is back");
   const held = domRun({ previous: ["tools", "dom_access"] });
   assert.equal(held.state, "held");
-  const rec = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: approval().decided_at, delivered_at: "2026-09-26T11:00:00Z", run: "1/1" };
-  const approvedRunOf = ({ alerts = new Map(), notice = { kind: "approved", status: "sent", accepted_at: "2026-09-20T00:00:00Z" }, now } = {}) => domRun({
+  const approved = domRun({
     previous: ["tools", "dom_access"],
     over: {
       lease: { claimed_from: "approved" },
-      ask: ask({ gates: { stop_status: "no_stop", decisions: [approval()] }, notice }),
-      git: { records: [baseline(DOM_STRANGER), heldRecord({ ...DOM_STRANGER, reasons: ["R_DOM_ACCESS_HOLD"] })], alerts },
-      now,
+      ask: ask({ gates: { stop_status: "no_stop", decisions: [approval()] } }),
+      git: { records: [baseline(DOM_STRANGER), heldRecord({ ...DOM_STRANGER, reasons: ["R_DOM_ACCESS_HOLD"] })] },
     },
   });
-  assert.equal(approvedRunOf({ notice: null }).wait?.code, "W_NOTICE_PENDING", "an approved dom_access release skipped BOT-28's notice");
-  const first = approvedRunOf();
-  assert.equal(first.kind, "wait", `run 1 names the operator alert and publishes nothing: ${first.kind} ${first.state ?? ""}`);
-  assert.equal(first.alert?.event, "approval");
-  assert.equal(approvedRunOf({ alerts: new Map([[FP, rec]]) }).wait?.code, "W_OPERATOR_WINDOW");
-  const approved = approvedRunOf({ alerts: new Map([[FP, rec]]), now: "2026-09-26T17:00:01Z" });
   assert.equal(approved.state, "published", `approved: ${approved.kind} ${approved.state ?? ""} ${JSON.stringify(approved.reasons.map((r) => r.code))} ${approved.wait?.code ?? ""}`);
+  assert.equal(approved.alert?.event, "approval", "the operator alert is named beside the publication");
   assert.ok(codes(approved).includes("P_APPROVED"), JSON.stringify(codes(approved)));
   assert.ok(!codes(approved).some((c) => /^P_DELAY_/.test(c)), "an approved dom_access release was delayed on the service path");
   assert.equal(approved.record.trigger, "approval");
@@ -3338,12 +3109,30 @@ function goldenPlans() {
     refused: decideWith({ facts: facts({ findings: [{ code: "E_LICENSE_NOT_ALLOWED", level: "error" }] }) }),
     "refused-flow67": decideWith({ lease: { trigger: "panel" }, git: git({ listingNamesRepo: false }) }),
     reported: decideWith({ git: git({ records: [mReject] }) }),
-    // A wait that carries reasons, so the golden holds `location` on one: an
-    // approved change of hands whose notice is pending (BOT-28). Until 3.0.0
-    // it was an approved first listing, which no longer holds (DEC-19).
-    wait: approvedRun({ notice: { kind: "approved", status: "pending" } }),
+    // A wait that carries reasons, so the golden holds `location` on one. It
+    // was an approved change of hands whose notice was pending (BOT-28), which
+    // contract 7.0.0 (R5) no longer waits for; the golden is a shared vector,
+    // so, as with `delayed`, the plan is written out and its bytes stay.
+    wait: noticeWaitPlan(),
   };
   return plans;
+}
+
+/** The BOT-28 wait `decideSubmission` built before contract 7.0.0, for the golden's renderer. */
+function noticeWaitPlan() {
+  const derived = {
+    plugin_id: P.id, version: P.version, tag: P.tag, commit: P.commit, artifact_digests: DIGESTS, fingerprint: FP,
+    repository_id: P.rid, repository_owner_id: P.oid,
+  };
+  return {
+    submission_id: P.sid, attempt: "att-1", kind: "wait", derived,
+    wait: { code: "W_NOTICE_PENDING", started_at: P.now, cause: "BOT-28: the notice status is `pending` (BOT-28; BOT-29)", earliest_retry_at: "2026-09-26T12:10:00Z" },
+    reasons: [
+      reasonOf("R_IDENTITY_CHANGED"),
+      reasonOf("P_APPROVED", { message: `@mod-7 cleared the hold at 2026-09-26T08:00:00Z, against submission \`${FP}\` — 1 artifact digest(s) hashed in this run: ${DIGESTS[0]}` }),
+      reasonOf("P_PUBLISHED", { message: "identity unchanged, permissions unchanged, every check green, version strictly greater" }),
+    ],
+  };
 }
 
 /** The `delayed` plan `decideSubmission` built before contract 3.0.0, for the golden's renderer. */
@@ -3650,22 +3439,17 @@ test("ask: ID-9 in four words, and no token state or eligibility value leaves th
         { submission_id: P.sid2, fingerprint: "3".repeat(16), stop_status: "unavailable", decisions: [] },
       ] });
     }
-    return ok({ schema: "astra.plugins.bot-notice-status/1", shadow: false, status: "sent", accepted_at: "2026-09-26T00:00:00Z" });
+    return ok({});
   });
   try {
     const out = await askJob({
       client: client(s), submissions: [P.sid, P.sid2],
-      leases: { [P.sid]: lease({ claimed_from: "approved" }), [P.sid2]: lease({ submission_id: P.sid2 }) },
       verified: { [P.sid]: v, [P.sid2]: v2 },
-      // The identity record names another token, so the line is ID-41 row 6
-      // and this approved hold still reads a notice (BOT-28 since 5.8.0).
-      identityHash: () => "1".repeat(16),
     });
     assert.equal(out.outcome[P.sid].verdict, "B_BINDING_UNUSABLE");
     assert.equal(out.outcome[P.sid2].verdict, null, "FLOW-74: no line, no verdict asked");
     assert.equal(out.outcome[P.sid2].gates.stop_status, "unavailable", "the unavailable item waits alone");
     assert.equal(out.outcome[P.sid].gates.stop_status, "no_stop");
-    assert.equal(out.outcome[P.sid].notice.status, "sent");
     const text = JSON.stringify(out.outcome);
     for (const forbidden of ["token_state", "eligibility", "minted_for_repository", "superseded", "ineligible"]) {
       assert.ok(!text.includes(forbidden), `the ask output carries ${forbidden}`);
@@ -3765,7 +3549,7 @@ test("BOT-36: a record already on main is not written again, and the result name
 //     of the fingerprint (the historical re-hold): the second test's floor
 //     restarts — red there.
 
-import { honourApproval, okAnswers, okRecordProblems, operatorWindow, readGitState } from "../lib/service-decide.mjs";
+import { honourApproval, okRecordProblems, readGitState } from "../lib/service-decide.mjs";
 import { decisionId, keyDomain as keyDomainOf, submissionKey } from "../lib/decisions.mjs";
 
 /** A registry tree whose `main` already holds MIG-20's baseline for the listing, which TRUST-23 holds against. */
@@ -3861,7 +3645,7 @@ test("BOT-35: a historical `held:after:` re-hold on main is read, the approval t
     const alert = { schema: ALERT_SCHEMA, fingerprint: FP, event: "approval", approval_decided_at: T3, delivered_at: "2026-09-25T00:00:00Z", run: "4/1" };
     const approvedPlan = decideWith({
       lease: { claimed_from: "approved" },
-      ask: ask({ gates: { stop_status: "no_stop", decisions: [approval({ decided_at: T1 }), approval({ decided_at: T3, moderator: "mod-9" })] }, notice: { kind: "approved", status: "sent", accepted_at: T0 } }),
+      ask: ask({ gates: { stop_status: "no_stop", decisions: [approval({ decided_at: T1 }), approval({ decided_at: T3, moderator: "mod-9" })] } }),
       git: onTree({ alerts: new Map([[FP, alert]]) }),
       now: T4,
     });
@@ -3909,7 +3693,7 @@ const firstBindingRun = ({ heldAt, givenAt, mig31, now = P.now, alerts = new Map
     binding: bindingLine, owner_file: { commit: "9".repeat(40), pull_request: false },
     actor: mig31 ? { triggering_actor_id: "700000555", floor_days: ACTOR_MISMATCH_FLOOR_DAYS } : null,
   }),
-  ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval({ decided_at: givenAt })] }, notice: { kind: "approved", status: "sent", accepted_at: heldAt } }),
+  ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval({ decided_at: givenAt })] } }),
   git: git({
     existing: existing(), listingState: mig31 ? { state: "grandfathered" } : null, alerts,
     records: [baseline(), heldRecord({ reasons: ["R_FIRST_BINDING"], decided_at: heldAt })],
@@ -3972,7 +3756,7 @@ const actorRun = ({ heldAt, givenAt, actorId, floorDays = ACTOR_MISMATCH_FLOOR_D
     binding: bindingLine, owner_file: { commit: "9".repeat(40), pull_request: false },
     actor: { triggering_actor_id: actorId, floor_days: floorDays },
   }),
-  ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval({ decided_at: givenAt, ...approvalOver })] }, notice: { kind: "approved", status: "sent", accepted_at: heldAt } }),
+  ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval({ decided_at: givenAt, ...approvalOver })] } }),
   git: git({
     existing: existing(), listingState: { state: "grandfathered" }, alerts,
     records: [baseline(), heldRecord({ reasons: ["R_FIRST_BINDING"], decided_at: heldAt })],
@@ -3985,24 +3769,12 @@ test("TRUST-14: the alert record lands with the delivery the channel reported, a
   const t = registryTree();
   const reports = fs.mkdtempSync(path.join(os.tmpdir(), "astra-svc-reports-"));
   try {
-    const plan = approvedRun({ windowHours: WINDOW_H });
-    const delivered = composePublication({ plans: [plan], root: t.dir, listingsDir: reports, reportsDir: reports, run: "5/1", deliveredAt: "2026-09-26T12:00:05Z" });
-    const doc = JSON.parse(fs.readFileSync(path.join(reports, "report-0", "state", "alerts", `${FP}.json`), "utf8"));
-    assert.deepEqual(alertProblems(doc), []);
-    assert.equal(delivered.pending[0].body.wait.code, "W_OPERATOR_WINDOW");
-    assert.equal(delivered.pending[0].body.wait.earliest_retry_at, "2026-09-26T18:00:05Z");
-    fs.rmSync(reports, { recursive: true, force: true });
-    fs.mkdirSync(reports);
-    const none = composePublication({ plans: [plan], root: t.dir, listingsDir: reports, reportsDir: reports, run: "6/1" });
-    assert.equal(none.pending[0].body.wait.code, "W_ALERT_UNDELIVERED");
-    assert.ok(!fs.existsSync(path.join(reports, "report-0", "state")), "no delivery, no record");
-    // 6.32.0 (no window): the publication carries the alert, and its record
-    // lands beside the listing when the channel reported delivery; without
-    // one the release still publishes and no alert record is written.
+    // No window (6.32.0 for a change of hands, R5 for every code): the
+    // publication carries the alert, and its record lands beside the listing
+    // when the channel reported delivery; without one the release still
+    // publishes and no alert record is written.
     const published = approvedRun();
     assert.equal(published.state, "published");
-    fs.rmSync(reports, { recursive: true, force: true });
-    fs.mkdirSync(reports);
     const landed = composePublication({ plans: [published], root: t.dir, listingsDir: reports, reportsDir: reports, run: "7/1", deliveredAt: "2026-09-26T12:00:05Z" });
     const rec = JSON.parse(fs.readFileSync(path.join(reports, "report-0", "state", "alerts", `${FP}.json`), "utf8"));
     assert.deepEqual(alertProblems(rec), []);
@@ -4130,7 +3902,7 @@ test("BOT-89's scan fails on each planted value, and not on the four outcomes or
 
 // ── reg.61a's service-path half: the numbers and the sentence ───────────────
 
-test("docs/POLICY.md §3.2 states the numbers bot/lib/service-decide.mjs enforces", () => {
+test("docs/POLICY.md §3.2 states the rules bot/lib/service-decide.mjs enforces", () => {
   const doc = fs.readFileSync(path.join(REPO, "docs", "POLICY.md"), "utf8");
   const at = doc.indexOf("### 3.2 On the plugins-service path");
   assert.ok(at >= 0, "docs/POLICY.md has no §3.2 for the service path");
@@ -4138,8 +3910,9 @@ test("docs/POLICY.md §3.2 states the numbers bot/lib/service-decide.mjs enforce
   // Contract 5.8.0: no approval maximum, and the section says an approval
   // does not expire (bot/tests/policy.test.mjs refuses the old sentence).
   assert.ok(section.includes("**An approval does not expire.**"), "the approval maximum's withdrawal");
-  assert.ok(section.includes(`**${UPDATE_WINDOW_HOURS} hours** earlier`), "the update window");
-  assert.ok(section.includes(`the operator window is **${OPERATOR_WINDOW_HOURS} hours**`), "the operator window");
+  // Contract 7.0.0 (R5): no window after an approval, and the section says so.
+  assert.ok(section.includes("**An approved release publishes in the run that reads the approval**"), "R5's no-wait rule");
+  assert.ok(!/waits \*\*?6 hours/.test(section), "the section still states a 6-hour wait");
   // Contract 7.0.0: a first binding is not held, so neither TRUST-27's wait
   // nor MIG-31's check is stated any more.
   assert.ok(section.includes("**A first binding is not held**"), "7.0.0's first binding");
@@ -4364,10 +4137,10 @@ test("§4.4: the result composer refuses to post a wait past the bound, whatever
   };
   assert.equal(resultBodyForBound(plan).wait.earliest_retry_at, "2026-10-19T12:00:00Z");
   assert.throws(() => resultBodyForBound({ ...plan, wait: { ...plan.wait, earliest_retry_at: "2026-10-21T12:00:00Z" } }), /at most 15 days/);
-  // The operator window's time is the composer's own: since contract 5.8.0 a
-  // retry hint from the report time, capped at the window's end (which runs
-  // from the reported delivery). Either moved far enough is past the bound.
-  assert.throws(() => resultBodyForBound({ ...plan, alert: true }, { deliveredAt: "2026-10-25T12:00:00Z", reportedAt: "2026-10-25T12:00:00Z" }), /at most 15 days/);
+  // Since contract 7.0.0 (R5) the composer moves no wait's time (there is no
+  // operator window to count from a delivery), so a named alert and a late
+  // report leave the plan's time as it was.
+  assert.equal(resultBodyForBound({ ...plan, alert: true }, { deliveredAt: "2026-10-25T12:00:00Z", reportedAt: "2026-10-25T12:00:00Z" }).wait.earliest_retry_at, "2026-10-19T12:00:00Z");
 });
 
 
@@ -4428,45 +4201,6 @@ test("BOT-23: a `reported` result whose record is not on main is held back, neve
   }
 });
 
-// ── BOT-28: `ask` and `decide` read the same held reasons ───────────────────
-//
-// The review of #461: `heldReasonsOnTree` kept whichever held record
-// `readdir` returned last, while `decide` read this submission's first hold,
-// so beside a historical re-hold the two could disagree about
-// `R_BINDING_CHANGED` — `ask` skipping the notice `decide` then waited for.
-// One rule now, `heldReasonsFor`: the union over every held record of the
-// fingerprint. Watched red: with `decide` reading the first hold again, the
-// decide half is red; with `heldReasonsOnTree` keeping the last file read, the
-// order half is red.
-test("BOT-28: `ask` and `decide` read one union of every held record of the fingerprint, whatever order the tree lists them in", () => {
-  const firstId = decisionId(submissionKey({ submission_id: P.sid, fingerprint: FP, state: "held" }));
-  const A = { ...HELD_FACTS, submission_id: P.sid, fingerprint: FP, state: "held", reasons: ["R_IDENTITY_CHANGED"], decided_at: "2026-09-20T00:00:00Z", decision_id: firstId };
-  const B = { ...A, reasons: ["R_IDENTITY_CHANGED", "R_BINDING_CHANGED"], decided_at: "2026-09-22T00:00:00Z", decision_id: "0".repeat(32) };
-  const C = { ...A, decision_id: "f".repeat(32) };
-  const expected = ["R_BINDING_CHANGED", "R_IDENTITY_CHANGED"];
-  assert.deepEqual(heldReasonsFor([A, B], FP), expected);
-  assert.deepEqual(heldReasonsFor([B, A], FP), expected, "the union depends on the order");
-  assert.deepEqual(heldReasonsFor([A, B], "0".repeat(16)), [], "another fingerprint's holds");
-  for (const records of [[A, B], [B, C], [C, B, A]]) {
-    const t = fixedTree(records);
-    try {
-      assert.deepEqual(heldReasonsOnTree(t.dir)(FP), heldReasonsFor(readGitState(t.dir).records, FP),
-        `ask and decide read different held reasons over ${records.map((r) => r.decision_id.slice(0, 4)).join(", ")}`);
-      assert.deepEqual(heldReasonsOnTree(t.dir)(FP), expected);
-    } finally {
-      t.cleanup();
-    }
-  }
-  // Decide: the first hold alone would exempt this approved row-5 rename; a
-  // second hold of the same bytes naming a changed binding keeps the wait.
-  const plan = decideWith({
-    lease: { claimed_from: "approved" },
-    verified: verified({ binding: lineOf(H_OLD), owner_file: { commit: "9".repeat(40), pull_request: false } }),
-    ask: ask({ verdict: "pass", gates: { stop_status: "no_stop", decisions: [approval()] }, notice: { kind: "approved", status: "pending" } }),
-    git: git({ existing: existing({ identity: renamed().identity }), records: [baseline(), A, B], alerts: alertsFor() }),
-  });
-  assert.equal(plan.wait?.code, "W_NOTICE_PENDING", `${plan.kind} ${plan.state ?? ""}: decide read the first hold alone`);
-});
 
 // ── ID-60: an incoming-account notice never counts, for a run-only change ───
 //
@@ -4474,15 +4208,6 @@ test("BOT-28: `ask` and `decide` read one union of every held record of the fing
 // "an incoming-account notice never counts" was tested only with the code on
 // the held record. Watched red: with `noticeElapsed`'s `bindingChanged` read
 // off the held record alone, a `sent` notice seven hours old publishes.
-test("ID-60: with `R_BINDING_CHANGED` in this run alone, a `sent` notice older than the window still never counts", () => {
-  const { identity, heldReasons } = renamed();
-  const plan = boundRun({
-    identity, line: lineOf("2".repeat(16)), heldReasons,
-    notice: { kind: "binding_changed", status: "sent", accepted_at: hoursBefore(P.now, UPDATE_WINDOW_HOURS + 1) },
-  });
-  assert.equal(plan.wait?.code, "W_NOTICE_PENDING", `${plan.kind} ${plan.state ?? ""}`);
-  assert.match(plan.wait.cause, /ID-60/);
-});
 
 // ── BOT-23: a `reported` result's DEC-7 members are the record's ───────────
 //
@@ -4721,11 +4446,9 @@ test("T1/T3: no FLOW-13 row, and no FLOW-67 no-listing message, cites a contract
 //
 // An approve act on `main` that verifies under a pinned key that is active NOW
 // clears the held record it names — by `held_decision_id`, the whole digest
-// and the repository id — and ends the operator window: no alert, no
-// `W_OPERATOR_WINDOW`. A deny is still read first, and BOT-28's author window
-// and MIG-12 still stand. A key revoked after the act was applied is not
-// honoured: the release falls back to a moderator's approval with its window,
-// or stays held.
+// and the repository id — and raises no operator alert. A deny is still read
+// first. A key revoked after the act was applied is not honoured: the release
+// falls back to a moderator's approval, which raises the alert, or stays held.
 
 import { ownerApproval } from "../lib/service-decide.mjs";
 import * as OwnerAuth from "./fixtures/authenticator.mjs";
@@ -4737,9 +4460,9 @@ const ownerTarget = (over = {}) => ({
   repo: P.repo, repository_id: P.rid, commit: P.commit, ...over,
 });
 const ownerAct = (over = {}) => ({ jti: "9".repeat(32), kid: "owner-phone", at: "2026-09-26T09:00:00Z", target: ownerTarget(over) });
-const ownerRun = ({ acts = [ownerAct()], decisions = [], held = {}, denied = new Set(), alerts = new Map(), notice, now } = {}) => decideWith({
+const ownerRun = ({ acts = [ownerAct()], decisions = [], held = {}, denied = new Set(), alerts = new Map(), now } = {}) => decideWith({
   lease: { claimed_from: "approved" },
-  ask: ask({ gates: { stop_status: "no_stop", decisions }, notice: notice === undefined ? { kind: "approved", status: "sent", accepted_at: "2026-09-26T05:00:00Z" } : notice }),
+  ask: ask({ gates: { stop_status: "no_stop", decisions } }),
   git: git({ existing: existing(), records: [transfer, heldRecord(held)], alerts, denied, ownerApprovals: acts }),
   now,
 });
@@ -4771,13 +4494,12 @@ test("§4.7: an owner act for another digest under the same 16-hex label, anothe
     "a record that is not `held` was cleared");
 });
 
-test("§4.7: a deny beside the owner's approve withholds; R_BINDING_CHANGED still waits for the previous account's notice", () => {
+test("§4.7: a deny beside the owner's approve withholds; an approved R_BINDING_CHANGED publishes with no notice wait (R5)", () => {
   const denied = ownerRun({ denied: new Set([FP]) });
   assert.equal(denied.state, "refused");
   assert.deepEqual(codes(denied), ["P_OPERATOR_DENIED"]);
-  const changed = ownerRun({ held: { reasons: ["R_BINDING_CHANGED"] }, notice: null });
-  assert.equal(changed.kind, "wait", "the owner's approval skipped BOT-28's author window for a change of hands");
-  assert.equal(changed.wait.code, "W_NOTICE_PENDING");
+  const changed = ownerRun({ held: { reasons: ["R_BINDING_CHANGED"] } });
+  assert.equal(changed.state, "published", `${changed.kind} ${changed.wait?.code ?? ""}`);
 });
 
 test("§4.7: a key revoked after its act was applied is not honoured; a moderator's approval then raises the operator alert", () => {

@@ -2034,7 +2034,7 @@ await test("M-T3.2 — the takedown bound the code enforces is the one a documen
 // before a publication. A check that read "6 hours" anywhere near "approved"
 // would pin both to one another and be green on the day one of them moved,
 // which is FLOW-42's lesson in M-T3.2's scan arriving again.
-await test("reg.61a — the approved-update window is the owner's and POLICY.md publishes it once; no document states an approval maximum (5.8.0)", async () => {
+await test("reg.61a — no document promises an approved-update window (R5) or an approval maximum (5.8.0)", async () => {
   const m = await import("../lib/moderation.mjs");
   const enforced = await import("../lib/service-decide.mjs");
   const { execFileSync } = await import("node:child_process");
@@ -2045,14 +2045,10 @@ await test("reg.61a — the approved-update window is the owner's and POLICY.md 
     "bot/lib/moderation.mjs exports APPROVAL_MAX_AGE_DAYS again; contract 5.8.0 removed BOT-26 (4), so an approval " +
     "does not age and there is no maximum for the bot to keep");
   const withdrawn = new RegExp(`\\bapprovals?\\s+(?:is|are)\\s+honoured\\s+for\\s+${N}\\s+days?\\b`, "gi");
-  const numbers = [
-    {
-      name: "UPDATE_WINDOW_HOURS", owner: 6, unit: "hours", open: "OPEN-OWNER-6", rule: "BOT-28",
-      shut: "an approved update with no delay reason waits for ever",
-      re: new RegExp(`\\bapproved\\s+updates?\\s+waits?\\s+${N}\\s+hours?\\b`, "gi"),
-      form: "approved update waits <n> hours",
-    },
-  ];
+  // Contract 7.0.0 (R5): no approved-update window is left to publish, so no
+  // number is pinned here; a document must not promise one either.
+  const numbers = [];
+  const promisedWait = new RegExp(`\\bapproved\\s+updates?\\s+waits?\\s+${N}\\s+hours?\\b`, "gi");
   const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
   // The TRACKED policy documents, as M-T3.2 counts them: a third one is a
   // document this scan would never open.
@@ -2069,6 +2065,13 @@ await test("reg.61a — the approved-update window is the owner's and POLICY.md 
       "removed it (BOT-26; OD-28): an approval clears its hold whatever its age, so the sentence is a promise the bot " +
       "no longer keeps");
   }
+  for (const rel of tracked) {
+    const text = read(rel);
+    const stated = [...text.matchAll(promisedWait)].map((c) => `${rel}:${text.slice(0, c.index).split("\n").length}`);
+    assertEqual(stated.join(", "), "",
+      "a policy document still promises an approved-update wait; contract 7.0.0 (R5) removed BOT-28's window");
+  }
+  assertEqual("UPDATE_WINDOW_HOURS" in enforced, false, "bot/lib/service-decide.mjs defines the approved-update window again");
   for (const n of numbers) {
     const value = enforced[n.name];
     assertEqual(value, n.owner,
@@ -2095,32 +2098,6 @@ await test("reg.61a — the approved-update window is the owner's and POLICY.md 
   }
 });
 
-// One rule, one constant. The 6-hour wait of an approved change of hands was
-// once kept in two places: the enforced `UPDATE_WINDOW_HOURS` in
-// service-decide.mjs and a copy in moderation.mjs that the POLICY.md check
-// above pinned while no code read it. So a test went green on a number nothing
-// enforced. Any second numeric definition named like it fails here.
-await test("BOT-28 — exactly one UPDATE_WINDOW_HOURS number is defined under bot/lib and tools", () => {
-  const defs = [];
-  const walk = (dir) => {
-    for (const e of fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
-      const rel = `${dir}/${e.name}`;
-      if (e.isDirectory()) { if (e.name !== "node_modules") walk(rel); continue; }
-      if (!/\.(mjs|js|cjs)$/.test(e.name)) continue;
-      const lines = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8").split("\n");
-      lines.forEach((l, i) => {
-        if (/\b(?:const|let|var)\s+\w*UPDATE_WINDOW_HOURS\w*\s*=\s*\d/.test(l)) defs.push(`${rel}:${i + 1}`);
-      });
-    }
-  };
-  walk("bot/lib");
-  walk("tools");
-  assertEqual(defs.length, 1,
-    `${defs.length} numeric definitions of an UPDATE_WINDOW_HOURS constant (${defs.join(", ")}). The approved-update ` +
-    "wait has one constant, bot/lib/service-decide.mjs's; a second one is a number the POLICY.md check can pin " +
-    "without any code enforcing it");
-  assertEqual(defs[0].startsWith("bot/lib/service-decide.mjs:"), true, `the one definition is at ${defs[0]}`);
-});
 
 // ROLL-47's row C6, the half of it reg.61a owns. POLICY.md §7 promised an
 // author's removal request "Removed, no argument, no delay." MOD-9's holds
@@ -3695,22 +3672,18 @@ await test("ROLL-59 (d) — after `A_BINDING_REVOKE`, a release still carrying t
   assert(r.plan.record.reasons.includes("B_BINDING_UNUSABLE"), said(r.plan));
 });
 
-// A rebind after the revocation: held, and its approval waits for the
-// PREVIOUS account's notice window, never the incoming one's (ID-60), then
-// publishes and rebinds every sibling to the new token (ID-64).
+// A rebind after the revocation: held, and since contract 7.0.0 (R5) its
+// approval publishes at once — no notice window, the incoming account's or
+// the previous one's — and rebinds every sibling to the new token (ID-64).
+// Watched failing: with ID-60's notice wait restored, the approved walk waits.
 //
 // Watched failing: with `noticeElapsed`'s `bindingChanged && status === "sent"`
 // refusal removed, the incoming account's notice counts and the walk is red.
-await test("ROLL-59 (d) — after `A_BINDING_REVOKE`, a release carrying a new line is held `R_BINDING_CHANGED`, approved only on the previous account's notice, and rebinds every sibling", () => {
-  const root = serviceWorld({ bound: true });
+await test("ROLL-59 (d) — after `A_BINDING_REVOKE`, a release carrying a new line is held `R_BINDING_CHANGED`, publishes on its approval with no notice wait (R5), and rebinds every sibling", () => {
   const sub = svcSubmission({ id: "json-tools", version: "0.1.8", line: LINE_REBIND });
-  const incoming = approvalWalk(root, sub, { notice: { kind: "binding_changed", status: "sent" } });
-  assertEqual(JSON.stringify(incoming.held.plan.record?.reasons), JSON.stringify(["R_BINDING_CHANGED"]), `the rebind's hold: ${said(incoming.held.plan)}`);
-  assertEqual(`${incoming.final.plan.kind} ${incoming.final.plan.wait?.code}`, "wait W_NOTICE_PENDING",
-    `the incoming account's own notice counted for an R_BINDING_CHANGED approval (ID-60): ${said(incoming.final.plan)}`);
-
   const root2 = serviceWorld({ bound: true });
-  const s = approvalWalk(root2, sub, { notice: { kind: "binding_changed", status: "previous_sent" } });
+  const s = approvalWalk(root2, sub, { notice: { kind: "binding_changed", status: "sent" } });
+  assertEqual(JSON.stringify(s.held.plan.record?.reasons), JSON.stringify(["R_BINDING_CHANGED"]), `the rebind's hold: ${said(s.held.plan)}`);
   assertEqual(s.final.plan.state, "published", `the approved rebind was not served: ${said(s.final.plan)}`);
   for (const l of SVC_LISTINGS) {
     const rel = `plugins/${l.id}/identity.json`;

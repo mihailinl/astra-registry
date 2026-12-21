@@ -25,8 +25,8 @@
 // about a person's account. So `ask` reduces every verdict to the ONE word the
 // bot acts on — `pass`, `B_BINDING_UNUSABLE`, `W_ELIGIBILITY_UNREADABLE` or
 // `shadow` — and never prints, summarises or outputs `token_state`,
-// `minted_for_repository` or `eligibility`. The stop status, the approvals and
-// the notice status travel beside it: none of them is a verdict, the approvals
+// `minted_for_repository` or `eligibility`. The stop status and the approvals
+// travel beside it: neither is a verdict, the approvals
 // carry exactly the members DEC-7 publishes in a record anyway, and `decide`
 // cannot decide without them.
 
@@ -36,11 +36,11 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { ServiceRunFailure, W_SERVICE_UNREACHABLE, composeBody, createClient } from "./service.mjs";
-import { CLAIMED_FROM, VERDICT_OUTCOMES, heldReasonsFor, noticeExempt } from "./service-decide.mjs";
+import { CLAIMED_FROM, VERDICT_OUTCOMES } from "./service-decide.mjs";
 import { safeRepo, safeTag } from "./safe.mjs";
 import { isUsableTag } from "./poll.mjs";
 import { isTime } from "../../tools/lib/time.mjs";
-import { ID_PATTERN, UUID_V47_PATTERN } from "../../tools/lib/ids.mjs";
+import { UUID_V47_PATTERN } from "../../tools/lib/ids.mjs";
 
 const UUID_V47_RE = new RegExp(UUID_V47_PATTERN);
 const BASE10_RE = /^[0-9]{1,20}$/;
@@ -53,8 +53,6 @@ const HANDLE_RE = /^mod-[1-9][0-9]*$/;
 const LEASE_TRIGGERS = Object.freeze(["panel", "ci", "poll"]);
 /** §0.8's stop status. */
 const STOP_STATUS = Object.freeze(["no_stop", "stopped", "unavailable"]);
-/** §0.8's notice status. */
-const NOTICE_STATUS = Object.freeze(["sent", "previous_sent", "previous_ended", "pending", "none_unbound"]);
 /** §0.8's token states a verdict may carry, and the three that let a check finish (ID-9). */
 const USABLE_TOKEN_STATES = Object.freeze(["minted", "seen", "bound"]);
 
@@ -255,40 +253,27 @@ export function verdictOutcome(answer) {
   return "pass";
 }
 
-/** The notice kind a lease's publication reads (§0.8's closed list). */
-export function noticeKind({ lease, heldReasons = [] }) {
-  if (heldReasons.includes("R_BINDING_CHANGED")) return "binding_changed";
-  if (lease.claimed_from === "approved") return "approved";
-  if (lease.claimed_from === "delayed") return "delayed";
-  return null;
-}
-
 /**
- * `ask`: the verdict, the gates and the notice status for every verified
- * submission, reduced to what `decide` acts on.
+ * `ask`: the verdict and the gates for every verified submission, reduced to
+ * what `decide` acts on.
  *
- * `identityHash(pluginId)` is the `token_hash` of the listing's identity
- * record on the tree, or null. With the held record's codes it answers, before
- * notice status is asked, the question `decide` answers after: BOT-28 since
- * contract 5.8.0 exempts an approved hold with one account in it from the
- * notice wait, and such a hold reads stop status alone, so it is not asked
- * for a notice at all (`noticeExempt`). ID-41 row 6 is the one run code this
- * needs, `R_BINDING_CHANGED`, read exactly as `id41` reads it.
+ * Since contract 7.0.0 (R5) it asks no notice status: no publication waits
+ * for a notice any more (BOT-28's author window, ID-60's previous-account
+ * notice and MIG-12 went with the step), so the answer would decide nothing.
  *
- * @param {{client: object, submissions: string[], leases: object, verified: object,
- *   heldReasons?: (fingerprint: string) => string[], identityHash?: (pluginId: string) => string|null}} opts
+ * @param {{client: object, submissions: string[], verified: object}} opts
  */
-export async function askJob({ client, submissions, leases, verified, heldReasons = () => [], identityHash = () => null }) {
+export async function askJob({ client, submissions, verified }) {
   const outcome = {};
   const ready = [];
   for (const id of submissions) {
     const v = verified?.[id];
     if (!v || v.outcome !== "ok") {
-      outcome[id] = { verdict: null, gates: null, notice: null, shadow: false, skipped: v?.outcome ?? "unverified" };
+      outcome[id] = { verdict: null, gates: null, shadow: false, skipped: v?.outcome ?? "unverified" };
       continue;
     }
     ready.push(id);
-    outcome[id] = { verdict: null, gates: null, notice: null, shadow: false };
+    outcome[id] = { verdict: null, gates: null, shadow: false };
   }
 
   // The verdict — FLOW-74: only where the attested commit carries a line.
@@ -341,35 +326,6 @@ export async function askJob({ client, submissions, leases, verified, heldReason
         };
       }
     }
-  }
-
-  // The notice status, for a publication that reads one (BOT-28; ID-60).
-  for (const id of ready) {
-    const v = verified[id];
-    const held = heldReasons(v.fingerprint);
-    // ID-41 row 6 against the identity record on the tree, as `id41` reads it:
-    // a line whose hash differs from the record's is `R_BINDING_CHANGED`.
-    const recordHash = identityHash(v.plugin_id);
-    const lineHash = v.binding?.outcome === "one" ? v.binding.token_hash ?? null : null;
-    const run = recordHash && lineHash !== null && lineHash !== recordHash ? ["R_BINDING_CHANGED"] : [];
-    if (leases[id]?.claimed_from === "approved" && noticeExempt({ heldReasons: held, runReasons: run, bindingOutcome: v.binding?.outcome })) {
-      continue;
-    }
-    const kind = noticeKind({ lease: leases[id], heldReasons: [...held, ...run] });
-    if (!kind) continue;
-    const answer = await client.call("noticeStatus", { submission_id: id, fingerprint: verified[id].fingerprint, kind });
-    if (!answer.ok) {
-      outcome[id].wait = outcome[id].wait ?? W_SERVICE_UNREACHABLE;
-      outcome[id].cause = outcome[id].cause ?? "the notice status could not be read";
-      continue;
-    }
-    if (answer.shadow === true || answer.unreadable === true) outcome[id].shadow = true;
-    const b = answer.body ?? {};
-    if (!NOTICE_STATUS.includes(b.status)) continue;
-    const notice = { kind, status: b.status };
-    if (isTime(b.accepted_at)) notice.accepted_at = b.accepted_at;
-    if (isTime(b.ended_at)) notice.ended_at = b.ended_at;
-    outcome[id].notice = notice;
   }
 
   for (const [id, o] of Object.entries(outcome)) {
@@ -447,51 +403,6 @@ const parseJson = (text, fallback) => {
   return JSON.parse(String(text));
 };
 
-/** The `token_hash` of `plugins/<id>/identity.json` on the checked-out tree, or null (ID-41 row 6, for BOT-28's exemption). */
-function identityHashOnTree(root) {
-  return (pluginId) => {
-    if (!new RegExp(ID_PATTERN).test(String(pluginId ?? ""))) return null;
-    try {
-      const r = JSON.parse(fs.readFileSync(path.join(root, "plugins", pluginId, "identity.json"), "utf8"));
-      return typeof r?.token_hash === "string" ? r.token_hash : null;
-    } catch {
-      return null;
-    }
-  };
-}
-
-/**
- * Held reasons on the checked-out tree, by fingerprint, for the notice kind
- * and BOT-28's exemption: `heldReasonsFor`'s union over every `held` record
- * of the fingerprint, the rule `decide` applies, so the two never disagree
- * about which hold they read.
- */
-export function heldReasonsOnTree(root) {
-  const held = [];
-  const walk = (d) => {
-    let entries;
-    try {
-      entries = fs.readdirSync(d, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      const full = path.join(d, e.name);
-      if (e.isDirectory()) walk(full);
-      else if (e.name.endsWith(".json")) {
-        try {
-          const r = JSON.parse(fs.readFileSync(full, "utf8"));
-          if (r?.state === "held" && typeof r.fingerprint === "string") held.push(r);
-        } catch {
-          /* not evidence */
-        }
-      }
-    }
-  };
-  walk(path.join(root, "log", "decisions"));
-  return (fp) => heldReasonsFor(held, fp);
-}
-
 async function main(argv) {
   const args = { job: null, results: null, root: process.cwd() };
   for (let i = 0; i < argv.length; i++) {
@@ -519,10 +430,7 @@ async function main(argv) {
     const out = await askJob({
       client,
       submissions: parseJson(process.env.ASTRA_SUBMISSIONS, []),
-      leases: parseJson(process.env.ASTRA_LEASES, {}),
       verified: parseJson(process.env.ASTRA_VERIFIED, {}),
-      heldReasons: heldReasonsOnTree(args.root),
-      identityHash: identityHashOnTree(args.root),
     });
     output("outcome", out.outcome);
     // Counts, never values (BOT-89).

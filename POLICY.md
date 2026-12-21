@@ -357,21 +357,16 @@ registry without the author holding any credential for it, and — stated there
 rather than left to be discovered — what happens when the SLA slips, which is
 that auto-publication widens rather than the queue rotting.
 
-**One more number applies on the plugins-service path**, and it is the
-owner's (2026-09-13). Only an update that changes which account the listing
-is bound to (`R_BINDING_CHANGED`), or one that carries no binding line, waits
-for a notice: such an **approved update waits 6 hours** after the plugins
-service reports that its notice was accepted, so that the account the listing
-was bound to can stop a release it did not make before it reaches anybody. An
-approved update made under the binding the listing already has waits for no
-notice, because that notice would only tell its author about their own
-release. The operator alert's window is 0 (since contract 6.32.0), so an
-approved change of hands waits for it not at all; it waits only those 6 hours
-after its notice. And a maintainer's
-approval does not expire: it clears the hold it was given for until the
-release it names changes (since contract 5.8.0; until then it lapsed after 7
-days). On that path every approved release is a change of hands, which is
-always an update, and nothing there carries a publication delay.
+**On the plugins-service path no wait follows an approval** (since
+2026-12-20, contract 7.0.0 step R5). A change of hands — a release from
+another repository or account, or under a binding the listing was not bound
+with (`R_IDENTITY_CHANGED`, `R_BINDING_CHANGED`) — is still held for a
+moderator, because it is how an existing listing would be taken over; once a
+moderator approves it, it publishes in the run that reads the approval, with
+no notice window and no operator window. The operator is still told, and a
+deny or a revert still stops it. A maintainer's approval does not expire: it
+clears the hold it was given for until the release it names changes (since
+contract 5.8.0). Nothing on that path carries a publication delay.
 
 **And here is what that apparatus buys, and exactly where it stops.** Every rule
 above is keyed on what a plugin *declares*, and a declaration is now enforced at

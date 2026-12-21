@@ -446,7 +446,7 @@ publishes at once, marked not reviewed (§2.1).
 The cron job prints the queue's age on every run (`node bot/watch.mjs --sla`) so
 a breach is loud rather than something a maintainer has to go and look for.
 
-### 3.2 On the plugins-service path: approvals, and the windows around them
+### 3.2 On the plugins-service path: approvals
 
 From R3 a submission can also reach this registry through the plugins service
 (a panel request, an author's CI, or the release poll) rather than through an
@@ -465,42 +465,29 @@ binding (6.7.0 and 7.0.0, with the first-binding hold itself). Since contract 3.
   derived from the held record, and its repository id, not the 16-character
   fingerprint a person reads: an author controls both releases, and two of its
   own can share a 16-character label (since contract 6.7.0). The operator's
-  alert and an OK bind the same digest. How long ago it was given does not matter: if the release
+  alert binds the same digest. How long ago it was given does not matter: if the release
   changes, the fingerprint changes and the approval clears nothing
   (`P_APPROVAL_STALE`), which is all an age limit ever guarded. From contract
   3.7.0 to 5.7.0 an approval older than 7 days was refused and the release
   held again with `P_APPROVAL_STALE`; those records stay on `main`, and no new
   one is written.
-- **An approved change of hands that moves the binding waits 6 hours after
-  its notice.** A change of hands is always an update, because it happens to a
-  listing that already exists. When it changes which account the listing is
-  bound to (`R_BINDING_CHANGED`), or carries no binding line at all, it is
-  published only once the service reports the notice was accepted at least
-  **6 hours** earlier — for a changed binding, the notice to the account the
-  listing was bound to (BOT-28; ID-60). When the release carries exactly one
-  binding line and neither the hold nor this run names `R_BINDING_CHANGED` —
-  a renamed repository, a first binding — every notice goes to the one account
-  that made the release, and telling it about its own release protects
-  nobody: it waits for no notice, only for a stop and the checks (since
-  contract 5.8.0). An approval clears a hold and nothing
-  else.
-- **Every approval is shown to an operator, and an approved change of hands
-  waits for no operator window** (since contract 6.32.0, for a change of
-  hands the operator window is **0 hours**; the 6 hours after its notice,
-  above, still apply to a changed binding; an approval that clears
-  `R_DOM_ACCESS_HOLD` still waits **6 hours** after the alert is reported
-  delivered, or until an operator OK, as below until 6.31). The
-  alert goes out in the run that publishes the approved release, and names
-  the release's fingerprint, whole digest, held record and binding, which is
-  what a deny or a revert of it names. Before publication a deny record
-  withholds it (`P_OPERATOR_DENIED`); after, a revert takes it down. A channel
-  that reports no delivery no longer holds the release: no alert record is
-  written and the alert job's own failure says so. From contract 5.8.0 to
-  6.31 the release waited 6 hours after the channel reported the alert
-  delivered, or until an operator OK (`state/ok/<fingerprint>.json`, written
-  by the operator workflow's act `ok`); a waiting author saw
-  `W_OPERATOR_WINDOW`, or `W_ALERT_UNDELIVERED` while no delivery was
-  reported (TRUST-14, TRUST-32). Neither wait is used now.
+- **An approved release publishes in the run that reads the approval**
+  (since contract 7.0.0, step R5). No window stands between an approval and the
+  publication: not the 6 hours after the previous account's notice of a changed
+  binding (BOT-28, ID-60, until then also for a release with no binding line),
+  not MIG-12's wait for a grandfathered listing to be bound, and not the
+  6-hour operator window after an approval of `R_DOM_ACCESS_HOLD` (TRUST-32).
+  A waiting author no longer sees `W_NOTICE_PENDING`, `W_OPERATOR_WINDOW` or
+  `W_ALERT_UNDELIVERED`. An approval clears a hold and nothing else.
+- **Every approval is shown to an operator.** The alert goes out in the run
+  that publishes the approved release, and names the release's fingerprint,
+  whole digest, held record and binding, which is what a deny or a revert of it
+  names. Before publication a deny record withholds it (`P_OPERATOR_DENIED`);
+  after, a revert takes it down. A channel that reports no delivery does not
+  hold the release: no alert record is written and the alert job's own failure
+  says so. The operator workflow's act `ok` (`state/ok/<fingerprint>.json`)
+  ended the operator window from contract 5.8.0 to 7.0.0, and nothing reads it
+  now.
 - **A first binding is not held** (contract 7.0.0). The first release of a
   published listing to carry a binding line publishes like any release once
   the plugins service answers that line `pass` for the listing's own
@@ -739,7 +726,7 @@ exists first; nothing downstream changes when it arrives.
 | `R_DOM_ACCESS_HOLD` | This release asks for `dom_access`, which is held for review for now, on both paths. Nothing for the author to change: a moderator reviews it. dom_access holds for review until a fixed Astra ships. |
 | `R_IDENTITY_CHANGED` | The repository this plugin is listed from changed. |
 | `R_FIRST_BINDING` | Not raised since contract 7.0.0: a first binding publishes once the service answers its line `pass` for the listing's repository id. Older decision records still carry it. |
-| `R_BINDING_CHANGED` | The binding line carries a different token from the one the listing was bound with. The previously bound account is told, and a moderator can approve it only after that account's objection window. |
+| `R_BINDING_CHANGED` | The binding line carries a different token from the one the listing was bound with. The previously bound account is told, and the release is held until a moderator approves it; since contract 7.0.0 (R5) the approval publishes it at once. |
 | `R_CHECK_HELD` | A check handed the decision to a person; not one of the three, same SLA. |
 | `P_DELAY_HIGH_RISK` | Waiting, because the plugin holds a high-risk permission. |
 | `P_FIRST_LISTING_APPROVED` | Approved and published without waiting, because a first listing has no installed copies for a delay to protect. |
