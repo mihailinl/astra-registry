@@ -37,6 +37,28 @@
 // direction `bot/decide.mjs` takes for BOT-92, and for the same reason: the
 // member's absence is a fact about a parser, not a fact about the service.
 //
+// ── ASTRA'S OWN LISTINGS NEVER FREEZE FOR WANT OF A BINDING (contract 6.57.0) ─
+//
+// The deadline protects users from a listing whose author never proved they
+// hold it. A listing whose source repository belongs to Astra has its holder
+// already: the first-party set of ID-76 (`policy/first-party.json`), which
+// MIG-10 (c) trusts too. On 2026-12-15 the deadline froze 11 of Astra's own 15
+// frozen listings, and nothing had told anybody they would freeze (MIG-13 sends
+// no notice to a first-party account, because there is no author to warn).
+//
+// So MIG-1 has one more clause: a listing with no identity record, and none
+// ever, whose `source.repo` owner is first-party is `grandfathered` with no end.
+// "First party" is the login the set names for some numeric id, compared
+// case-insensitively (`isFirstPartyRepo`): a listing with no identity record has
+// no numeric id in git, and a login the set does not name — or names for no id —
+// is not first party. The set is read from the SAME tree as the two markers
+// (BOT-72, MIG-7), and a file that does not load is an empty set: not first
+// party, so today's answer. Everything else is untouched: a listing that ever
+// had an identity record is still never `grandfathered` again (ID-25), a revoked
+// binding still freezes, a reset listing stays `frozen` until a bound
+// publication, and a first-party listing can still bind and leave
+// `grandfathered`.
+//
 // ── WHAT `unlisted` IS DOING HERE ───────────────────────────────────────────
 //
 // B.3 lists four listing states and MIG-7 derives three of them: an unlisted id
@@ -53,6 +75,7 @@ import { execFileSync } from "node:child_process";
 import { cleanEnv } from "../../tools/lib/git-env.mjs";
 
 import { REPO_ROOT } from "../../tools/lib/sources.mjs";
+import { isFirstPartyRepo, loadFirstParty } from "../../tools/lib/first-party.mjs";
 import { validate } from "../../tools/lib/jsonschema.mjs";
 import { TIME_RE } from "../../tools/lib/time.mjs";
 
@@ -203,11 +226,15 @@ export function historyReader(root) {
  * `git log -- plugins/<id>/identity.json`, and when it is present it skips the
  * walk, because present already settles "ever".
  */
-export function readListingTree(root, pluginId, { now, git = historyReader(root), schemaRoot = REPO_ROOT, markers } = {}) {
+export function readListingTree(root, pluginId, { now, git = historyReader(root), schemaRoot = REPO_ROOT, markers, firstParty } = {}) {
   if (typeof pluginId !== "string" || pluginId === "" || pluginId.includes("/") || pluginId.includes("..")) {
     throw new Error(`${JSON.stringify(pluginId)} is not a plugin id this reader will build a path out of`);
   }
   const m = markers ?? readMarkers(root, { schemaRoot });
+  // The first-party set, from the same tree as the markers. `loadFirstParty`
+  // answers an EMPTY set for a missing or malformed file, so this fails toward
+  // today's answer (frozen), never toward grandfathering.
+  const fp = firstParty ?? loadFirstParty(root);
   const listingFile = path.join(root, "plugins", pluginId, "plugin.json");
   if (!fs.existsSync(listingFile)) {
     throw new Error(`plugins/${pluginId}/plugin.json is not in this tree, so there is no listing to have a state`);
@@ -252,6 +279,7 @@ export function readListingTree(root, pluginId, { now, git = historyReader(root)
     unlisted: listing?.unlisted === true,
     identity,
     ever_identity: everIdentity,
+    first_party: isFirstPartyRepo(listing?.source?.repo, fp),
     deadline: m.deadline,
     cutover: m.cutover,
   };
@@ -264,6 +292,7 @@ const TREE_MEMBERS = {
   unlisted: (v) => typeof v === "boolean",
   identity: (v) => v === null || (typeof v === "object" && !Array.isArray(v)),
   ever_identity: (v) => typeof v === "boolean",
+  first_party: (v) => typeof v === "boolean",
   deadline: (v) => v === null || (typeof v === "string" && TIME_RE.test(v)),
   cutover: (v) => v === null || (typeof v === "string" && TIME_RE.test(v)),
 };
@@ -303,6 +332,7 @@ export function listingState(tree, overlay) {
     unlisted: tree.unlisted,
     bound: tree.identity !== null,
     ever_bound: tree.ever_identity,
+    first_party: tree.first_party,
     deadline: tree.deadline,
     cutover: tree.cutover,
     decided_by: "git",
@@ -344,7 +374,20 @@ export function listingState(tree, overlay) {
     };
   }
 
-  // 3. A listing with no identity record and none ever: the deadline decides,
+  // 3. No identity record, none ever, and the source repository's owner is
+  //    first party (contract 6.57.0): `grandfathered` with no end, whatever the
+  //    date, and so no deadline alert either — there is no author to warn.
+  if (tree.first_party) {
+    return {
+      ...base,
+      state: "grandfathered",
+      why:
+        "this listing's source repository belongs to a first-party account (policy/first-party.json, ID-76) and has no " +
+        "identity record, so it stays `grandfathered` with no end and never freezes for want of a binding (MIG-1)",
+    };
+  }
+
+  // 4. A listing with no identity record and none ever: the deadline decides,
   //    and only together with the cutover marker (MIG-1 takes the LATER).
   if (tree.deadline === null) {
     return {
@@ -439,10 +482,11 @@ function applicableVerdict(identity, overlay) {
 /**
  * The convenience the callers actually want: one listing, from a tree on disk.
  *
- * `markers` is passed in by a caller reading many listings, so a run that walks
- * the catalogue parses the two records once and cannot read a different
- * deadline halfway through.
+ * `markers` and `firstParty` are passed in by a caller reading many listings, so
+ * a run that walks the catalogue parses the two records and the first-party set
+ * once and cannot read a different deadline, or a different set, halfway
+ * through.
  */
-export function listingStateAt(root, pluginId, { now, overlay, git, schemaRoot, markers } = {}) {
-  return listingState(readListingTree(root, pluginId, { now, git, schemaRoot, markers }), overlay);
+export function listingStateAt(root, pluginId, { now, overlay, git, schemaRoot, markers, firstParty } = {}) {
+  return listingState(readListingTree(root, pluginId, { now, git, schemaRoot, markers, firstParty }), overlay);
 }

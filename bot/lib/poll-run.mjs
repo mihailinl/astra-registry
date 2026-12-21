@@ -76,6 +76,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { loadRecords, loadSources, REPO_ROOT } from "../../tools/lib/sources.mjs";
+import { loadFirstParty } from "../../tools/lib/first-party.mjs";
 import { TIME_RE } from "../../tools/lib/time.mjs";
 import { runUrl } from "./alert-verdict.mjs";
 import { listingStateAt, readMarkers } from "./listing-state.mjs";
@@ -280,8 +281,9 @@ export function listingsFor(root = REPO_ROOT, now = new Date()) {
   const sources = loadSources(root);
   const records = loadRecords(root, sources);
   const markers = readMarkers(root);
+  const firstParty = loadFirstParty(root);
   const at = iso(now);
-  const stateOf = (id) => listingStateAt(root, id, { now: at, markers });
+  const stateOf = (id) => listingStateAt(root, id, { now: at, markers, firstParty });
   return { ...pollableListings({ sources, records, stateOf }), errors: [...sources.errors, ...(records.errors ?? [])] };
 }
 

@@ -115,6 +115,40 @@ export function isFirstPartyId(value, ids) {
   return id !== null && ids instanceof Set && ids.has(id);
 }
 
+/**
+ * Is this login the one the set names for some first-party id, compared
+ * case-insensitively as GitHub compares logins?
+ *
+ * For a reader that holds only a name — a listing's `source.repo` before it has
+ * any identity record, which is where git records no numeric id for the
+ * account — this is the whole of "first party": the login must be the one
+ * `policy/first-party.json` pins to an id, so a login the set does not name, or
+ * names for no id (a freed login, a look-alike in `not_first_party`), is not
+ * first party. A set that failed to load has no logins, so nothing is.
+ *
+ * @param {unknown} login
+ * @param {{logins?: Map<string, string>}|null} firstParty `loadFirstParty`'s answer
+ */
+export function isFirstPartyLogin(login, firstParty) {
+  if (typeof login !== "string" || login === "" || !(firstParty?.logins instanceof Map)) return false;
+  const want = login.toLowerCase();
+  for (const named of firstParty.logins.values()) {
+    if (String(named).toLowerCase() === want) return true;
+  }
+  return false;
+}
+
+/**
+ * Does a listing's `source.repo` ("owner/name", exactly one slash) belong to a
+ * first-party account, by `isFirstPartyLogin`? Anything that is not that shape
+ * is no repository and so belongs to nobody.
+ */
+export function isFirstPartyRepo(repo, firstParty) {
+  if (typeof repo !== "string") return false;
+  const m = /^([^/]+)\/([^/]+)$/.exec(repo);
+  return m !== null && isFirstPartyLogin(m[1], firstParty);
+}
+
 // ── a rename inside one first-party account (owner, 2026-11-19) ────────────
 //
 // ONE predicate, read by both sides that must agree: bot/lib/service-decide.mjs,

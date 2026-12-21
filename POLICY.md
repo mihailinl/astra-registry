@@ -245,7 +245,12 @@ and one `R_FIRST_BINDING` hold that a
 moderator approves — none when the repository's owner (or an admin or
 maintainer) built it with a live token, and one per binding, not per tag
 (since contract 6.7.0); a bound release unfreezes the listing, with no penalty
-(MIG-1, MIG-10). What the authors of these listings are told, and
+(MIG-1, MIG-10). A listing of Astra's own, whose source repository belongs to
+an account named in `policy/first-party.json`, never freezes for want of a
+binding: with no identity record it stays `grandfathered` with no end (since
+contract 6.57.0). A listing that ever had an identity record, one whose binding
+is revoked and one an identity reset voided are `frozen` as for anybody. What
+the authors of these listings are told, and
 when, is `docs/migration-notice.md`. Enforced by
 the bot, which reads the deadline from `policy/binding-deadline.json` and from
 nowhere else (MIG-3).

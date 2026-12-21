@@ -38,6 +38,7 @@ import {
   readListingTree,
   readMarkers,
 } from "../lib/listing-state.mjs";
+import { firstPartyFrom, isFirstPartyLogin, isFirstPartyRepo } from "../../tools/lib/first-party.mjs";
 import { runValidation } from "../../tools/validate.mjs";
 import { REPO_ROOT } from "../../tools/lib/sources.mjs";
 
@@ -76,14 +77,20 @@ const TOKEN_HASH = "0123456789abcdef";
  *
  * `reset: true` commits the identity record and then deletes it in a second
  * commit, which is what B-T4.2's `M_IDENTITY_RESET` does to the tree.
+ * `repo` is the listing's `source.repo`; `firstParty` is policy/first-party.json.
  */
-function estate({ id = "alpha", unlisted = false, identity = null, reset = false, deadline = null, cutover = null, baseline = false } = {}) {
+function estate({ id = "alpha", unlisted = false, identity = null, reset = false, deadline = null, cutover = null, baseline = false, repo = null, firstParty = null } = {}) {
   const dir = tmp("astra-listing-state-");
   git(dir, ["init", "--quiet", "--initial-branch=main"]);
   git(dir, ["config", "user.email", "test@example.invalid"]);
   git(dir, ["config", "user.name", "test"]);
 
-  write(dir, `plugins/${id}/plugin.json`, { schema: "astra.registry.plugin/1", id, ...(unlisted ? { unlisted: true } : {}) });
+  write(dir, `plugins/${id}/plugin.json`, {
+    schema: "astra.registry.plugin/1", id, ...(unlisted ? { unlisted: true } : {}),
+    ...(repo ? { source: { kind: "github", repo } } : {}),
+  });
+  // `firstParty` is the document of policy/first-party.json (a string is written as it is, for a malformed file).
+  if (firstParty) write(dir, "policy/first-party.json", firstParty);
   if (deadline) write(dir, DEADLINE_FILE, { schema: "astra.registry.deadline/1", deadline });
   if (cutover) write(dir, CUTOVER_FILE, { schema: "astra.registry.cutover/1", cutover_at: cutover });
   if (baseline) write(dir, "log/baseline.json", { schema: "astra.registry.baseline/1", version_count: 1, record_count: 1 });
@@ -377,6 +384,141 @@ test("validate.mjs warns when the deadline is less than 30 days after cutover (M
   // And the floor of the same rule: 30 days exactly passes.
   const ok = estate({ deadline: "2027-01-04T00:00:00Z", cutover: "2026-12-05T00:00:00Z" });
   assert.deepEqual((await validateTree(ok)).items.filter((i) => i.where === DEADLINE_FILE), []);
+});
+
+// ── Astra's own listings never freeze for want of a binding (contract 6.57.0) ─
+
+/** policy/first-party.json as the registry carries it, at 6.32.0: three ids, each with the one login it is. */
+const FIRST_PARTY = {
+  schema: "astra.registry.first-party/1",
+  github_ids: {
+    "280318216": { login: "MINICE-AI", note: "organisation" },
+    "114572819": { login: "KnlCE", note: "KNICE, lowercase L" },
+    "193032699": { login: "mihailinl", note: "the owner" },
+  },
+  not_first_party: { "36719": "knice / KNICE: a stranger's account whose login looks like KnlCE's display name" },
+};
+
+/** Past the later of the deadline and cutover, which freezes any third-party listing with no identity record. */
+const PAST = "2026-12-20T00:00:00Z";
+const ours = (over = {}) => estate({ deadline: DEADLINE, cutover: CUTOVER, firstParty: FIRST_PARTY, ...over });
+
+test("6.57.0: a first-party listing with no identity record stays grandfathered past the deadline and cutover", () => {
+  const r = at(ours({ repo: "mihailinl/AstraPlugins" }), PAST);
+  assert.equal(state(r), "grandfathered");
+  assert.equal(r.first_party, true);
+  assert.equal(r.alert, null, "there is no author to warn, so the listing is not part of the deadline's alert");
+  assert.match(r.why, /first-party/);
+});
+
+test("6.57.0: the same listing under a third-party owner is frozen, byte for byte as before", () => {
+  const r = at(ours({ repo: "denchik2444/vrm-manager" }), PAST);
+  assert.equal(state(r), "frozen");
+  assert.equal(r.first_party, false);
+  assert.match(r.why, /both the deadline .* and cutover .* have passed/);
+  // And with no first-party file on the tree at all, which is every fixture before this version.
+  assert.equal(at(estate({ deadline: DEADLINE, cutover: CUTOVER, repo: "mihailinl/AstraPlugins" }), PAST).state, "frozen",
+    "no policy/first-party.json means no first party, so no listing is spared");
+});
+
+test("6.57.0: every one of the set's three logins is first party, in any letter case", () => {
+  for (const repo of ["MINICE-AI/whatever", "minice-ai/whatever", "KnlCE/whatever", "KNLCE/whatever", "MIHAILINL/x", "Mihailinl/x"]) {
+    assert.equal(state(at(ours({ repo }), PAST)), "grandfathered", `${repo} is the login the set names for an id`);
+  }
+});
+
+test("6.57.0: a login the set does not name is frozen, however close it looks", () => {
+  // `KNICE` with a capital I is the stranger's login (id 36719) that looks like KnlCE's display name; the others
+  // differ from a first-party login by a character, not by case.
+  for (const repo of ["KNICE/whatever", "knice/whatever", "KNICE-TECH/astra-chess", "mihailinl2/x", "mihailin/x", "xmihailinl/x", "MINICE/x"]) {
+    assert.equal(state(at(ours({ repo }), PAST)), "frozen", `${repo} is not a login the set names`);
+  }
+});
+
+test("6.57.0: a source.repo that is not exactly owner/name belongs to nobody", () => {
+  for (const repo of ["mihailinl", "mihailinl/", "/AstraPlugins", "mihailinl/AstraPlugins/extra", " mihailinl/x", "mihailinl /x"]) {
+    assert.equal(state(at(ours({ repo }), PAST)), "frozen", `${JSON.stringify(repo)} names no first-party repository`);
+  }
+  assert.equal(at(ours({}), PAST).state, "frozen", "a listing with no source at all is not first party");
+});
+
+test("6.57.0: a login the set pins to ANOTHER id's login is not first party", () => {
+  // The set names `elsewhere` for the owner's id, so `mihailinl` is a login the set does not name at all.
+  const moved = { ...FIRST_PARTY, github_ids: { ...FIRST_PARTY.github_ids, "193032699": { login: "elsewhere" } } };
+  assert.equal(state(at(ours({ repo: "mihailinl/AstraPlugins", firstParty: moved }), PAST)), "frozen");
+  assert.equal(state(at(ours({ repo: "ELSEWHERE/x", firstParty: moved }), PAST)), "grandfathered");
+});
+
+test("6.57.0: a first-party file that does not load is no first party, so today's answer stands", () => {
+  const bad = {
+    "not JSON": "{oh dear",
+    "the wrong schema": { ...FIRST_PARTY, schema: "astra.registry.first-party/9" },
+    "ids that are logins": { schema: FIRST_PARTY.schema, github_ids: { mihailinl: { login: "mihailinl" } } },
+    "an id with no login": { schema: FIRST_PARTY.schema, github_ids: { "193032699": {} } },
+  };
+  for (const [why, firstParty] of Object.entries(bad)) {
+    assert.equal(state(at(ours({ repo: "mihailinl/AstraPlugins", firstParty }), PAST)), "frozen", why);
+  }
+});
+
+test("6.57.0: a first-party listing that ever had an identity record is frozen after a reset, as before", () => {
+  const r = at(ours({ repo: "mihailinl/AstraPlugins", reset: true }), PAST);
+  assert.equal(state(r), "frozen", "ID-25's `ever` is stronger than the owner being ours");
+  assert.equal(r.first_party, true);
+  assert.match(r.why, /once had an identity record/);
+});
+
+test("6.57.0: a first-party listing with a revoked binding is frozen, and with a live one is listed", () => {
+  const root = ours({ repo: "mihailinl/AstraPlugins", identity: true });
+  const revoked = at(root, PAST, { shadow: false, token_states: { [TOKEN_HASH]: "revoked" } });
+  assert.equal(state(revoked), "frozen");
+  assert.equal(revoked.decided_by, "git+verdict");
+  assert.equal(state(at(root, PAST)), "listed", "binding still works and leaves `grandfathered`");
+});
+
+test("6.57.0: a first-party listing is grandfathered before the deadline too, and with no deadline at all", () => {
+  assert.equal(state(at(ours({ repo: "mihailinl/AstraPlugins" }), "2026-11-01T00:00:00Z")), "grandfathered");
+  const noDeadline = estate({ repo: "mihailinl/AstraPlugins", firstParty: FIRST_PARTY });
+  assert.equal(state(at(noDeadline, PAST)), "grandfathered");
+});
+
+test("6.57.0: the deadline's own alert counts only third-party listings", () => {
+  // A deadline that passed with no cutover marker on main alerts (BOT-72). A first-party listing is nobody's to warn.
+  const open = (repo) => estate({ deadline: DEADLINE, cutover: null, firstParty: FIRST_PARTY, repo });
+  assert.equal(at(open("stranger/x"), PAST).alert?.kind, DEADLINE_ALERT);
+  assert.equal(at(open("mihailinl/AstraPlugins"), PAST).alert, null);
+});
+
+test("6.57.0: the first-party set is read from the tree being read, not from this checkout", () => {
+  // The same listing, the same date: the tree that carries the set spares it, the one that does not does not.
+  const withSet = ours({ repo: "mihailinl/AstraPlugins" });
+  const without = estate({ deadline: DEADLINE, cutover: CUTOVER, repo: "mihailinl/AstraPlugins" });
+  assert.equal(at(withSet, PAST).state, "grandfathered");
+  assert.equal(at(without, PAST).state, "frozen");
+  // A caller walking the catalogue hands the set in once; it is that set, not a re-read, that decides.
+  const emptied = listingStateAt(withSet, "alpha", { now: PAST, schemaRoot: REPO_ROOT, firstParty: { ids: new Set(), logins: new Map(), problems: [] } });
+  assert.equal(emptied.state, "frozen");
+});
+
+test("6.57.0: the first_party member is required and is a boolean", () => {
+  const tree = readListingTree(ours({ repo: "mihailinl/AstraPlugins" }), "alpha", { now: PAST });
+  assert.equal(tree.first_party, true);
+  assert.throws(() => listingState({ ...tree, first_party: "yes" }), /first_party/);
+  assert.throws(() => listingState({ ...tree, first_party: undefined }), /first_party/);
+});
+
+test("6.57.0: isFirstPartyLogin and isFirstPartyRepo are the one reading of the set's login pairing", () => {
+  const set = firstPartyFrom(FIRST_PARTY);
+  assert.deepEqual(set.problems, []);
+  assert.equal(isFirstPartyLogin("kNlCe", set), true);
+  assert.equal(isFirstPartyLogin("knice", set), false);
+  assert.equal(isFirstPartyLogin("", set), false);
+  assert.equal(isFirstPartyLogin(193032699, set), false, "an id is not a login");
+  assert.equal(isFirstPartyLogin("mihailinl", null), false);
+  assert.equal(isFirstPartyLogin("mihailinl", { logins: new Map() }), false);
+  assert.equal(isFirstPartyRepo("mihailinl/x", set), true);
+  assert.equal(isFirstPartyRepo("mihailinl/x/y", set), false);
+  assert.equal(isFirstPartyRepo(null, set), false);
 });
 
 // ── the floor ───────────────────────────────────────────────────────────────
