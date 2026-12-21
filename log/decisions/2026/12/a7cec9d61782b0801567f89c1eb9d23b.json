@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:7427f9a9cde226abd937974dfeb7655df03fe2a29847b5800954724168894785"
+  ],
+  "commit": "f7b1bb8e47712a044e1284f6ffecf309b6d96932",
+  "decided_at": "2026-12-21T04:13:27Z",
+  "decision_id": "a7cec9d61782b0801567f89c1eb9d23b",
+  "fingerprint": "4551ec1e514154c8",
+  "plugin_id": "screen-translator",
+  "reasons": [
+    "P_PUBLISHED"
+  ],
+  "repo": "FluffyTaill/astra-screen-translator",
+  "repository_id": "1435070020",
+  "repository_owner_id": "195410205",
+  "run": "50726070142/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "5c7967be-5c67-4fde-96f7-a34cf0073218",
+  "tag": "v0.2.7",
+  "trigger": "ci",
+  "version": "0.2.7"
+}

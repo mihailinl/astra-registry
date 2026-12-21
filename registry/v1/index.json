@@ -2499,7 +2499,7 @@
 "ui_contributions"
 ],
 "description":"Free AI for Astra and photo generation.",
-"download_url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.32/dwertyfa-prime-ai-0.2.32-noarch.astraplugin",
+"download_url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.33/dwertyfa-prime-ai-0.2.33-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -2513,9 +2513,9 @@
 "name":"PrimeAI",
 "owner_id":332264680,
 "platform_downloads":{
-"linux-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.32/dwertyfa-prime-ai-0.2.32-noarch.astraplugin",
-"noarch":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.32/dwertyfa-prime-ai-0.2.32-noarch.astraplugin",
-"windows-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.32/dwertyfa-prime-ai-0.2.32-noarch.astraplugin"
+"linux-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.33/dwertyfa-prime-ai-0.2.33-noarch.astraplugin",
+"noarch":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.33/dwertyfa-prime-ai-0.2.33-noarch.astraplugin",
+"windows-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.33/dwertyfa-prime-ai-0.2.33-noarch.astraplugin"
 },
 "readme":"# PrimeAI for Astra\n\nPrimeAI gives Astra access to AI chat, web search, and image and video generation through a single plugin.\n\n## Features\n\n- **AI chat (`ai_provider`)** — text models with automatic routing or manual model selection and native vision support (`AiMessage.images` + `acceptsImages`).\n- **Image generation (`image_provider`)** — serves Astra's built-in `generate_image` tool directly with PNG/JPEG/WEBP bytes and model selection.\n- **Web search (`primeai_web_search`)** — search tool for current information.\n- **Video generation (`primeai_generate_video`)** — video generation tool returning temporary links.\n\n## Settings\n\nThe PrimeAI plugin page lets you sign in with Google, pick chat/image/video models, toggle strict model mode and concise responses, and test server/model availability.\n\nTo point the plugin to a custom deployment, create `deployment.json` in the plugin directory:\n\n```json\n{\n  \"serverUrl\": \"https://<host>/\",\n  \"pluginToken\": \"\"\n}\n```\n\n## Build\n\n```sh\nbun install\nbun run typecheck\nbun run build\nbun run bundle\n```\n\nOutput: `dwertyfa-prime-ai-<version>-noarch.astraplugin`.\n",
 "readme_file":{
@@ -2524,6 +2524,44 @@
 "size":1121
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"dwertyfa-prime-ai-0.2.33-noarch.astraplugin",
+"sha256":"fcdcc6290e94addcc661dfa0d3f9c176a2845fbe307614e5032c2718fbfe9190",
+"size":336430,
+"url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.33/dwertyfa-prime-ai-0.2.33-noarch.astraplugin"
+}
+},
+"capabilities":[
+"ai_provider",
+"image_provider",
+"tools",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"push_to_ui":{
+"reason":"Opens the PrimeAI subscription page in Astra automatically when usage limits are exhausted"
+},
+"read_user_identity":{
+"reason":"Counts generation limits using Astra's per-plugin anonymous identity instead of device identifiers"
+},
+"request_settings_change":{
+"reason":"Switches Astra's chat and image providers to PrimeAI after your confirmation"
+}
+},
+"protocol":1,
+"published_at":"2026-12-21T03:37:54Z",
+"release":{
+"commit":"32179c25b2f46c414e0c3ea0d2e1940a532a36d7",
+"kind":"github_release",
+"repo":"SpherePrime/PrimeAi",
+"tag":"v0.2.33"
+},
+"review":"unreviewed",
+"version":"0.2.33"
+},
 {
 "artifacts":{
 "noarch":{
@@ -3350,8 +3388,8 @@
 "repo":"SpherePrime/PrimeAi"
 },
 "stars":0,
-"updated_at":"2026-12-21T03:08:48Z",
-"version":"0.2.32"
+"updated_at":"2026-12-21T03:37:54Z",
+"version":"0.2.33"
 },
 {
 "added_at":"2026-10-25",
@@ -5576,7 +5614,7 @@
 "ui_contributions"
 ],
 "description":"Translate on-screen text and live speech: select a region with a hotkey, run live subtitles for games and videos, or translate what the PC plays — videos, streams, calls. Text and speech are…",
-"download_url":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.6/screen-translator-0.2.6-noarch.astraplugin",
+"download_url":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.7/screen-translator-0.2.7-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -5590,9 +5628,9 @@
 "name":"Screen & Sound Translator",
 "owner_id":195410205,
 "platform_downloads":{
-"linux-x64":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.6/screen-translator-0.2.6-noarch.astraplugin",
-"noarch":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.6/screen-translator-0.2.6-noarch.astraplugin",
-"windows-x64":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.6/screen-translator-0.2.6-noarch.astraplugin"
+"linux-x64":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.7/screen-translator-0.2.7-noarch.astraplugin",
+"noarch":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.7/screen-translator-0.2.7-noarch.astraplugin",
+"windows-x64":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.7/screen-translator-0.2.7-noarch.astraplugin"
 },
 "readme":"# Перевод экрана и звука — плагин для Astra\n\nПереводит любой текст на экране: выдели область горячей клавишей — перевод появится рядом. Или включи\nживые субтитры для диалогов в играх и видео. А **субтитры звука** переводят речь, которая звучит на\nкомпьютере: видео без субтитров, стрим, голос в игре, созвон. Текст и речь распознаются прямо на твоём\nкомпьютере; в переводчик уходит только распознанный текст.\n\nРаньше плагин назывался «Перевод с экрана» — это тот же плагин, настройки и история сохраняются.\n\n## Установка\n\n1. Скачай `screen-translator-*.astraplugin` из [последнего релиза](../../releases/latest).\n2. Astra → **Мастерская** → **Разработка** → **Импорт плагина** → **Выбрать файл…** → выбери файл → **Установить**.\n3. Страница плагина — вкладка **Перевод экрана и звука** в верхнем меню Astra.\n\nНужна Windows 10 (2004) или 11.\n\n## Как пользоваться\n\n| Клавиши (по умолчанию) | Что делает |\n|---|---|\n| `Ctrl+Alt+T` | Экран замирает — выдели мышкой текст. Перевод появится под ним, с кнопками «копировать», «озвучить», «закрыть». |\n| `Ctrl+Alt+Y` | Субтитры: выдели один раз область, где появляется текст. Каждая фраза переводится сразу, последние стоят друг под другом. Нажми ещё раз — выключить. |\n| `Ctrl+Alt+W` | Перевести всё активное окно. |\n| `Ctrl+Alt+D` | Слово под курсором: наведи мышь на слово — карточка с переводом, транскрипцией и значениями по частям речи. |\n| `Ctrl+Alt+O` | Активное окно, перевод поверх самого текста. Клик по переводу его убирает. |\n| `Ctrl+Alt+V` | Прочитать картинкой: рукописный и рисованный текст, мангу читает ИИ. |\n| `Ctrl+Alt+E` | Перевести то, что пишешь: текст в поле заменяется переводом, отправляешь сам. |\n| `Ctrl+Alt+R` | Повторить последнюю область: то же место ещё раз, без выделения. |\n| `Ctrl+Alt+Q` | Объяснить перевод: шутку, сленг, отсылку. Нужен ИИ. |\n| `Ctrl+Alt+S` | Озвучить последний перевод голосом Astra; ещё раз — остановить. |\n| `Ctrl+Alt+H` | Субтитры звука: перевод речи, которая звучит на ПК. Нажми ещё раз — выключить. |\n\nГолосом: «переведи, что на экране», «переведи вот это», «включи субтитры», «переводи, что говорят».\n\nОкно субтитров можно перетащить мышкой — место запомнится. Или выбери на странице плагина: поверх\nвыбранной области (перекрывает оригинальные субтитры), под ней, над ней, внизу экрана.\n\n## Субтитры звука\n\nПлагин слушает то, что играет на компьютере (или микрофон), режет речь на фразы по паузам, распознаёт\nеё локально моделью [Whisper](https://github.com/SYSTRAN/faster-whisper) и переводит тем же\nпереводчиком, что и текст. Фраза появляется примерно через полторы секунды после паузы, длинная видна\nчерновиком по ходу речи. Если речь уже на твоём языке, это просто субтитры.\n\n**Что нужно компьютеру.** Страница плагина проверяет всё сама и показывает, чего не хватает.\n\n| Что | Зачем | Если нет |\n|---|---|---|\n| Windows 10 или 11 | захват звука | — |\n| **Python 3.9 или новее** | на нём работает распознавание | скачай с [python.org](https://www.python.org/downloads/windows/), при установке отметь **Add python.exe to PATH** |\n| Место на диске: от 0,5 до 2 ГБ | библиотеки (~300 МБ) и модель | зависит от модели, см. ниже |\n| Интернет — один раз | скачать библиотеки и модель | потом распознавание работает без интернета |\n\n**Модели** — выбираются на странице плагина:\n\n| Модель | Размер | Компьютер | Для чего |\n|---|---|---|---|\n| Быстрая | 145 МБ | от 2 ядер, 2 ГБ памяти | слабые ПК и ноутбуки; в шумных сценах путает слова |\n| Точная | 480 МБ | от 4 ядер, 4 ГБ памяти | хороший выбор для большинства |\n| Максимальная | 1,5 ГБ | от 8 ядер, 8 ГБ памяти | мощные ПК; на слабом не успевает за речью |\n\n**Установка.** Страница плагина → **Субтитры звука** → **Установить**. Плагин сам создаст свою папку\nPython и скачает две библиотеки (faster-whisper и soundcard) и модель с huggingface.co. Если связь\nоборвётся, повторное нажатие продолжит с того же места. Если huggingface.co у тебя не открывается,\nнужен VPN на время скачивания. Всё лежит в `%APPDATA%\\astra\\screen-translator\\hear` — чтобы удалить,\nзакрой Astra и удали эту папку.\n\nСубтитры с экрана и субтитры звука делят одно окно, поэтому одновременно работает один режим.\n\n### Озвучка перевода\n\nСубтитры звука можно ещё и **озвучивать**, как закадровый перевод: страница плагина → **Субтитры звука** →\n**Озвучивать субтитры звука**. Пока звучит голос, браузер и плееры становятся тише (громкость\nпрограмм в Windows), потом звук возвращается. Если перевод не успевает за речью, плагин пропускает\nстарые фразы, чтобы не отставать.\n\nГолос выбирается в списке, у каждого есть кнопка **Прослушать**:\n\n| Голос | Что нужно |\n|---|---|\n| **Голос Astra** — тот, что выбран в Astra → Настройки → Голос | команда Astra «Перевод: озвучка»: кнопка на странице, потом перезапуск Astra |\n| **Silero** (Айдар, Евгений, Бая, Ксения, Ксения 2) — лучший русский голос на этом ПК | Python 3.9+; PyTorch (~200 МБ) и голоса (145 МБ) скачаются кнопкой. С плагином Clear Voice уже всё есть |\n| **Голоса Windows** языка перевода | ничего; другие голоса ставятся в разделе «Озвучка» → «Голос оригинала» |\n\nОзвучка отстаёт от речи на 2–3 секунды: фразу нужно дослушать, распознать и перевести.\n\n### Видео YouTube с озвучкой\n\nСтраница плагина → **Видео с озвучкой** → вставь ссылку → **Открыть с озвучкой**. Видео откроется в\nотдельном окне (официальный плеер YouTube). Нажми в окне **«▶ Смотреть с озвучкой»** — дальше всё само:\nфраза дослушана → видео на паузе → звучит перевод → видео идёт дальше ровно с конца фразы. Голос не\nнаговаривает поверх следующей реплики и не отстаёт; цена — короткие остановки после каждой фразы.\n\n- Видео не скачивается: играет плеер YouTube, плагин слушает звук и управляет паузой.\n- Своя пауза и перемотка работают как обычно. Нажал «играть» во время перевода — голос замолчит.\n- Некоторые авторы запрещают показывать видео вне YouTube. Такие открой на YouTube и включи субтитры\n  звука с озвучкой — будет без пауз.\n- Нужно всё то же, что для субтитров звука, и Microsoft Edge (есть в каждой Windows 10 и 11); без него\n  видео откроется в браузере по умолчанию.\n\n## Новое в 0.2.4\n\n- **Субтитры звука** (`Ctrl+Alt+H`): перевод речи, которая звучит на ПК. См. раздел выше.\n- **Озвучка перевода**: голос Astra, Silero или Windows на выбор, остальной звук на это время тише.\n- **Видео YouTube с озвучкой**: по ссылке, с умной паузой на время перевода.\n- Плагин переименован в «Перевод экрана и звука».\n\n## Новое в 0.2.3\n\n- **Перевод через ИИ.** Видит прошлые реплики, поэтому держит род, имена и тон. Программа на этом ПК без ключа (Ollama, LM Studio,\n  KoboldCpp, llama.cpp, Jan, vLLM, свой адрес) или облако по ключу (Gemini, OpenRouter, Groq, Mistral, OpenAI, Claude). Ключ хранит сама Astra.\n- **Запасной переводчик.** Выбранный не ответил, и плагин сам берёт следующий: DeepL (если есть ключ), Google, MyMemory.\n- **Профили игр.** Своя область субтитров, языки, словарь. Область двигается вместе с окном, субтитры могут включаться сами.\n- **История** с поиском и сохранением в файл и **слова**: те, что смотрел под курсором, возвращаются на повторение всё реже.\n- **Кнопки под переводом:** «Озвучить» голосом Astra, «Оригинал» голосом Windows на языке фразы, «Объяснить» через ИИ.\n- **Файлы субтитров:** .srt, .vtt, .ass и .ssa переводятся целиком, время и оформление остаются.\n- **Вид окон:** цвета, непрозрачность и шрифт.\n- **Виджет** на главном экране Astra: субтитры одной кнопкой, последняя фраза. Нужна Astra 0.2.7.\n- **Новая страница:** наверху главное, остальное плитками. Иконки: [Phosphor Icons](https://phosphoricons.com), лицензия MIT.\n\n## Настройки\n\nНа странице плагина:\n\n- **Горячие клавиши** — любые: нажми «Изменить» и зажми одну клавишу или до четырёх сразу (`F`, `A+S+D`, `Ctrl+Mouse4`), можно боковые\n  кнопки мыши. Обычные буквы и мышь плагин не перехватывает: нажатие доходит и до игры. Следит он только за выбранными клавишами.\n- **Язык текста на экране** — «Автоматически»: каждая строка читается всеми языками, что есть в\n  Windows, и берётся самое похожее на слова. Поэтому английские субтитры рядом с русской подсказкой\n  браузера читаются правильно, а мусор из картинки видео отбрасывается.\n- **Улучшать картинку для игровых шрифтов** — кроме снимка как есть, читаются его контрастная и чёрно-белая\n  копии: бледный, мелкий и обведённый текст, который Windows иначе не видит.\n- **Переводить на** — русский, английский, украинский и другие.\n- **Переводчик** — Google (бесплатно, без ключа), DeepL (нужен бесплатный ключ с deepl.com/pro-api) или ИИ.\n- **Как показывать** — размер шрифта, когда скрывать перевод, как часто читать субтитры и сколько\n  последних фраз показывать, показывать ли оригинал, копировать ли перевод в буфер.\n- **Кнопка «Озвучить»** есть у каждого перевода: на карточке, под переводом поверх текста, в истории; в субтитрах нажми на фразу.\n- **Astra читает перевод вслух** — переведённая область озвучивается голосом Astra целиком, частями\n  по предложениям. Плагин создаёт для этого команду Astra (кнопка на странице), она заработает после\n  перезапуска Astra.\n\n## Свой словарь\n\nКак переводить имена и термины: «Stamina → Выносливость», «HP → ОЗ», «Geralt → (пусто)» — пустой перевод\nоставляет слово как в оригинале. Термины заменяются целыми словами без учёта регистра, длинные раньше\nкоротких («Iron Sword» раньше «Sword»). Работает с Google и DeepL, во всех режимах.\n\n## Нет нужного языка?\n\nWindows распознаёт языки, которые у неё установлены. На странице плагина в разделе **Языки распознавания**\nвыбери язык (японский, китайский, корейский и другие) и нажми **Установить** — Windows попросит\nразрешение администратора, пакет скачается с серверов Microsoft. Вручную то же самое:\n\n```powershell\nAdd-WindowsCapability -Online -Name \"Language.OCR~~~ja-JP~0.0.1.0\"\n```\n\n## Что нужно знать\n\n---\n\n*This README was truncated. [Read the rest on GitHub](https://github.com/FluffyTaill/astra-screen-translator).*\n",
 "readme_file":{
@@ -5601,6 +5639,37 @@
 "size":16269
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"screen-translator-0.2.7-noarch.astraplugin",
+"sha256":"7427f9a9cde226abd937974dfeb7655df03fe2a29847b5800954724168894785",
+"size":346952,
+"url":"https://github.com/FluffyTaill/astra-screen-translator/releases/download/v0.2.7/screen-translator-0.2.7-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"triggers",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"fire_trigger":{
+"reason":"Lets Astra read a translation aloud through the Astra command the plugin page creates, when you turn that on."
+}
+},
+"protocol":1,
+"published_at":"2026-12-19T18:49:52Z",
+"release":{
+"commit":"f7b1bb8e47712a044e1284f6ffecf309b6d96932",
+"kind":"github_release",
+"repo":"FluffyTaill/astra-screen-translator",
+"tag":"v0.2.7"
+},
+"review":"unreviewed",
+"version":"0.2.7"
+},
 {
 "artifacts":{
 "noarch":{
@@ -5822,8 +5891,8 @@
 "repo":"FluffyTaill/astra-screen-translator"
 },
 "stars":0,
-"updated_at":"2026-12-19T18:28:34Z",
-"version":"0.2.6"
+"updated_at":"2026-12-19T18:49:52Z",
+"version":"0.2.7"
 },
 {
 "added_at":"2026-10-25",
@@ -7891,6 +7960,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":209
+"serial":210
 }
 }
