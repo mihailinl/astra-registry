@@ -2551,6 +2551,54 @@ test("BOT-74: a version listed with identical digests is reported `published`, n
   assert.equal(plan.decision_id, "c".repeat(32));
 });
 
+// ── R5 (contract 7.0.0): hygiene refusals are warnings that still publish ──
+//
+// The check job reports each at level `warn` (bot/lib/locales.mjs's
+// `HYGIENE`, names.mjs's `trademarkLevel`, the probe's capability retry,
+// verify's reserved-platform skip, `judgeVersion`'s `repeatIsNoOp`), and the
+// service path publishes beside them. Watched failing: with any of them at
+// `error` in the facts, the plan is `refused`.
+const HYGIENE_WARNINGS = [
+  "E_LISTING_NOT_ENGLISH", "E_LOCALE_NO_ENGLISH", "E_LOCALE_KEY_MISSING", "E_LOCALE_KEY_EXTRA",
+  "E_LOCALE_UNKNOWN_CODE", "E_LISTING_TEXT_MISMATCH", "E_LOCALE_CARD_TOO_LONG", "E_LOCALE_BUNDLE_MISMATCH",
+  "E_TRADEMARK", "E_CAPABILITY_UNKNOWN", "E_PLATFORM_UNSUPPORTED",
+];
+test("R5: each hygiene finding at level `warn` publishes, and its code is not on the record", () => {
+  for (const code of HYGIENE_WARNINGS) {
+    const plan = decideWith({
+      facts: facts({ findings: [{ code: "E_DERIVED_LISTING_INVALID", level: "pass" }, { code, level: "warn" }] }),
+      git: git({ existing: existing(), records: [baseline()] }),
+    });
+    assert.equal(plan.state, "published", `${code}: ${plan.kind} ${plan.state ?? ""} ${JSON.stringify(codes(plan))}`);
+    assert.ok(!codes(plan).includes(code), `${code} reached the record`);
+    // The positive control: the same code as an error still refuses.
+    const refused = decideWith({ facts: facts({ findings: [{ code, level: "error" }] }), git: git({ existing: existing(), records: [baseline()] }) });
+    assert.equal(refused.state, "refused", `${code} as an error`);
+  }
+});
+
+// A listed version submitted again with other bytes: until R5 a refusal, now
+// BOT-74's answer — a no-op naming the listed record, nothing written over it.
+// Watched failing: with step 4a removed from `decideSubmission`, the plan
+// publishes and overwrites the listed version.
+test("R5: a listed version again with other bytes is a no-op naming the listed record, never a write", () => {
+  const listed = existing({ versions: ["0.1.0"] });
+  listed.versions.push({ doc: versionDoc(P.version) }); // digest d…, not this run's
+  const rec = { plugin_id: P.id, version: P.version, state: "published", decision_id: "c".repeat(32), decided_at: "2026-09-25T00:00:00Z" };
+  const plan = decideWith({
+    facts: facts({ findings: [{ code: "E_DERIVED_LISTING_INVALID", level: "pass" }, { code: "E_VERSION_NOT_NEW", level: "warn" }] }),
+    git: git({ existing: listed, records: [baseline(), rec] }),
+  });
+  assert.equal(plan.kind, "reported", `${plan.kind} ${plan.state ?? ""}`);
+  assert.equal(plan.state, "published");
+  assert.equal(plan.decision_id, "c".repeat(32));
+  assert.equal(plan.listing ?? null, null, "a no-op carries a listing to write");
+  assert.match(plan.reasons[0].message, /changes nothing/);
+  // An older version (or one removed from main) is still an error, and refused.
+  const older = decideWith({ facts: facts({ findings: [{ code: "E_VERSION_NOT_NEW", level: "error" }] }), git: git({ existing: listed, records: [baseline(), rec] }) });
+  assert.equal(older.state, "refused");
+});
+
 test("FLOW-72: a wait from the checks writes no record", () => {
   const plan = decideWith({ facts: facts({ findings: [{ code: "E_PROBE_UNAVAILABLE", level: "error" }] }) });
   assert.equal(plan.kind, "wait");

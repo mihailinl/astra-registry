@@ -45,7 +45,7 @@ import path from "node:path";
 import { runValidation } from "../tools/validate.mjs";
 import { loadSources, loadPolicy, REPO_ROOT } from "../tools/lib/sources.mjs";
 import { parseSemver } from "../tools/lib/semver.mjs";
-import { SUPPORTED_KEYS } from "../tools/lib/platform.mjs";
+import { RESERVED_KEYS, SUPPORTED_KEYS } from "../tools/lib/platform.mjs";
 import { TAG_PATTERN } from "../tools/lib/tags.mjs";
 import { ijsonProblems } from "../tools/lib/canonical.mjs";
 
@@ -400,8 +400,9 @@ export async function ingest(opts, deps = {}) {
 
     const key = inspected.platformKey;
     if (!SUPPORTED_KEYS.includes(key)) {
-      f.error("E_PLATFORM_UNSUPPORTED", where,
-        `the bundle targets ${key}, and Astra ships a daemon for ${SUPPORTED_KEYS.join(", ")} only`);
+      // A warning since step R5: the bundle is left out, the rest publish.
+      f.warn("E_PLATFORM_UNSUPPORTED", where,
+        `the bundle targets ${key}, and Astra ships a daemon for ${SUPPORTED_KEYS.join(", ")} only; it is left out of the listing`);
       continue;
     }
     if (artifacts[key]) {
@@ -467,11 +468,13 @@ export async function ingest(opts, deps = {}) {
     // platform: a Windows build whose ru.json says something the Linux build's
     // does not is a store card that describes the software half the users are
     // running. No extra download — these bytes are already in hand.
+    // A warning since step R5 (contract 7.0.0): the card is drawn from the
+    // first bundle, and translation parity across platforms guards no one.
     if (localeSignature(b.files, policy.limits) !== firstSignature) {
-      f.error("E_LOCALE_BUNDLE_MISMATCH", b.where,
+      f.warn("E_LOCALE_BUNDLE_MISMATCH", b.where,
         `this bundle's locale files disagree with ${first.where}'s — a different set of languages, ` +
         "or different `listing.name`/`listing.description` in one of them. The store card is " +
-        "derived from one bundle and every platform installs its own, so the two would describe " +
+        "derived from one bundle and every platform installs its own, so the two describe " +
         "different plugins. Build every platform from the same tree.");
     }
   }
@@ -666,8 +669,16 @@ export async function ingest(opts, deps = {}) {
  * taken or older version, and for the same bytes again — which the decide job
  * answers `published` from BOT-74 before it reads a single finding, so the
  * author never sees that one as a refusal.
+ *
+ * `repeatIsNoOp` (the service path, step R5 of contract 7.0.0): a version
+ * `main` lists that is taken — published with other bytes, or a staging,
+ * yanked or reviewed entry — is a WARNING, and `bot/lib/service-decide.mjs`
+ * answers it as a no-op naming the listed version's record: nothing is
+ * written over the listed version and nothing is refused. A version older
+ * than one listed, or one published and since removed from `main`, is still
+ * refused: there is no listed record for a no-op to name.
  */
-function judgeVersion(f, { facts, artifacts, existing, signed }) {
+function judgeVersion(f, { facts, artifacts, existing, signed, repeatIsNoOp = false }) {
   const standing = versionStanding({
     id: facts.id,
     version: facts.version,
@@ -677,7 +688,9 @@ function judgeVersion(f, { facts, artifacts, existing, signed }) {
   });
   if (standing.verdict === "new") return;
   if (standing.verdict === "replace") f.pass("E_VERSION_NOT_NEW", "version", standing.message);
-  else f.error("E_VERSION_NOT_NEW", "version", standing.message);
+  else if (repeatIsNoOp && standing.verdict === "taken" && standing.onMain) {
+    f.warn("E_VERSION_NOT_NEW", "version", `${standing.message} This release changes nothing: the listed version stands.`);
+  } else f.error("E_VERSION_NOT_NEW", "version", standing.message);
 }
 
 /**
@@ -1138,9 +1151,24 @@ export async function verifyFacts(opts, deps = {}) {
   // not part of the release: refused as a bundle that is not there yet,
   // E_NO_BUNDLE_ASSETS, a pre-release refusal (FLOW-4(b)) — not as a HEAD
   // that 404s, E_ASSET_HEAD_FAILED, which holds the tag for good.
-  const bundles = (release.assets ?? []).filter((a) => typeof a?.name === "string" && a.name.endsWith(".astraplugin") &&
+  const uploaded = (release.assets ?? []).filter((a) => typeof a?.name === "string" && a.name.endsWith(".astraplugin") &&
     (a.state === undefined || a.state === "uploaded"));
-  if (bundles.length === 0) return refuse("E_NO_BUNDLE_ASSETS", "release", `${lease.repo}@${lease.tag} carries no uploaded .astraplugin asset`);
+  // A bundle for a host Astra ships no daemon for (`RESERVED_KEYS`: Intel Mac,
+  // arm64 Linux and Windows) is left out with a warning since step R5
+  // (contract 7.0.0); the other platforms publish. The catalogue cannot carry
+  // one — the key is reserved in the client's wire — so leaving it out is the
+  // only way to publish the rest. It is never downloaded.
+  const bundles = [];
+  for (const a of uploaded) {
+    const reserved = RESERVED_KEYS.find((k) => a.name.endsWith(`-${k}.astraplugin`));
+    if (reserved) {
+      findings.push({ level: "warn", code: "E_PLATFORM_UNSUPPORTED", where: assetNameTooLong(a.name) ? clippedName(a.name) : a.name,
+        message: `Astra ships no daemon for ${reserved}; this bundle is left out and the release's other platforms are listed` });
+    } else {
+      bundles.push(a);
+    }
+  }
+  if (bundles.length === 0) return refuse("E_NO_BUNDLE_ASSETS", "release", `${lease.repo}@${lease.tag} carries no uploaded .astraplugin asset Astra can install`);
   // Every name, before any asset is fetched: this job refuses a release whole
   // at its first refusal, so a name no release can carry is decided before a
   // byte of any bundle beside it reaches the disk.
@@ -1485,7 +1513,7 @@ export async function checkFacts(opts, deps = {}) {
   for (const b of perBundle.slice(1)) {
     if (b.facts.id !== first.facts.id) f.error("E_MANIFEST_ID_MISMATCH", b.where, "the bundles name two plugins");
     if (b.facts.version !== first.facts.version) f.error("E_VERSION_INCONSISTENT", b.where, "the bundles name two versions");
-    if (localeSignature(b.files, policy.limits) !== firstSignature) f.error("E_LOCALE_BUNDLE_MISMATCH", b.where, "the bundles' locale files disagree");
+    if (localeSignature(b.files, policy.limits) !== firstSignature) f.warn("E_LOCALE_BUNDLE_MISMATCH", b.where, "the bundles' locale files disagree; the card is drawn from the first");
   }
   if (f.errors.length) return write(null);
 
@@ -1499,7 +1527,7 @@ export async function checkFacts(opts, deps = {}) {
   const repo = typeof v.repo === "string" ? v.repo : null;
   const repoOwner = repo ? repo.split("/")[0] : "";
   f.absorb(checkNames({ id: facts.id, name: facts.name, repoOwner }, catalogue, { flagDistance: policy.limits.typosquat_flag_distance, trademarks }), "names");
-  if (existing) judgeVersion(f, { facts, artifacts, existing, signed: (deps.signedHistory ?? readSignedHistory)(root) });
+  if (existing) judgeVersion(f, { facts, artifacts, existing, signed: (deps.signedHistory ?? readSignedHistory)(root), repeatIsNoOp: true });
   for (const b of perBundle) {
     f.absorb(scanHostRpcs(b.files, { capabilities: b.facts.capabilities, permissions: b.manifest.permissions }), b.where);
   }

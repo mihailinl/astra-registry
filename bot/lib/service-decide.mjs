@@ -928,6 +928,26 @@ export function decideSubmission(input) {
     });
   }
 
+  // 4a ── step R5 (contract 7.0.0): a listed version again, with other bytes.
+  // The check job says so with `E_VERSION_NOT_NEW` at level `warn` (only for a
+  // version `main` lists, `judgeVersion`'s `repeatIsNoOp`); the answer is
+  // BOT-74's, a no-op naming the listed version's record, and nothing is
+  // written over it. Until R5 this was a refusal.
+  const repeated = (input.facts?.findings ?? []).some((f) => f.code === "E_VERSION_NOT_NEW" && f.level === "warn");
+  if (repeated) {
+    const why =
+      `${verified.version} is listed already with other bytes, and a listed version never changes; this release ` +
+      "changes nothing (E_VERSION_NOT_NEW, a warning since contract 7.0.0). Bump the version to publish it" +
+      (listedRecord?.decision_id ? ` (${listedRecord.decision_id})` : "");
+    return plan("reported", {
+      state: "published",
+      decision_id: listedRecord?.decision_id ?? null,
+      reasons: [reasonOf("P_PUBLISHED", { message: why })],
+      derived: derivedFacts,
+      why,
+    });
+  }
+
   // 5 ── the binding line, and what `ask` said about it ────────────────────
   const binding = verified.binding;
   if (binding.outcome === "wait") {

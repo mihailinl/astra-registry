@@ -2158,7 +2158,10 @@ export function checkLocaleCorpusCoverage(ctx) {
     return;
   }
 
-  const codes = new Set([...text.matchAll(/add\("error",\s*"([A-Z][A-Z0-9_]+)"/g)].map((m) => m[1]));
+  // `HYGIENE` is the level of the rules step R5 (contract 7.0.0) turned into
+  // warnings: still rules on locale text, still with a corpus witness, so
+  // still enumerated here.
+  const codes = new Set([...text.matchAll(/add\((?:"error"|HYGIENE),\s*"([A-Z][A-Z0-9_]+)"/g)].map((m) => m[1]));
 
   // The floor, BEFORE any comparison. Eleven today; a number rather than a
   // range because this set grows by somebody adding a rule, and a rule added

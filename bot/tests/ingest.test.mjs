@@ -203,6 +203,17 @@ async function run({
 
 const codes = (r) => r.findings.map((i) => i.code);
 const errorCodes = (r) => r.findings.filter((i) => i.level === "error").map((i) => i.code);
+/**
+ * Step R5 (contract 7.0.0): a hygiene rule is a warning that still publishes.
+ * The code is reported at level `warn`, and nothing it says blocks. Watched
+ * failing for each caller: with that rule's level put back to `error`.
+ */
+function assertWarnedWith(r, code) {
+  assert(r.findings.some((i) => i.code === code && i.level === "warn"),
+    `expected ${code} as a warning; got ${JSON.stringify(r.findings.map((i) => `${i.level}:${i.code}`))}`);
+  assert(!errorCodes(r).includes(code), `${code} still refuses: ${JSON.stringify(errorCodes(r))}`);
+  assert(!r.blocked || errorCodes(r).length > 0, "blocked with no error at all");
+}
 function assertBlockedWith(r, code) {
   assert(r.blocked, `expected a block; got ${JSON.stringify(r.findings.map((i) => `${i.level}:${i.code}`))}`);
   assert(errorCodes(r).includes(code),
@@ -1314,8 +1325,17 @@ await test("the trademark table catches spot1fy as well as sp0tify", () => {
   assert(byId.some((i) => i.code === "E_TRADEMARK"), JSON.stringify(byId));
 });
 
-await test("E_TRADEMARK — a plugin named for somebody else's service", async () => {
+await test("R5 warns: E_TRADEMARK — a plugin named for somebody else's service", async () => {
   const r = await run({ assets: [conformingAsset({ id: "spotify-tools", name: "Spotify Tools" })] });
+  assertWarnedWith(r, "E_TRADEMARK");
+  assert(!r.blocked, JSON.stringify(errorCodes(r)));
+});
+
+// The one mark that stays a refusal: Astra's own (an `allow_repo_owners`
+// entry), the display-name half of the reserved `astra-` prefix. Watched
+// failing: with `trademarkLevel` answering `warn` for every mark, it lists.
+await test("R5: a stranger's card named for Astra itself is still refused E_TRADEMARK", async () => {
+  const r = await run({ assets: [conformingAsset({ name: "Astra Tools" })] });
   assertBlockedWith(r, "E_TRADEMARK");
 });
 
@@ -1372,9 +1392,9 @@ await test("E_METADATA_TOO_LONG — a display name past the card's width", async
   assertBlockedWith(r, "E_METADATA_TOO_LONG");
 });
 
-await test("E_CAPABILITY_UNKNOWN — the capability that drifted", async () => {
+await test("R5 warns: E_CAPABILITY_UNKNOWN — the capability that drifted", async () => {
   const r = await run({ assets: [conformingAsset({ capabilities: ["ui_panels"] })] });
-  assertBlockedWith(r, "E_CAPABILITY_UNKNOWN");
+  assertWarnedWith(r, "E_CAPABILITY_UNKNOWN");
   assert(r.findings.find((i) => i.code === "E_CAPABILITY_UNKNOWN").message.includes("ui_contributions"),
     "the daemon's crate names the correct spelling and the bot passes it through");
 });
@@ -1636,7 +1656,7 @@ await test("a bundle's Kazakh card reaches the listing, because Astra can be set
   assertEqual(r.derived.plugin.i18n.kk.summary, KK_CARD["listing.description"], "nor the summary");
 });
 
-await test("E_LOCALE_UNKNOWN_CODE — Kazakh's two near-misses are still refused, and `kk` is not", async () => {
+await test("R5 warns: E_LOCALE_UNKNOWN_CODE — Kazakh's two near-misses are still refused, and `kk` is not", async () => {
   // `kz` is Kazakhstan's country code and its domain, which makes it the
   // likeliest wrong name for this file; `kk-KZ` is what a translation tool
   // exports. Neither can reach a plugin — matching is exact string equality and
@@ -1652,10 +1672,10 @@ await test("E_LOCALE_UNKNOWN_CODE — Kazakh's two near-misses are still refused
       ],
     })],
   });
-  assertBlockedWith(r, "E_LOCALE_UNKNOWN_CODE");
+  assertWarnedWith(r, "E_LOCALE_UNKNOWN_CODE");
   const refused = r.findings.filter((i) => i.code === "E_LOCALE_UNKNOWN_CODE").map((i) => i.where).sort();
   assertEqual(JSON.stringify(refused), JSON.stringify(["locales/kk-KZ.json", "locales/kz.json"]),
-    "each near-miss must be refused by the file the author has to rename, and the real code must not be");
+    "each near-miss must be named by the file the author has to rename, and the real code must not be");
 });
 
 await test("a locale block is never half a block — the missing half comes from English", async () => {
@@ -1728,12 +1748,12 @@ await test("a block that says exactly what the English card says is not emitted"
     "a French block identical to the English card renders identically to no block, and costs every user its bytes");
 });
 
-await test("E_LOCALE_NO_ENGLISH — translations with nothing to fall back to", async () => {
+await test("R5 warns: E_LOCALE_NO_ENGLISH — translations with nothing to fall back to", async () => {
   const r = await run({ assets: [conformingAsset({ extraFiles: [locale("ru", RU_CARD)] })] });
-  assertBlockedWith(r, "E_LOCALE_NO_ENGLISH");
+  assertWarnedWith(r, "E_LOCALE_NO_ENGLISH");
 });
 
-await test("E_LOCALE_UNKNOWN_CODE — the region tag that exists nowhere in this system", async () => {
+await test("R5 warns: E_LOCALE_UNKNOWN_CODE — the region tag that exists nowhere in this system", async () => {
   // `zh-CN` is the spelling this project used in its own documentation tree for
   // months. Astra's Chinese is `zh`, matching is exact string equality, and a
   // file named anything else is packed, digested, signed, installed and read by
@@ -1741,7 +1761,7 @@ await test("E_LOCALE_UNKNOWN_CODE — the region tag that exists nowhere in this
   const r = await run({
     assets: [conformingAsset({ extraFiles: [locale("en", EN_CARD), locale("zh-CN", EN_CARD)] })],
   });
-  assertBlockedWith(r, "E_LOCALE_UNKNOWN_CODE");
+  assertWarnedWith(r, "E_LOCALE_UNKNOWN_CODE");
   assertEqual(r.findings.find((i) => i.code === "E_LOCALE_UNKNOWN_CODE").where, "locales/zh-CN.json",
     "the finding must name the file, not the stage");
 });
@@ -1758,20 +1778,20 @@ await test("E_LOCALE_MALFORMED — the nested shape the daemon drops whole, sile
   assertBlockedWith(r, "E_LOCALE_MALFORMED");
 });
 
-await test("E_LOCALE_KEY_MISSING and E_LOCALE_KEY_EXTRA — parity, in both directions", async () => {
+await test("R5 warns: E_LOCALE_KEY_MISSING and E_LOCALE_KEY_EXTRA — parity, in both directions", async () => {
   const missing = await run({
     assets: [conformingAsset({
       extraFiles: [locale("en", { ...EN_CARD, greeting: "Hello" }), locale("ru", RU_CARD)],
     })],
   });
-  assertBlockedWith(missing, "E_LOCALE_KEY_MISSING");
+  assertWarnedWith(missing, "E_LOCALE_KEY_MISSING");
 
   const extra = await run({
     assets: [conformingAsset({
       extraFiles: [locale("en", EN_CARD), locale("ru", { ...RU_CARD, extra: "Лишний" })],
     })],
   });
-  assertBlockedWith(extra, "E_LOCALE_KEY_EXTRA");
+  assertWarnedWith(extra, "E_LOCALE_KEY_EXTRA");
 });
 
 await test("parity is over plural FAMILIES, or it fires on a file the CLI itself wrote", async () => {
@@ -1794,13 +1814,13 @@ await test("parity is over plural FAMILIES, or it fires on a file the CLI itself
   assert(!r.blocked, `the four Russian plural rows were refused: ${JSON.stringify(errorCodes(r))}`);
 });
 
-await test("E_LISTING_TEXT_MISMATCH — the card and the manifest saying two things", async () => {
+await test("R5 warns: E_LISTING_TEXT_MISMATCH — the card and the manifest saying two things", async () => {
   const r = await run({
     assets: [conformingAsset({
       extraFiles: [locale("en", { ...EN_CARD, "listing.name": "Something Else" })],
     })],
   });
-  assertBlockedWith(r, "E_LISTING_TEXT_MISMATCH");
+  assertWarnedWith(r, "E_LISTING_TEXT_MISMATCH");
 });
 
 await test("W_LOCALE_NO_CARD_TEXT — a plugin that translates its interface and not its card", async () => {
@@ -1813,7 +1833,7 @@ await test("W_LOCALE_NO_CARD_TEXT — a plugin that translates its interface and
   assertEqual(r.derived.plugin.i18n, undefined, "nothing to put on a card is not something to put on a card");
 });
 
-await test("E_LISTING_NOT_ENGLISH — the failure this whole feature was filed from", async () => {
+await test("R5 warns: E_LISTING_NOT_ENGLISH — the failure this whole feature was filed from", async () => {
   // The live one, word for word: a listing published through the correct
   // zero-touch path, in Russian, because nothing in this system had ever asked
   // what language a listing was in.
@@ -1822,7 +1842,7 @@ await test("E_LISTING_NOT_ENGLISH — the failure this whole feature was filed f
       description: "Шахматы против локального бота или выбранной модели Astra с игровым чатом.",
     })],
   });
-  assertBlockedWith(r, "E_LISTING_NOT_ENGLISH");
+  assertWarnedWith(r, "E_LISTING_NOT_ENGLISH");
   const message = r.findings.find((i) => i.code === "E_LISTING_NOT_ENGLISH").message;
   assert(message.includes("SCRIPT check"),
     "a gate that overstates its reach is one people route around: the message has to say it cannot tell English from French");
@@ -1846,7 +1866,7 @@ await test("W_LISTING_NAME_NOT_LATIN — a product name is not prose, and is not
   assert(codes(r).includes("W_LISTING_NAME_NOT_LATIN"), JSON.stringify(codes(r)));
 });
 
-await test("E_TRADEMARK — an honest English card and an impersonating Russian one", async () => {
+await test("R5 warns: E_TRADEMARK — an honest English card and an impersonating Russian one", async () => {
   // The hole that mattered most. `checkNames` ran exactly once, on the English
   // name out of plugin.toml, so a bundle whose en.json said `Dice Roller` and
   // whose ru.json said `Telegram` would have put a card named Telegram in front
@@ -1861,7 +1881,7 @@ await test("E_TRADEMARK — an honest English card and an impersonating Russian 
     })],
     root: registryWith({}),
   });
-  assertBlockedWith(r, "E_TRADEMARK");
+  assertWarnedWith(r, "E_TRADEMARK");
   assertEqual(r.findings.find((i) => i.code === "E_TRADEMARK").where, "locales/ru.json",
     "the finding has to name the language, or the author reads the English name and sees nothing wrong");
 });
@@ -1999,7 +2019,7 @@ await test("…and a lock that matches today's English is not stale", async () =
   assertEqual(r.derived.plugin.i18n.ru.name, "Бросок костей", "a fresh translation must survive");
 });
 
-await test("E_LOCALE_CARD_TOO_LONG — a name past the card's width, in one language", async () => {
+await test("R5 warns: E_LOCALE_CARD_TOO_LONG — a name past the card's width, in one language", async () => {
   const r = await run({
     assets: [conformingAsset({
       extraFiles: [
@@ -2008,7 +2028,7 @@ await test("E_LOCALE_CARD_TOO_LONG — a name past the card's width, in one lang
       ],
     })],
   });
-  assertBlockedWith(r, "E_LOCALE_CARD_TOO_LONG");
+  assertWarnedWith(r, "E_LOCALE_CARD_TOO_LONG");
 });
 
 await test("E_LOCALE_TOO_LARGE — refused before the parse, not after it", async () => {
@@ -2025,7 +2045,7 @@ await test("E_LOCALE_TOO_LARGE — refused before the parse, not after it", asyn
   assertBlockedWith(r, "E_LOCALE_TOO_LARGE");
 });
 
-await test("E_LOCALE_BUNDLE_MISMATCH — one release, two platforms, two different cards", async () => {
+await test("R5 warns: E_LOCALE_BUNDLE_MISMATCH — one release, two platforms, two different cards", async () => {
   // `deriveListing` is handed the FIRST bundle's files, with a comment saying
   // the icon and the README are one picture across platforms. True for those.
   // False for locale files, which reach the installed plugin per platform.
@@ -2045,7 +2065,7 @@ await test("E_LOCALE_BUNDLE_MISMATCH — one release, two platforms, two differe
     ],
     root: registryWith({}),
   });
-  assertBlockedWith(r, "E_LOCALE_BUNDLE_MISMATCH");
+  assertWarnedWith(r, "E_LOCALE_BUNDLE_MISMATCH");
 });
 
 await test("a plugin that ships no locales/ is not asked about any of this", async () => {
@@ -2370,14 +2390,16 @@ await test("a hostile file count collapses per rule, and an honest ten-locale bu
   const limits = loadPolicy(REPO_ROOT).limits;
   const mk = (n) => {
     const files = [];
+    // Malformed, so the collapse is over an ERROR rule (E_LOCALE_MALFORMED);
+    // the unknown code beside it is a warning since step R5.
     for (let i = 0; i < n; i++) {
-      files.push({ name: `locales/xx${i}.json`, bytes: Buffer.from(JSON.stringify({ "listing.name": "N" })) });
+      files.push({ name: `locales/xx${i}.json`, bytes: Buffer.from("{") });
     }
     return deriveLocaleText({ files, facts: { name: "Demo", description: "A demo" }, limits, summarise }).findings;
   };
   const many = mk(500);
   assert(many.length < 20, `500 files produced ${many.length} findings; the collapse did not run`);
-  const collapsed = many.filter((i) => /more file\(s\) with the same problem/.test(i.message));
+  const collapsed = many.filter((i) => /more file\(s\) with the same problem/.test(i.message) && i.code === "E_LOCALE_MALFORMED");
   assert(collapsed.length > 0, "the collapse must leave a finding saying how many were held back");
   assertEqual(collapsed[0].level, "error",
     "a collapsed error is still an error — bounding the report must not unblock the release");
@@ -3507,6 +3529,42 @@ await test("check: the facts file carries codes and levels and nothing that name
   assertEqual(written.plugin_id, "dice-roller", "facts.json on disk");
   const plugin = JSON.parse(fs.readFileSync(path.join(out, "listing", "plugins", "dice-roller", "plugin.json"), "utf8"));
   assertEqual(plugin.source.repo, REPO, "the card is derived under verify's name");
+});
+
+// Step R5 (contract 7.0.0): a version `main` lists, submitted again with other
+// bytes, is a WARNING on the service path (the decide job answers it as a
+// no-op naming the listed record); older versions are still refused. Watched
+// failing: with `repeatIsNoOp` dropped from checkFacts' `judgeVersion` call,
+// the first case is an error.
+await test("check: R5 — a listed version with other bytes is E_VERSION_NOT_NEW at `warn`; an older one stays an error", async () => {
+  const { v, assetsDir } = await verifyRun({ assets: [conformingAsset()] });
+  const facts = async (root, signed) => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), "astra-svc-check-"));
+    scratch.push(out);
+    return (await checkFacts({ submissionId: SVC_SID, assetsDir: path.join(assetsDir, SVC_SID), verified: v, out, root },
+      { signedHistory: () => signed })).facts.findings.filter((f) => f.code === "E_VERSION_NOT_NEW");
+  };
+  const repeat = await facts(registryWith({ version: "0.2.0", sha256: OLD_BYTES }), signedListing([["0.2.0", OLD_BYTES]]));
+  assertEqual(JSON.stringify(repeat), JSON.stringify([{ code: "E_VERSION_NOT_NEW", level: "warn" }]));
+  const older = await facts(registryWith({ version: "0.3.0", sha256: OLD_BYTES }), signedListing([["0.3.0", OLD_BYTES]]));
+  assertEqual(JSON.stringify(older), JSON.stringify([{ code: "E_VERSION_NOT_NEW", level: "error" }]));
+});
+
+// Step R5: a bundle for a host Astra ships no daemon for is left out with a
+// warning, and the release's other platforms verify. Watched failing: with the
+// reserved-key skip removed from `verifyFacts`, it refuses E_ASSET_FILENAME.
+await test("verify: R5 — a bundle for an unsupported platform is left out with E_PLATFORM_UNSUPPORTED at `warn`", async () => {
+  const spy = { downloads: [], ghFiles: [] };
+  const { v } = await verifyRun({
+    assets: [conformingAsset(), { name: "dice-roller-0.2.0-linux-arm64.astraplugin", bytes: makeBundle() }],
+    spy,
+  });
+  assertEqual(v.outcome, "ok", JSON.stringify(v.findings));
+  assertEqual(v.assets.map((a) => a.platform).join(","), "linux-x64");
+  assert(v.findings.some((f) => f.code === "E_PLATFORM_UNSUPPORTED" && f.level === "warn"), JSON.stringify(v.findings));
+  assert(!spy.downloads.some((u) => u.includes("linux-arm64")), "the unsupported bundle was downloaded");
+  const only = await verifyRun({ assets: [{ name: "dice-roller-0.2.0-linux-arm64.astraplugin", bytes: makeBundle() }] });
+  assertEqual(only.v.code, "E_NO_BUNDLE_ASSETS", "a release with nothing Astra can install is still refused");
 });
 
 // ── review of #505, B1: a release asks for what ANY of its bundles asks for ──
