@@ -19,7 +19,9 @@ import { cleanEnv, fixtureEnv } from "../lib/git-env.mjs";
 
 import {
   astraPluginsCandidates,
+  CLIENT_CATALOGUE_MAX_BYTES,
   checkEveryCapDeclaresItsAuthorSide,
+  checkIndexCapBound,
   checkLocaleCorpus,
   checkLocaleCorpusCoverage,
   checkLocaleDigestVectors,
@@ -365,6 +367,36 @@ export async function run() {
       Object.entries(real).filter(([k]) => !k.endsWith("_unmirrored"))));
     assert(!noDebt.some((f) => f.level === "note" && f.message.includes("an author can trip")),
       `a policy with nothing unmirrored must produce no debt note: ${JSON.stringify(noDebt)}`);
+  });
+
+  // Contract 6.56.0: `max_index_bytes` is the one knob for the catalogue's size, so it is the one number the
+  // validator holds below what installed supported desktops read (Astra 0.2.8's CATALOGUE_MAX_BYTES, 4 MiB).
+  await test("max_index_bytes is held to a positive integer no larger than the desktop's 4 MiB catalogue", () => {
+    const run = (limits) => {
+      const found = [];
+      checkIndexCapBound({
+        report: {
+          error: (where, message, hint) => found.push({ level: "error", where, message, hint }),
+          warn: (where, message, hint) => found.push({ level: "warn", where, message, hint }),
+          note: (where, message, hint) => found.push({ level: "note", where, message, hint }),
+        },
+        policy: limits,
+      });
+      return found;
+    };
+    const real = loadPolicy(REPO_ROOT).limits;
+    assertEqual(CLIENT_CATALOGUE_MAX_BYTES, 4194304, "4 MiB is Astra 0.2.8's CATALOGUE_MAX_BYTES");
+    assertEqual(run(real).length, 0, `the committed knob is refused: ${JSON.stringify(run(real))}`);
+    assertEqual(run({ ...real, max_index_bytes: 4194304 }).length, 0, "the knob exactly at the desktop's number was refused");
+    const over = run({ ...real, max_index_bytes: 4194305 });
+    assert(over.length === 1 && over[0].level === "error" && over[0].message.includes("4194305") && over[0].hint.includes("client release"),
+      `one byte over what the desktop reads was not refused with the reason: ${JSON.stringify(over)}`);
+    for (const bad of [0, -1, 1.5, "2097152", null, undefined, Number.MAX_SAFE_INTEGER + 1]) {
+      const r = run({ ...real, max_index_bytes: bad });
+      assert(r.length === 1 && r[0].level === "error", `max_index_bytes ${JSON.stringify(bad)} was not refused: ${JSON.stringify(r)}`);
+    }
+    assert(run({ ...real, max_index_bytes: undefined }).length === 1, "a policy without the knob passed");
+    assert(run({ limits: { ...real, max_index_bytes: 8388608 } }).length === 1, "the wrapped policy shape (`loadPolicy`'s) was not read");
   });
 
   await test("C16 — an absent or shrunken locale corpus is never read as a clean one", () => {

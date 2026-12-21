@@ -3652,13 +3652,18 @@ test("only `plugins-ingest.yml` hands publish-apply `--service-path`", () => {
 
 // The catalogue's early warning (tools/lib/index-budget.mjs) as `build-index.yml`
 // runs it: the step's own `run:` block, executed with bash from the repository
-// root against two candidates on either side of the line. A rule inside a
+// root against candidates on either side of each line. A rule inside a
 // workflow step is a rule with no test, so the rule lives in the module and this
 // holds the step to calling it: a renamed export, a misspelt member or a
 // `::warning::` that went to stderr would all leave the job green and the
 // annotation missing, which is exactly the silence the step exists to end.
 // Watched failing by testing `b.over` instead of `b.near` in the step.
-test("`build-index.yml`'s early-warning step annotates a candidate past 75% of the cap and names its heaviest listings", () => {
+//
+// Contract 6.55.0: the lines are 70% of the CEILING, which is 1,048,576 while the
+// generator has not stated that the floor reads 2 MiB (`FLOOR_READS_2MIB_CATALOGUE`),
+// whatever `max_index_bytes` is; and a candidate over that ceiling gets a second
+// annotation. Watched failing by dropping the `legacyOver` line from the step.
+test("`build-index.yml`'s early-warning step annotates a candidate past 70% of its ceiling, names its heaviest listings, and flags the legacy line", async () => {
   const lines = read("build-index.yml").split("\n");
   const step = stepsOf(lines).find((s) => /^\s+- name: The catalogue's early warning/.test(s.body[0]));
   assert.ok(step, "build-index.yml has no early-warning step");
@@ -3667,6 +3672,9 @@ test("`build-index.yml`'s early-warning step annotates a candidate past 75% of t
   const indent = /^(\s*)/.exec(step.body[at + 1])[1].length;
   const script = step.body.slice(at + 1).map((l) => l.slice(indent)).join("\n");
   const cap = JSON.parse(fs.readFileSync(path.join(REPO, "policy", "limits.json"), "utf8")).max_index_bytes;
+  const { indexCeiling } = await import("../../tools/lib/signed-shape.mjs");
+  const ceiling = indexCeiling(cap);
+  assert.ok(ceiling <= cap, "the ceiling is above the cap");
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "early-warning-"));
   const png = (size) => `data:image/png;base64,${Buffer.alloc(size, 3).toString("base64")}`;
@@ -3690,13 +3698,15 @@ test("`build-index.yml`'s early-warning step annotates a candidate past 75% of t
   const runStep = (file) => spawnSync("bash", ["-c", script], {
     cwd: REPO, encoding: "utf8", env: { ...cleanEnv(), ASTRA_CANDIDATE: file },
   });
+  const warnings = (r) => r.stdout.split("\n").filter((l) => l.startsWith("::warning::"));
 
-  const near = candidate(Math.ceil((cap * 0.8 * 3) / 4 / (1 + 1 / 2 + 1 / 3)));
-  assert.ok(near.bytes >= Math.ceil(cap * 0.75) && near.bytes <= cap, `the near fixture is ${near.bytes} bytes, not in the band`);
+  const near = candidate(Math.ceil((ceiling * 0.8 * 3) / 4 / (1 + 1 / 2 + 1 / 3)));
+  assert.ok(near.bytes >= Math.ceil(ceiling * 0.7) && near.bytes <= ceiling, `the near fixture is ${near.bytes} bytes, not in the band`);
   const r = runStep(near.file);
   assert.equal(r.status, 0, `the step failed: ${r.stderr}`);
-  const warning = r.stdout.split("\n").find((l) => l.startsWith("::warning::"));
-  assert.ok(warning, `no ::warning:: annotation at ${near.bytes} of ${cap} bytes:\n${r.stdout}`);
+  const [warning, ...rest] = warnings(r);
+  assert.ok(warning, `no ::warning:: annotation at ${near.bytes} of ${ceiling} bytes:\n${r.stdout}`);
+  assert.equal(rest.length, 0, `a candidate under the legacy line was also called over it:\n${r.stdout}`);
   for (const id of ["heavy-one", "heavy-two", "heavy-three"]) assert.ok(warning.includes(id), `the annotation does not name ${id}`);
   assert.ok(!warning.includes("light-four"), "the annotation named a fourth listing");
 
@@ -3704,7 +3714,19 @@ test("`build-index.yml`'s early-warning step annotates a candidate past 75% of t
   const quiet = runStep(under.file);
   assert.equal(quiet.status, 0, `the step failed: ${quiet.stderr}`);
   assert.ok(!quiet.stdout.includes("::warning::"), `a ${under.bytes}-byte candidate was annotated:\n${quiet.stdout}`);
-  assert.match(quiet.stdout, /the unsigned deploy candidate is [0-9,]+ of [0-9,]+ bytes/, "the budget line is missing");
+  assert.match(quiet.stdout, /the unsigned deploy candidate is [0-9,]+ (of [0-9,]+ )?bytes/, "the budget line is missing");
+
+  // Over the legacy line and under the 2 MiB cap: both annotations, the second naming 0.2.7.
+  if (ceiling < cap) {
+    const legacy = candidate(Math.ceil((ceiling * 1.1 * 3) / 4 / (1 + 1 / 2 + 1 / 3)));
+    assert.ok(legacy.bytes > ceiling && legacy.bytes <= cap, `the legacy fixture is ${legacy.bytes} bytes, not between ${ceiling} and ${cap}`);
+    const l = runStep(legacy.file);
+    assert.equal(l.status, 0, `the step failed over the legacy line: ${l.stderr}`);
+    const both = warnings(l);
+    assert.equal(both.length, 2, `want the early warning and the legacy alert:\n${l.stdout}`);
+    assert.ok(both.some((w) => w.includes("INDEX BUDGET") && w.includes("heavy-one")), "the early warning is missing over the legacy line");
+    assert.ok(both.some((w) => w.includes("LEGACY CLIENT LINE") && w.includes("0.2.7")), "the legacy alert is missing");
+  }
 
   const gone = runStep(path.join(dir, "absent.json"));
   assert.equal(gone.status, 0, "a missing candidate failed the step; the gate before it is what fails the job");

@@ -417,14 +417,20 @@ jobs:
       # The word before the wall above. From contract 3.0.0 a listing publishes
       # with no moderator reading it first, so the first person to see a 110 KB
       # icon would otherwise be whoever reads the signer's carry alarm, after the
-      # catalogue has stopped moving. At 75% of max_index_bytes this annotates
-      # the run with the three heaviest listings and what their icons cost. It
-      # never fails the job: the gate above is the failure, and the signer pages
-      # on the same line over the signed bytes (tools/signer/run.mjs,
-      # SIGNER_INDEX_NEAR_CAP). It runs when the gate failed too, because over
-      # the cap is when the names are most needed. The rule is
+      # catalogue has stopped moving. At 70% of the ceiling this annotates
+      # the run with the three heaviest listings and what their icons cost. The
+      # ceiling is max_index_bytes (2 MiB), or 1,048,576 while the generator has
+      # not stated that the oldest supported Astra reads a 2 MiB catalogue
+      # (contract 6.55.0, SERVE-49's legacy line; FLOOR_READS_2MIB_CATALOGUE in
+      # tools/lib/signed-shape.mjs): Astra 0.2.7 and earlier refuse a catalogue
+      # over 1 MiB and keep their old copy. A candidate over that legacy line
+      # gets its own annotation, which names the cost. Neither ever fails the
+      # job: the gate above is the failure, and the signer pages on the same
+      # line over the signed bytes (tools/signer/run.mjs, SIGNER_INDEX_NEAR_CAP)
+      # and alerts over the legacy line. It runs when the gate failed too,
+      # because over the cap is when the names are most needed. The rule is
       # tools/lib/index-budget.mjs; bot/tests/workflows.test.mjs runs this block.
-      - name: The catalogue's early warning, at 75% of max_index_bytes
+      - name: The catalogue's early warning, at 70% of its ceiling, and the legacy line
         if: ${{ !cancelled() && steps.serial.conclusion == 'success' }}
         env:
           ASTRA_CANDIDATE: dist/index.json
@@ -438,10 +444,11 @@ jobs:
             const fs = require("node:fs");
             const raw = fs.readFileSync(process.argv[1]);
             const cap = JSON.parse(fs.readFileSync("policy/limits.json", "utf8")).max_index_bytes;
-            import("./tools/lib/index-budget.mjs").then(({ indexBudget, budgetLine, budgetWarning }) => {
+            import("./tools/lib/index-budget.mjs").then(({ indexBudget, budgetAlert, budgetLine, budgetWarning }) => {
               const b = indexBudget({ bytes: raw.length, cap, doc: JSON.parse(raw) });
               console.log(budgetLine(b, "the unsigned deploy candidate"));
               if (b.near) console.log(`::warning::${budgetWarning(b, "the unsigned deploy candidate")}`);
+              if (b.legacyOver) console.log(`::warning::${budgetAlert(b, "the unsigned deploy candidate")}`);
             });
           ' "$ASTRA_CANDIDATE"
 

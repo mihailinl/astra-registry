@@ -32,16 +32,55 @@ import { stableStringify } from "./canonical.mjs";
 
 // ── the catalogue ───────────────────────────────────────────────────────────
 
-/** SERVE-50: the service and every client refuse a catalogue over this many bytes. Root's own bound on any cap. */
-export const SERVE_50_MAX_INDEX_BYTES = 1_048_576;
+/**
+ * Root's one hard-coded bound on a signed document: 16 MiB, a memory-safety
+ * bound and not a policy. The ceiling on the catalogue is ONE knob,
+ * `policy/limits.json`'s `max_index_bytes`, which the signer, root and the
+ * plugins service all read (contract 6.56.0); `tools/validate.mjs` holds it to
+ * the largest catalogue an installed supported desktop reads (4 MiB, Astra
+ * 0.2.8's `CATALOGUE_MAX_BYTES`). Root refuses a signed catalogue over that knob
+ * AND over this number whatever the knob says, so a policy file that cannot be
+ * read, or one edited to a size no machine should hold, still signs nothing a
+ * client or the service would be handed.
+ */
+export const HARD_MAX_SIGNED_DOCUMENT_BYTES = 16_777_216;
 
-/** Percent of the cap at which the catalogue is called near it (tools/lib/index-budget.mjs says why 75). */
-export const INDEX_WARN_PERCENT = 75;
+/**
+ * Contract 6.55.0 (SERVE-49's legacy line): the largest catalogue Astra 0.2.7 and earlier reads. A catalogue over it
+ * is refused there, and that desktop keeps its old copy and so misses new listings and revocations.
+ */
+export const LEGACY_CLIENT_INDEX_BYTES = 1_048_576;
+
+/**
+ * Contract 6.55.0: the generator states that the oldest Astra the registry supports reads a 2 MiB catalogue
+ * (0.2.8 or later). Shipped `false`. While it is false the README rule's line is 90% of
+ * `LEGACY_CLIENT_INDEX_BYTES` whatever `max_index_bytes` says (tools/lib/index-budget.mjs), the early warning is
+ * measured against that same number, and the signer alerts, without refusing, over it. Flipping it is a commit to
+ * the generator (TRUST-4's pin moves first, as for `FLOOR_READS_README_FILE`), and it lives here and not in
+ * index-budget.mjs because the key-holding job reads it and root code imports no non-root module (6.48.0).
+ */
+export const FLOOR_READS_2MIB_CATALOGUE = false;
+
+/**
+ * The size the catalogue is budgeted against: the cap, or, while the legacy line stands, the smaller of the cap and
+ * `LEGACY_CLIENT_INDEX_BYTES`. A cap below the legacy line (a fixture's, or a later policy that lowers it) is its own
+ * ceiling.
+ *
+ * @param {number} cap  `max_index_bytes`
+ * @param {boolean} [floorReads]  `FLOOR_READS_2MIB_CATALOGUE`
+ */
+export function indexCeiling(cap, floorReads = FLOOR_READS_2MIB_CATALOGUE) {
+  if (!Number.isSafeInteger(cap) || cap <= 0) throw new Error(`the cap is ${JSON.stringify(cap)}, not a positive integer`);
+  return floorReads === true ? cap : Math.min(cap, LEGACY_CLIENT_INDEX_BYTES);
+}
+
+/** Percent of the ceiling at which the catalogue is called near it (tools/lib/index-budget.mjs says why 70). */
+export const INDEX_WARN_PERCENT = 70;
 
 /**
  * The first byte count the early warning fires at: INDEX_WARN_PERCENT of the
- * cap, rounded UP, so a catalogue one byte under three quarters is under the
- * line on any cap.
+ * cap (of `indexCeiling` where the caller passes that), rounded UP, so a
+ * catalogue one byte under three quarters is under the line on any cap.
  *
  * @param {number} cap
  */
@@ -53,33 +92,60 @@ export function indexWarnLine(cap) {
 const thousands = (x) => String(x).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 /**
- * Where a catalogue of `bytes` stands against `cap`, and the two sentences
- * that say so: the note every run prints, and the warning past the line.
+ * Where a catalogue of `bytes` stands against `cap`, and the sentences that
+ * say so: the note every run prints, the warning past the early line, and,
+ * while the legacy line stands and the catalogue is over it, the alert.
  * One wording for both readers, the key job over the signed bytes and
  * tools/lib/index-budget.mjs over the unsigned candidate; `largest` is the
  * heaviest listings as index-budget.mjs names them, or null where they were
  * not read.
  *
- * @param {{bytes: number, cap: number, what?: string, largest?: string|null}} o
+ * The early line and the percentage are measured against `indexCeiling`, so
+ * while Astra 0.2.7 is the floor they are a share of 1 MiB, not of a 2 MiB
+ * cap that a desktop on 0.2.7 would refuse the catalogue far short of.
+ * `over` is still SERVE-49's wall, over `cap`; `legacyOver` is the 6.55.0
+ * line, which alerts and never refuses.
+ *
+ * @param {{bytes: number, cap: number, what?: string, largest?: string|null, floorReads?: boolean}} o
  */
-export function indexBudgetText({ bytes, cap, what = "the catalogue", largest = null }) {
+export function indexBudgetText({ bytes, cap, what = "the catalogue", largest = null, floorReads = FLOOR_READS_2MIB_CATALOGUE }) {
   if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error(`the catalogue's size is ${JSON.stringify(bytes)}`);
-  const line = indexWarnLine(cap);
-  const percent = Math.floor((bytes * 1000) / cap) / 10;
+  const ceiling = indexCeiling(cap, floorReads);
+  const legacy = ceiling < cap;
+  const line = indexWarnLine(ceiling);
+  const percent = Math.floor((bytes * 1000) / ceiling) / 10;
   const n = thousands;
+  const heaviest = `Largest listings: ` +
+    `${largest === null ? "not read for this catalogue (the prepare job names them for each catalogue it builds)" : largest || "none"}. `;
+  const fix = `The fix is icons and READMEs out of the catalogue as URL + SHA-256 ` +
+    `pairs (ops notes/coordinator/index-budget.md); until then, an author re-exporting an icon at ` +
+    `128x128 WebP is what moves this number. `;
   return {
-    bytes, cap, line, percent, near: bytes >= line, over: bytes > cap,
-    note: `${what} is ${n(bytes)} of ${n(cap)} bytes (${percent}%); ` +
-      `the early warning is at ${n(line)} (${INDEX_WARN_PERCENT}%) and SERVE-49 refuses over ${n(cap)}`,
-    warning:
-      `INDEX BUDGET: ${what} is ${n(bytes)} bytes, ${percent}% of the ${n(cap)} max_index_bytes in ` +
-      `policy/limits.json, past the ${INDEX_WARN_PERCENT}% early warning at ${n(line)}. Over the cap the signer ` +
-      `carries the served catalogue and nothing new publishes (SERVE-49). Largest listings: ` +
-      `${largest === null ? "not read for this catalogue (the prepare job names them for each catalogue it builds)" : largest || "none"}. ` +
-      `The fix is icons and READMEs out of the catalogue as URL + SHA-256 ` +
-      `pairs (ops notes/coordinator/index-budget.md); until then, an author re-exporting an icon at ` +
-      `128x128 WebP is what moves this number. Raising the cap is not a fix: SERVE-50 and every new ` +
-      `client hold the same number.`,
+    bytes, cap, ceiling, line, percent, near: bytes >= line, over: bytes > cap, legacyOver: legacy && bytes > ceiling,
+    note: legacy
+      ? `${what} is ${n(bytes)} bytes (${percent}% of the ${n(ceiling)} Astra 0.2.7 and earlier read; ` +
+        `max_index_bytes is ${n(cap)}); the early warning is at ${n(line)} (${INDEX_WARN_PERCENT}% of ${n(ceiling)}) ` +
+        `and SERVE-49 refuses over ${n(cap)}`
+      : `${what} is ${n(bytes)} of ${n(cap)} bytes (${percent}%); ` +
+        `the early warning is at ${n(line)} (${INDEX_WARN_PERCENT}%) and SERVE-49 refuses over ${n(cap)}`,
+    warning: legacy
+      ? `INDEX BUDGET: ${what} is ${n(bytes)} bytes, ${percent}% of the ${n(ceiling)} that Astra 0.2.7 and earlier ` +
+        `read, past the ${INDEX_WARN_PERCENT}% early warning at ${n(line)}. policy/limits.json's max_index_bytes is ` +
+        `${n(cap)} (SERVE-49), but until the generator states that the oldest supported Astra reads a 2 MiB ` +
+        `catalogue (FLOOR_READS_2MIB_CATALOGUE, tools/lib/signed-shape.mjs) the README rule's line and this one are ` +
+        `measured against ${n(ceiling)}. ${heaviest}${fix}Raising max_index_bytes does not move this line.`
+      : `INDEX BUDGET: ${what} is ${n(bytes)} bytes, ${percent}% of the ${n(cap)} max_index_bytes in ` +
+        `policy/limits.json, past the ${INDEX_WARN_PERCENT}% early warning at ${n(line)}. Over the cap the signer ` +
+        `carries the served catalogue and nothing new publishes (SERVE-49). ${heaviest}${fix}` +
+        `Raising the cap only buys room, and not past what installed clients read (4 MiB, tools/validate.mjs).`,
+    // SERVE-49's legacy line (6.55.0): signed and served, and an alert, because a desktop on 0.2.7 or earlier refuses it.
+    alert: legacy && bytes > ceiling
+      ? `LEGACY CLIENT LINE: ${what} is ${n(bytes)} bytes, over the ${n(ceiling)} that Astra 0.2.7 and earlier read ` +
+        `(SERVE-49, contract 6.55.0). It is signed and served: those desktops refuse it, keep their old copy and miss ` +
+        `new listings and revocations until they update to 0.2.8. The alert ends when the generator states that the ` +
+        `oldest supported Astra reads 2 MiB (FLOOR_READS_2MIB_CATALOGUE, tools/lib/signed-shape.mjs) or the ` +
+        `catalogue is back under ${n(ceiling)}.`
+      : null,
   };
 }
 

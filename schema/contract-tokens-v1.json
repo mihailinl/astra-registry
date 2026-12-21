@@ -1,6 +1,6 @@
 {
-  "contract_version": "6.54.0",
-  "source_commit": "9f94d9673e9e982900aff7ae9c80c9fbb9192092",
+  "contract_version": "6.56.0",
+  "source_commit": "8747666197e5612e72eac465a1d63b4da04f3920",
   "source_file": "astra-plugins-ops dev/server-registry-contract.md",
   "generated_by": "astra-plugins-ops tools/contract-tokens.mjs (registry plan RC-R2-1)",
   "readme": [

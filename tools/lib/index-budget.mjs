@@ -8,7 +8,7 @@
 // the loop — so the first person to notice a 110 KB icon would be the one
 // reading the carry alarm, after the catalogue had already stopped moving.
 //
-// So this is the word before the wall: at WARN_PERCENT of the cap it says so,
+// So this is the word before the wall: at WARN_PERCENT of the ceiling it says so,
 // loudly, and names the three listings that weigh most and what their icons
 // cost, because the icon is what grew the catalogue every time it has grown.
 // Measured on serial 55 (649,005 signed bytes, 16 listings): inlined icons were
@@ -26,13 +26,24 @@
 //     listings is the same catalogue, and a page that repeats every hour about a
 //     state nobody changed is a page on its way to being muted.
 //
-// Why 75, and not 80 or 90. It is the last point at which the fix still fits
-// before the wall: the sanctioned fix (icons and READMEs out of the catalogue as
+// Why 70, and not 75, 80 or 90. It is a point at which the fix still fits before
+// the wall: the sanctioned fix (icons and READMEs out of the catalogue as
 // URL + SHA-256 pairs; ops `notes/coordinator/index-budget.md`) is a contract
 // version, a client release and a registry change, and at the growth measured
 // between serials 53 and 55 (69,092 bytes over two serials, 67 KB of it one
-// release's icon) the last 25% of 1 MiB is about eight more serials. A later
-// line would warn after the only fix had stopped being possible in time.
+// release's icon) the last 25% of 1 MiB was about eight more serials. A later
+// line would warn after the only fix had stopped being possible in time. It was
+// 75 until contract 6.56.0, which moved it to 70 (owner, 2026-12-20): the ceiling
+// is now one knob an operator moves, and an earlier line leaves more time to
+// move it, or to do the sanctioned fix, before the wall.
+//
+// THE CEILING IS NOT ALWAYS THE CAP (contract 6.55.0). `max_index_bytes` is 2 MiB,
+// but Astra 0.2.7 and earlier refuse a catalogue over 1 MiB and keep their old
+// copy, so until `FLOOR_READS_2MIB_CATALOGUE` says the oldest supported Astra
+// reads 2 MiB the warning, the README rule's 90% line and the signer's alert are
+// all measured against 1,048,576 (`readmeCeiling`, tools/lib/signed-shape.mjs's
+// `indexCeiling`). Raising the cap alone would have moved the README line to
+// 1,887,437 and kept every inline README in a catalogue those desktops refuse.
 //
 // Nothing here reads the network, the clock or the environment: it is a pure
 // function of the bytes it is handed, so both readers and the suite get the same
@@ -41,16 +52,42 @@
 // The early-warning percentage and its line are the key-holding job's too (it
 // pages when the catalogue it publishes grew past it), so they live in
 // tools/lib/signed-shape.mjs, which that job loads (contract 6.48.0's TRUST-31).
-import { INDEX_WARN_PERCENT, indexBudgetText, indexWarnLine } from "./signed-shape.mjs";
+import {
+  FLOOR_READS_2MIB_CATALOGUE as SHAPE_FLOOR_READS_2MIB, INDEX_WARN_PERCENT, indexBudgetText, indexCeiling, indexWarnLine,
+} from "./signed-shape.mjs";
 
 /** Percent of `max_index_bytes` at which the catalogue is called near its cap. */
 export const WARN_PERCENT = INDEX_WARN_PERCENT;
 
 /**
- * Percent of `max_index_bytes` at which the generator stops inlining READMEs
- * that also have a `readme_file` (contract 6.38.0, BOT-109).
+ * Percent of the catalogue's ceiling at which the generator stops inlining
+ * READMEs that also have a `readme_file` (contract 6.38.0, BOT-109): of
+ * `max_index_bytes`, or of the legacy 1,048,576 while that is the smaller
+ * (`readmeCeiling`, contract 6.55.0).
  */
 export const OMIT_README_PERCENT = 90;
+
+/**
+ * Contract 6.55.0 (SERVE-49's legacy line): the oldest Astra the registry
+ * supports reads a 2 MiB catalogue (0.2.8 or later). Shipped `false`: until
+ * the floor moves, the README line is 90% of 1,048,576 (943,719 bytes) whatever
+ * `max_index_bytes` says, the early warning is a share of the same number, and
+ * the signer alerts over it. Stated in tools/lib/signed-shape.mjs, which the
+ * key-holding job also reads; re-exported here so the generator reads it by
+ * the name the contract uses.
+ */
+export const FLOOR_READS_2MIB_CATALOGUE = SHAPE_FLOOR_READS_2MIB;
+
+/**
+ * The size the README rule and the early warning are measured against: the cap
+ * when the floor reads 2 MiB, else the smaller of the cap and the legacy line.
+ *
+ * @param {number|null} cap  `max_index_bytes`, or `null` for a tree that has none
+ * @param {boolean} [floorReads2MiB]
+ */
+export function readmeCeiling(cap, floorReads2MiB = FLOOR_READS_2MIB_CATALOGUE) {
+  return cap === null ? null : indexCeiling(cap, floorReads2MiB);
+}
 
 /**
  * Contract 6.38.0 (BOT-109) (a): the oldest Astra the registry supports reads
@@ -69,7 +106,9 @@ export const warnLine = indexWarnLine;
 
 /**
  * The byte count at which READMEs leave the catalogue: OMIT_README_PERCENT of
- * the cap, rounded UP (943,719 at 1,048,576).
+ * the number it is handed, rounded UP (943,719 at 1,048,576). Callers hand it
+ * `readmeCeiling(cap)`, which is 1,048,576 at the 2 MiB cap until the floor
+ * moves.
  *
  * @param {number} cap
  */
@@ -85,13 +124,17 @@ export function omitReadmeLine(cap) {
  * over `omitReadmeLine(cap)`. A listing with no `readme_file` keeps its README.
  * Decided only from the generator's own inputs; mutates `doc`.
  *
+ * (b)'s line is `omitReadmeLine(readmeCeiling(cap, floorReads2MiB))`: contract
+ * 6.55.0 keeps it at 90% of 1,048,576 while `FLOOR_READS_2MIB_CATALOGUE` is false.
+ *
  * @param {object} doc  the unsigned catalogue
- * @param {{cap: number|null, floorReads: boolean, stringify: (doc: object) => string}} o
+ * @param {{cap: number|null, floorReads: boolean, floorReads2MiB?: boolean, stringify: (doc: object) => string}} o
  * @returns {{omitted: boolean, inlineBytes: number}}
  */
-export function applyReadmeRule(doc, { cap, floorReads, stringify }) {
+export function applyReadmeRule(doc, { cap, floorReads, floorReads2MiB = FLOOR_READS_2MIB_CATALOGUE, stringify }) {
   const inlineBytes = Buffer.byteLength(stringify(doc), "utf8");
-  const omitted = floorReads === true || (cap !== null && inlineBytes >= omitReadmeLine(cap));
+  const ceiling = readmeCeiling(cap, floorReads2MiB);
+  const omitted = floorReads === true || (ceiling !== null && inlineBytes >= omitReadmeLine(ceiling));
   if (omitted) {
     for (const p of doc.signed.plugins) if (p.readme_file !== undefined) delete p.readme;
   }
@@ -142,22 +185,27 @@ export function largestListings(doc, n = NAMED_LISTINGS) {
 }
 
 /**
- * The budget of one catalogue.
+ * The budget of one catalogue. The line, the percentage and the two verdicts
+ * are `indexBudgetText`'s (tools/lib/signed-shape.mjs), which the key job
+ * reads too, so the two readers cannot disagree about where the legacy line
+ * (contract 6.55.0) puts them.
  *
- * @param {{bytes: number, cap: number, doc: object}} o
+ * @param {{bytes: number, cap: number, doc: object, floorReads2MiB?: boolean}} o
  *   `bytes` is the length of the document as it is (or would be) served, and
  *   `doc` the same document parsed, for the listing breakdown.
  */
-export function indexBudget({ bytes, cap, doc }) {
-  if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error(`the catalogue's size is ${JSON.stringify(bytes)}`);
-  const line = warnLine(cap);
+export function indexBudget({ bytes, cap, doc, floorReads2MiB = FLOOR_READS_2MIB_CATALOGUE }) {
+  const t = indexBudgetText({ bytes, cap, floorReads: floorReads2MiB });
   return {
     bytes,
     cap,
-    line,
-    percent: Math.floor((bytes * 1000) / cap) / 10,
-    near: bytes >= line,
-    over: bytes > cap,
+    ceiling: t.ceiling,
+    line: t.line,
+    percent: t.percent,
+    near: t.near,
+    over: t.over,
+    legacyOver: t.legacyOver,
+    floorReads2MiB,
     largest: largestListings(doc),
   };
 }
@@ -166,7 +214,15 @@ const n = (x) => String(x).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 /** One line for every run: where the catalogue stands (the wording is `indexBudgetText`'s). */
 export function budgetLine(b, what = "the catalogue") {
-  return indexBudgetText({ bytes: b.bytes, cap: b.cap, what }).note;
+  return indexBudgetText({ bytes: b.bytes, cap: b.cap, what, floorReads: b.floorReads2MiB }).note;
+}
+
+/**
+ * The 6.55.0 legacy-line alert: a sentence when the catalogue is over the number Astra 0.2.7 and earlier read and
+ * the floor has not moved, else `null`. The key job raises the same sentence over the signed bytes.
+ */
+export function budgetAlert(b, what = "the catalogue") {
+  return indexBudgetText({ bytes: b.bytes, cap: b.cap, what, floorReads: b.floorReads2MiB }).alert;
 }
 
 /** The three heaviest listings and their icons, as the warning names them, heaviest first. */
@@ -184,5 +240,5 @@ export function largestLine(b) {
  * do — in that order, because the reader who acts on it needs the names first.
  */
 export function budgetWarning(b, what = "the catalogue") {
-  return indexBudgetText({ bytes: b.bytes, cap: b.cap, what, largest: largestLine(b) }).warning;
+  return indexBudgetText({ bytes: b.bytes, cap: b.cap, what, largest: largestLine(b), floorReads: b.floorReads2MiB }).warning;
 }

@@ -29,7 +29,7 @@
 //     at an equal serial its listings equal the head's (TRUST-28); otherwise
 //     it is refused and `signed`'s copy is carried, as for any catalogue the
 //     run may not publish (D4);
-//   * the times are stamped by the signers (`stampFreshness`), SERVE-50's
+//   * the times are stamped by the signers (`stampFreshness`), the
 //     size ceiling is checked on the signed bytes (tools/signer/run.mjs), and
 //     every asset file is held to its path grammar and to the sha256 its name
 //     is (`readPrepared`);
@@ -221,7 +221,7 @@ export function indexSizeVerdict(byteLength, limit, what = "generated") {
   if (byteLength <= limit) return { ok: true, message: null };
   const measured = what === "signed"
     ? `the signed catalogue, with its \`issued_at\`, \`expires_at\` and signatures, is ${byteLength} bytes, ` +
-      `which the service (SERVE-50) and every client refuse, and policy/limits.json caps it at ${limit}`
+      `which the service (SERVE-50) refuses over the same number, and policy/limits.json caps it at ${limit}`
     : `the generated catalogue is ${byteLength} bytes and policy/limits.json caps it at ${limit}`;
   return {
     ok: false,

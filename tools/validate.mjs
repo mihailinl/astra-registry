@@ -1411,6 +1411,16 @@ export function checkGrandfatheredIcons(ctx, plugins) {
 
 const CAP_DECLARATIONS = ["_mirrors", "_mirrored_by", "_not_author_facing", "_unmirrored"];
 
+/**
+ * The largest catalogue an installed supported desktop reads: Astra 0.2.8's
+ * `CATALOGUE_MAX_BYTES` (4 MiB; Astra 897f913bb). `max_index_bytes` is the one
+ * knob the signer, root and the plugins service read (contract 6.56.0), so this
+ * is the one place it is held below what clients can take: a knob above it
+ * would sign a catalogue the newest desktops refuse, and the fix would be a
+ * client release.
+ */
+export const CLIENT_CATALOGUE_MAX_BYTES = 4_194_304;
+
 /** Where a `_mirrored_by` sibling is allowed to point. One file, today. */
 const MIRRORED_BY_FILE = "AstraPlugins/spec/listing-limits.yaml";
 
@@ -1516,6 +1526,33 @@ export function checkEveryCapDeclaresItsAuthorSide(ctx) {
       "Each carries an `_unmirrored` sentence saying what that costs. This is recorded debt, not an exemption: " +
       "the fix for any of them is a row in " + MIRRORED_BY_FILE + ", a rule in `astra-plugin`, and the sibling " +
       "changed to `_mirrored_by`.");
+  }
+}
+
+/**
+ * `max_index_bytes`, the one ceiling on the signed catalogue (contract 6.56.0),
+ * is a positive integer no larger than what an installed supported desktop
+ * reads (`CLIENT_CATALOGUE_MAX_BYTES`). It is the number the signer carries
+ * the served catalogue over, root re-reads from the same file, and the plugins
+ * service holds a candidate to, so this is the one place it is bounded from
+ * above. Needs no checkout.
+ */
+export function checkIndexCapBound(ctx) {
+  const where = "policy/limits.json";
+  const limits = ctx.policy.limits ?? ctx.policy;
+  const n = limits.max_index_bytes;
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    ctx.report.error(where, `max_index_bytes is ${JSON.stringify(n)}, not a positive integer`,
+      "It is the one ceiling on the signed catalogue: the signer, root and the plugins service all read it, and " +
+      "the signer carries the served catalogue instead of signing whenever it cannot.");
+    return;
+  }
+  if (n > CLIENT_CATALOGUE_MAX_BYTES) {
+    ctx.report.error(where, `max_index_bytes is ${n}, over ${CLIENT_CATALOGUE_MAX_BYTES} bytes, the catalogue the newest supported desktop reads`,
+      "The knob may never outrun installed supported clients (Astra 0.2.8's CATALOGUE_MAX_BYTES is 4 MiB): a " +
+      "catalogue over that is one every desktop refuses, keeping its old copy and missing revocations. Raising " +
+      "this number past it needs a client release that reads more, and this constant (CLIENT_CATALOGUE_MAX_BYTES, " +
+      "tools/validate.mjs) moved with the contract.");
   }
 }
 
@@ -3511,6 +3548,7 @@ export async function runValidation(opts) {
   checkMirroredLimits(ctx);
   checkMirroredIconFormats(ctx);
   checkEveryCapDeclaresItsAuthorSide(ctx);
+  checkIndexCapBound(ctx);
   checkMirroredListingLimits(ctx);
   checkLocaleVocabulary(ctx);
   checkLocaleCorpus(ctx);

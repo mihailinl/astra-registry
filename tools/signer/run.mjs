@@ -13,7 +13,7 @@
 // read as data (`readPrepared`, tools/signer/signed.mjs): a document is signed
 // only on its `pass`; the list's content is root's own build from
 // tools/revocations/* at the Source-Commit (`rootListAt`), held to its shape,
-// and the catalogue is held to SERVE-50's ceiling, with root code alone; and the serials, trust.json and
+// and the catalogue is held to `max_index_bytes` and root's 16 MiB bound, with root code alone; and the serials, trust.json and
 // root.json come from git at the Source-Commit, trust.json held to the
 // compiled root keys. This file loads no check of its own beyond those
 // (contract 6.48.0's TRUST-31: the trust root is what this job loads). Pages
@@ -71,7 +71,7 @@ import { signIndex } from "../../bot/sign-index.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
 import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
 import {
-  ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, SERVE_50_MAX_INDEX_BYTES, indexBudgetText,
+  ASSETS_DIR, ASSETS_TOTAL_MAX_BYTES, HARD_MAX_SIGNED_DOCUMENT_BYTES, indexBudgetText,
 } from "../lib/signed-shape.mjs";
 // One spelling of the trailer grammar and of the receipt's name, shared with
 // SERVE-90's check (tools/served-set/provenance.mjs) through trailers.mjs.
@@ -90,10 +90,13 @@ import { askVerdicts, fetchVerdict, verdictHold } from "./verdict-read.mjs";
 /** This checkout, the one the deployment rule approved: where the signer runs from, never the tree it signs. */
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
-/** SERVE-50's number, root's own bound on the cap; spelt in tools/lib/signed-shape.mjs. */
-export { SERVE_50_MAX_INDEX_BYTES };
+/** Root's one hard-coded bound on a signed document (a memory-safety bound, not a policy); spelt in tools/lib/signed-shape.mjs. */
+export { HARD_MAX_SIGNED_DOCUMENT_BYTES };
 
-/** D2's four trailers, in the order they are written. */
+/**
+ * D2's trailers, in the order they are written: `Source-Commit`, `Run`, `Signer`, `Index-Source-Commit`, and (contract
+ * 6.56.0, SERVE-50) `Built-From`, the same `main` commit as `Index-Source-Commit` under the name the plugins service reads.
+ */
 export const SIGNER_TRAILER = "sign.yml";
 
 /** The verdict codes this run can report. Fixed, because the channel refuses a sentence. */
@@ -105,7 +108,7 @@ export const CODES = {
   noKey: "SIGNER_NO_INDEX_KEY",
   pushRace: "SIGNER_PUSH_RACE",
   siteRender: "SIGNER_SITE_RENDER_FAILED",
-  // The catalogue this run published GREW and is past 75% of max_index_bytes
+  // The catalogue this run published GREW and is past 70% of its ceiling
   // (tools/lib/signed-shape.mjs's line; tools/lib/index-budget.mjs says why). A page, because from contract 3.0.0 no
   // moderator reads a listing before it is signed, and SERVE-49's carry is the
   // next thing anybody would otherwise hear.
@@ -274,15 +277,19 @@ export async function signRun({
   // commit as the trust.json that drops it, never from a working tree.
   const retirements = retirementRecordAt({ root, sha: sourceCommit });
   const keys = keyPlan({ candidateTrust, headTrust, delegatedAt, now, available, retirements });
-  // The cap on the signed catalogue's bytes: policy/limits.json's, never above
-  // SERVE-50's number, which is spelt here in root code because the policy
-  // file is not root (contract 6.48.0's review, F2): a policy edit that raised
-  // it would otherwise sign a catalogue every client refuses. A policy file
-  // that cannot be read carries the catalogue and still signs the list.
-  let cap = SERVE_50_MAX_INDEX_BYTES;
+  // The cap on the signed catalogue's bytes: policy/limits.json's
+  // `max_index_bytes`, the one knob the signer, root and the plugins service
+  // all read (contract 6.56.0), and never above HARD_MAX_SIGNED_DOCUMENT_BYTES,
+  // the one number spelt here in root code because the policy file is not root
+  // (contract 6.48.0's review, F2): a policy edit that raised the knob past what
+  // any machine should hold would otherwise sign it. What a client can read is
+  // `tools/validate.mjs`'s bound on the knob (4 MiB), the prepare job's check.
+  // A policy file that cannot be read carries the catalogue and still signs the
+  // list.
+  let cap = HARD_MAX_SIGNED_DOCUMENT_BYTES;
   let capProblem = null;
   try {
-    cap = Math.min(limit ?? maxIndexBytes(), SERVE_50_MAX_INDEX_BYTES);
+    cap = Math.min(limit ?? maxIndexBytes(), HARD_MAX_SIGNED_DOCUMENT_BYTES);
   } catch (e) {
     capProblem = `the catalogue's cap cannot be read from policy/limits.json (${inertLine(e?.message ?? e)})`;
   }
@@ -403,8 +410,10 @@ export async function signRun({
       }
 
       // SERVE-49 on the bytes a client receives (ops couplings 155). These are
-      // the bytes `writeTree` puts on `signed`, the service holds to SERVE-50's
-      // 1,048,576 and the client refuses over the same number. The plan's gate
+      // the bytes `writeTree` puts on `signed`, the service holds to the same
+      // `max_index_bytes`, and a client refuses over its own: 4 MiB since Astra
+      // 0.2.8, 1,048,576 before, which the legacy alert below keeps in view.
+      // The plan's gate
       // measured the generator's output, which is short of them by
       // `issued_at`, `expires_at` and every signature (239 bytes with one signer
       // at serial 54), so a catalogue a few hundred bytes under the cap passed
@@ -526,6 +535,13 @@ export async function signRun({
       bytes, cap, what: "the signed catalogue", largest: fromArtifact ? plan.gates.index.largest ?? null : null,
     });
     notes.push(budget.note);
+    // Contract 6.55.0, SERVE-49's legacy line: over what Astra 0.2.7 and earlier
+    // read, while the generator has not stated that the floor reads 2 MiB. An
+    // alert, so the run is red and the commit message says so, and never a
+    // refusal: the catalogue is signed (or carried) either way, and the wall is
+    // `cap` above. Every run while it stands, because those desktops are
+    // missing revocations for as long as it does.
+    if (budget.alert) alerts.push(budget.alert);
     if (budget.near) {
       warnings.push(budget.warning);
       const headBytes = trusted.present && typeof trusted.bytes?.index === "string"
@@ -663,8 +679,8 @@ export async function signRun({
   };
 }
 
-/** The commit subject and body D2 asks for, with its four trailers last. */
-export function commitMessage(record, runUrl) {
+/** The commit subject and body D2 asks for, with its trailers last (`Built-From` since 6.56.0). */
+export function commitMessage(record, runUrl, { builtFrom = true } = {}) {
   const decisions = ["index", "revocations"]
     .map((n) => `${SIGNED_FILES[n]}: ${record.documents[n]?.decision ?? "absent"} at serial ${record.documents[n]?.serial ?? "?"}`)
     .join("\n");
@@ -678,7 +694,12 @@ export function commitMessage(record, runUrl) {
     `Source-Commit: ${record.source_commit}\n` +
     `Run: ${runUrl}\n` +
     `Signer: ${SIGNER_TRAILER}\n` +
-    `Index-Source-Commit: ${record.index_source_commit}\n`
+    `Index-Source-Commit: ${record.index_source_commit}\n` +
+    // Contract 6.56.0 (SERVE-50): the full `main` sha the catalogue in this commit was built from. It is the run's
+    // own Source-Commit when the catalogue was signed now, and the head's when the catalogue was carried (D4).
+    // `builtFrom: false` (`--no-built-from`) reproduces the rehearsal cuts made before it, whose commit shas are
+    // pinned (tools/testkeys/make-rehearsal-r2.mjs); nothing else passes it.
+    (builtFrom ? `Built-From: ${record.index_source_commit}\n` : "")
   );
 }
 
@@ -796,7 +817,7 @@ export function pushSigned({ root, sha, parent, remote = "origin", branch = SIGN
 function parseArgs(argv) {
   const args = {
     step: "sign", root: REPO_ROOT, out: null, record: null, tree: null, prepared: null,
-    sourceCommit: null, workflowSha: null, now: null, testKeys: [], event: null, indexLayout: "lines",
+    sourceCommit: null, workflowSha: null, now: null, testKeys: [], event: null, indexLayout: "lines", builtFrom: true,
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
@@ -812,6 +833,7 @@ function parseArgs(argv) {
     else if (flag === "--event") args.event = argv[++i] ?? "";
     else if (flag === "--test-key") args.testKeys.push(argv[++i]);
     else if (flag === "--index-layout") args.indexLayout = argv[++i];
+    else if (flag === "--no-built-from") args.builtFrom = false;
     else throw new Error(`unknown argument: ${flag}`);
   }
   return args;
@@ -1115,7 +1137,7 @@ function stepCommit(args) {
 
   const runUrl = `${process.env.GITHUB_SERVER_URL ?? "https://github.com"}/${process.env.GITHUB_REPOSITORY}` +
     `/actions/runs/${process.env.GITHUB_RUN_ID}`;
-  const sha = buildSignedCommit({ root, files, parent: record.parent, message: commitMessage(record, runUrl) });
+  const sha = buildSignedCommit({ root, files, parent: record.parent, message: commitMessage(record, runUrl, { builtFrom: args.builtFrom }) });
   const pushed = pushSigned({ root, sha, parent: record.parent });
   if (!pushed.pushed) {
     console.error(`::error::${CODES.pushRace}: ${pushed.reason}`);
