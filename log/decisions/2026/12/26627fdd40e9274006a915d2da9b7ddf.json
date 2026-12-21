@@ -1,0 +1,13 @@
+{
+  "actor": "bot",
+  "decided_at": "2026-12-21T16:28:27Z",
+  "decision_id": "26627fdd40e9274006a915d2da9b7ddf",
+  "reasons": [
+    "E_ASSET_URL_FOREIGN"
+  ],
+  "run": "50845801531/1",
+  "schema": "astra.registry.decision/1",
+  "state": "refused",
+  "submission_id": "61f22c05-290d-4de6-b344-075f48dea1a6",
+  "trigger": "panel"
+}
