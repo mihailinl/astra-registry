@@ -42,7 +42,7 @@
 //     for over an hour (Signer 50756341127, 2026-12-21: 13 h, a lost event).
 //   * LOST (a kind of stale, same code A_RUN_STALE, same ids): a run one of whose
 //     jobs GitHub never gave a runner. The job is `queued` with no runner and
-//     not one step for `LOST_JOB_MINUTES` (30), the run itself has not been
+//     not one step for `LOST_JOB_MINUTES` (30; a Signer run 10), the run itself has not been
 //     updated for as long, no job of the run is
 //     `in_progress`, and no deployment protection rule still waits for an
 //     answer (that is the held case above). Signer run 50102488474 was that
@@ -370,6 +370,14 @@ export function cancelDecision({ run, environments, waitedMinutes, heldVerdict, 
 
 /** A job that has waited this long for a runner, with no step started, is lost. */
 export const LOST_JOB_MINUTES = 30;
+/**
+ * The same for a Signer run. A lost one holds the signing slot, so every publication waits behind it, and its
+ * `publish` job normally gets a runner in 15 s (160 successful runs of 2026-12-21: 23 s at p95, 1.5 min at worst).
+ * Run 50904168521 that day held the slot 39 min under the 30-minute bound.
+ */
+export const LOST_SIGNER_JOB_MINUTES = 10;
+/** The bound for this run. */
+export const lostJobMinutesOf = (run) => (run?.path === SIGNER_PATH ? LOST_SIGNER_JOB_MINUTES : LOST_JOB_MINUTES);
 /** The run statuses a lost run can have (`pending` has no jobs yet; `requested` none that were created). */
 export const LOST_RUN_STATUSES = ["queued", "in_progress", "waiting"];
 /** The most stale runs whose jobs one pass reads (one or two `gh api` calls each). */
@@ -412,7 +420,7 @@ export function noRunnerMinutes(job, now) {
  * runs and no secret was handed out, and the job that waits is not waiting for
  * an answer from a protection rule (`pending_deployments` is empty; the gate's
  * own held case keeps its own rule, `cancelDecision`). A job GitHub has not
- * started in 30 minutes, with nothing else running, will not start by itself.
+ * started in its bound (`lostJobMinutesOf`), with nothing else running, will not start by itself.
  * Anything unread or unclear leaves the run alone and only alarms.
  *
  * @param {object} o
@@ -420,7 +428,7 @@ export function noRunnerMinutes(job, now) {
  * @param {object[]|null} o.jobs its jobs (`readJobs`), null when unreadable
  * @param {string[]|null|undefined} o.pendingEnvironments `pendingEnvironmentNames` of its pending deployments; null when unreadable, undefined when not asked (no job could be lost)
  */
-export function lostDecision({ run, jobs, pendingEnvironments, now, lostJobMinutes = LOST_JOB_MINUTES, ghostIds = new Set(), selfRunId }) {
+export function lostDecision({ run, jobs, pendingEnvironments, now, lostJobMinutes = lostJobMinutesOf(run), ghostIds = new Set(), selfRunId }) {
   const no = (why) => ({ lost: false, why });
   if (!LOST_RUN_STATUSES.includes(run?.status)) return no(`its status is ${run?.status ?? "unknown"}, not queued, in progress or waiting`);
   if (selfRunId !== undefined && run.id === selfRunId) return no("it is this watchdog run");
@@ -445,7 +453,8 @@ export function lostDecision({ run, jobs, pendingEnvironments, now, lostJobMinut
  * The reads `lostDecision` needs for one run: its jobs, and, only when a job
  * could be lost, its pending deployments (null when that read fails).
  */
-export function readLostFacts(repo, runId, { exec, now, lostJobMinutes = LOST_JOB_MINUTES }) {
+export function readLostFacts(repo, run, { exec, now, lostJobMinutes = lostJobMinutesOf(run) }) {
+  const runId = run.id;
   const jobs = readJobs(repo, runId, { exec });
   if (!Array.isArray(jobs) || !jobs.some((j) => (noRunnerMinutes(j, now) ?? -1) >= lostJobMinutes)) return { jobs };
   let pendingEnvironments = null;
@@ -657,7 +666,7 @@ export function findLost(repo, runs, { exec, now, ghostIds, selfRunId }) {
   const askable = runs.filter((r) => LOST_RUN_STATUSES.includes(r.status));
   const reads = askable.slice(0, MAX_LOST_READS);
   for (const run of reads) {
-    const facts = readLostFacts(repo, run.id, { exec, now });
+    const facts = readLostFacts(repo, run, { exec, now });
     const d = lostDecision({ run, ...facts, now, ghostIds, selfRunId });
     if (!d.lost) continue;
     // A candidate carries the ids of the lost jobs: `--cancel-lost` needs the same ones still unstarted.
@@ -859,7 +868,7 @@ export async function cancelLost(repo, idsText, { exec, now, ghostIds = new Set(
     let decision;
     try {
       const first = ghJson([`repos/${repo}/actions/runs/${id}`], { exec });
-      facts = readLostFacts(repo, id, { exec, now });
+      facts = readLostFacts(repo, first, { exec, now });
       // Immediately before the cancel: the run, again.
       run = ghJson([`repos/${repo}/actions/runs/${id}`], { exec });
       decision = String(run.id) !== id || String(first.id) !== id ? { lost: false, why: "GitHub answered with another run" }
@@ -958,13 +967,17 @@ export async function main(argv = process.argv.slice(2), env = process.env, { ex
   });
   // A stale run may be LOST: a job GitHub never gave a runner. It stays stale (same code, same id) and is marked.
   // So may a ghost row nobody has asked GitHub to cancel: it is not stale and pages nothing, but it is cancelled too.
+  // A Signer run is looked at from `LOST_SIGNER_JOB_MINUTES`, before it is stale: when it is lost, it joins the stale ones.
   const staleIds = new Set(classified.stale.map((r) => r.id));
-  const lookAt = runs.filter((r) => staleIds.has(r.id)).concat(runs.filter((r) => untriedIds.has(r.id) && r.id !== selfRunId));
+  const youngIds = new Set(classified.young.map((r) => r.id));
+  const youngSigners = runs.filter((r) => youngIds.has(r.id) && r.path === SIGNER_PATH && runAgeMinutes(r, asOf) >= LOST_SIGNER_JOB_MINUTES);
+  const lookAt = youngSigners.concat(runs.filter((r) => staleIds.has(r.id)), runs.filter((r) => untriedIds.has(r.id) && r.id !== selfRunId));
   const { lost, cut } = past ? { lost: new Map(), cut: 0 } : findLost(repo, lookAt, { exec, now: asOf, ghostIds: refusedIds, selfRunId });
   if (cut > 0) notes.push(`${lookAt.length} stale or untried runs, the jobs of the first ${MAX_LOST_READS} were read for the lost-job rule`);
-  const stale = classified.stale.map((r) => (lost.has(r.id) ? { ...r, lost: lost.get(r.id) } : r));
+  const lostYoung = classified.young.filter((r) => lost.has(r.id));
+  const stale = [...lostYoung, ...classified.stale].map((r) => (lost.has(r.id) ? { ...r, lost: lost.get(r.id) } : r));
   const ghosts = classified.ghosts.map((g) => (lost.has(g.id) ? { ...g, lost: lost.get(g.id) } : g));
-  const young = [...classified.young, ...runs.filter((r) => waiting.includes(r.id)).map((r) => ({ id: r.id, name: r.name, status: r.status }))];
+  const young = [...classified.young.filter((r) => !lost.has(r.id)), ...runs.filter((r) => waiting.includes(r.id)).map((r) => ({ id: r.id, name: r.name, status: r.status }))];
   // Alive is a success, or (rows with `verdict` only) a run that failed after reaching its own red verdict.
   const lastSuccess = fetchLastSuccess(repo, data.silence, exec, past);
   const verdictRuns = fetchVerdictRuns(repo, data.silence, lastSuccess, exec, asOf, past);
