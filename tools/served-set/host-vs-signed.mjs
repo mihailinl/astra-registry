@@ -23,7 +23,7 @@
 //   * **the withdrawal list may be the other signer's** (SERVE-30's «Two
 //     signers», contract 7.4.0). The plugins service signs the list with its
 //     own key, so the host's copy is not `signed`'s bytes even when nothing is
-//     wrong. `otherSignersListProblem` says what it must be instead. The other
+//     wrong. `otherSignersList` says what it must be instead. The other
 //     three documents stay byte-for-byte.
 //
 // **Since 5.4.0 (DEC-18) there are two catalogue hosts, not one.**
@@ -526,13 +526,23 @@ function listExpiry(head) {
 }
 
 /**
- * Why a withdrawal list that is not `signed`'s bytes is not the other signer's
- * copy of the same list either, or null when it is (SERVE-30, contract 7.4.0).
+ * How old the service's own copy may be when it was issued before `signed`'s.
+ * Its signer re-signs on its own timer, at least every 6 hours, and the service
+ * stops preferring its own list at 12; an hour of slack on top. Past that, a
+ * copy older than `signed`'s means that signer has stopped.
+ */
+export const OTHER_LIST_MAX_AGE_MINUTES = 13 * 60;
+
+/**
+ * Whether a withdrawal list that is not `signed`'s bytes is the other signer's
+ * copy of the same list (SERVE-30, contract 7.4.0): `{same: true}`,
+ * `{same: false, why}`, or `{ahead: true, issuedAt, serial}` when it is a good
+ * list at a serial `signed` has not reached.
  *
- * The four conditions are what makes the two copies one list to a client: a
- * key the host's own trust.json delegates signed it, the serial and the
- * entries are `signed`'s, it is no older than `signed`'s, and it is in date.
- * Entries are compared as a set: a client reads no meaning into their order.
+ * What makes the two copies one list to a client: a key the host's own
+ * trust.json delegates signed it, the serial and the entries are `signed`'s,
+ * and it is in date. Entries are compared as a set: a client reads no meaning
+ * into their order. Its age is held as well, so that a stopped signer shows.
  *
  * The key comes from the trust.json THIS HOST serves, because that is the one
  * a client of the host verifies with. That document is itself held to
@@ -543,37 +553,40 @@ function listExpiry(head) {
  * @param {object} o.want       `signed`'s list, parsed: its `signed` member
  * @param {string|null} o.trust the trust.json the host serves
  * @param {string} o.now
- * @returns {string|null}
+ * @returns {{same: true} | {same: false, why: string} | {ahead: true, issuedAt: string, serial: number}}
  */
-export function otherSignersListProblem({ body, want, trust, now }) {
+export function otherSignersList({ body, want, trust, now }) {
+  const not = (why) => ({ same: false, why });
   let doc;
   try {
     doc = JSON.parse(body);
   } catch {
-    return "it is not JSON";
+    return not("it is not JSON");
   }
   let keys;
   try {
     keys = delegatedVerifierKeys(JSON.parse(trust ?? ""));
   } catch {
-    return "the host's own trust.json could not be read for a key to verify it with";
+    return not("the host's own trust.json could not be read for a key to verify it with");
   }
   const verified = verifyEnvelope(doc, REVOCATIONS_SCHEMA, keys);
-  if (!verified.ok) return `no key the host's trust.json delegates signed it (${verified.reason})`;
+  if (!verified.ok) return not(`no key the host's trust.json delegates signed it (${verified.reason})`);
   const got = doc.signed;
-  if (got?.schema !== REVOCATIONS_SCHEMA) return "its schema is not the withdrawal list's";
-  if (!Number.isSafeInteger(got.serial) || got.serial !== want?.serial) {
-    return `its serial is ${JSON.stringify(got.serial)} and \`signed\`'s is ${JSON.stringify(want?.serial)}`;
-  }
-  if (!Array.isArray(got.revocations) || !Array.isArray(want.revocations)) return "one of the two lists has no `revocations` array";
+  if (got?.schema !== REVOCATIONS_SCHEMA) return not("its schema is not the withdrawal list's");
+  // Written as "not (after)", so an unreadable time fails.
+  if (!(Date.parse(got.expires_at) > Date.parse(now))) return not("it has expired");
+  if (!Array.isArray(got.revocations) || !Array.isArray(want?.revocations)) return not("one of the two lists has no `revocations` array");
+  if (Number.isSafeInteger(got.serial) && got.serial > want.serial) return { ahead: true, issuedAt: got.issued_at, serial: got.serial };
+  if (got.serial !== want.serial) return not(`its serial is ${JSON.stringify(got.serial)} and \`signed\`'s is ${JSON.stringify(want.serial)}`);
   const asSet = (entries) => entries.map((e) => stableStringify(e)).sort().join("\n");
   if (asSet(got.revocations) !== asSet(want.revocations)) {
-    return `it carries serial ${got.serial} with other entries than \`signed\`'s, and a client keeps whichever it read first`;
+    return not(`it carries serial ${got.serial} with other entries than \`signed\`'s, and a client keeps whichever it read first`);
   }
-  // Written as "not (at least)", so an unreadable time fails both.
-  if (!(Date.parse(got.issued_at) >= Date.parse(want.issued_at))) return "it was issued before `signed`'s";
-  if (!(Date.parse(got.expires_at) > Date.parse(now))) return "it has expired";
-  return null;
+  const age = minutesSince(got.issued_at, now);
+  if (!(Date.parse(got.issued_at) >= Date.parse(want.issued_at)) && !(age !== null && age <= OTHER_LIST_MAX_AGE_MINUTES)) {
+    return not(`it was issued at ${got.issued_at}, before \`signed\`'s and more than ${OTHER_LIST_MAX_AGE_MINUTES / 60} hours ago: the service's signer has stopped`);
+  }
+  return { same: true };
 }
 
 /** The `expires_at` of a withdrawal list as served has passed. False when it cannot be read: that is drift, not expiry. */
@@ -641,16 +654,35 @@ export function serve39Host({ host = HOST, head, headClock, served, now, graceMi
 
     // The other signer's copy of the same list is not a difference (SERVE-30).
     // Asked before the expiry rule, because it is in date by definition.
-    let listProblem = null;
+    let other = null;
     if (name === "revocations" && got?.ok && got.body !== want) {
-      listProblem = otherSignersListProblem({
+      other = otherSignersList({
         body: got.body, want: head.documents?.revocations?.signed, trust: served?.trust?.ok ? served.trust.body : null, now,
       });
-      if (listProblem === null) {
+      if (other.same) {
         notes.push(
           `${host} serves the withdrawal list under another delegated key than \`signed\`@${head.sha.slice(0, 12)}'s copy: ` +
-          "the same serial and entries, issued no earlier (SERVE-30, two signers)",
+          "the same serial and entries, in date (SERVE-30, two signers)",
         );
+        continue;
+      }
+      if (other.ahead) {
+        // The host is right and `signed` is behind: the service has signed a
+        // withdrawal the registry's signer has not. Pages carries `signed`'s
+        // copy, so clients there miss it. The grace runs from the host's list,
+        // because `signed`'s head may be days old when a withdrawal lands.
+        const text =
+          `${host} serves withdrawal list serial ${other.serial}, issued ${other.issuedAt}, and \`signed\`@${head.sha.slice(0, 12)} is at ` +
+          `${head.documents?.revocations?.signed?.serial}`;
+        if (withinGrace(other.issuedAt, now, graceMinutes)) {
+          notes.push(`${text}: the registry's signer has ${graceMinutes} minutes to follow`);
+        } else {
+          findings.push(finding(
+            "SERVE_39_SIGNED_LIST_BEHIND",
+            `${text}. The registry's own withdrawal list is behind main, and clients that read Pages do not have the newest ` +
+            "withdrawal. The fault is the registry's signer's, not the host's.",
+          ));
+        }
         continue;
       }
     }
@@ -735,7 +767,7 @@ export function serve39Host({ host = HOST, head, headClock, served, now, graceMi
       `${age === null ? "at an unreadable time" : `${age.toFixed(0)} minutes`} after that commit (served ` +
       `${got.body.length} bytes, \`signed\` holds ${want.length}). A split view between the branch and the ` +
       "catalogue host is what SERVE-39 exists to find." +
-      (listProblem === null ? "" : ` Nor is it the other signer's copy of that list (SERVE-30): ${listProblem}.`),
+      (other?.why ? ` Nor is it the other signer's copy of that list (SERVE-30): ${other.why}.` : ""),
     ));
   }
 
