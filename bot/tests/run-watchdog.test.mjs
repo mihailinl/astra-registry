@@ -19,7 +19,7 @@ import test from "node:test";
 import { alertDecision } from "../alert.mjs";
 import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
-  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, GATE_UNANSWERED_MINUTES, gateSuspects, cancelAndConfirm, CANCEL_SETTLE_LONG_MS, CANCEL_SETTLE_MS, ISO_UTC_RE, LOST_JOB_MINUTES, LOST_RELEASE_GRACE_MS, lostDecision, parseLostCandidates, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
+  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, GATE_UNANSWERED_MINUTES, gateSuspects, cancelAndConfirm, CANCEL_SETTLE_LONG_MS, CANCEL_SETTLE_MS, ISO_UTC_RE, LOST_JOB_MINUTES, LOST_SIGNER_JOB_MINUTES, LOST_RELEASE_GRACE_MS, lostDecision, parseLostCandidates, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
   render, runAgeMinutes, silent, UNFINISHED, ghostIdSets,
   fetchVerdictRuns, lastAlive, ownVerdictRed, reachedRedVerdict, VERDICT_LOOKBACK,
 } from "../../tools/run-watchdog.mjs";
@@ -1050,7 +1050,7 @@ test("lost: a run with a job in progress is never cancelled, whatever else waits
 });
 
 test("lost: a job that has waited 29 minutes is not lost, 30 is", async () => {
-  const run = { ...lostWorld().run, created_at: ago(18 * 60), run_started_at: ago(18 * 60) };
+  const run = { ...lostWorld().run, path: ".github/workflows/moderation-coverage.yml", name: "Moderation coverage", created_at: ago(18 * 60), run_started_at: ago(18 * 60) };
   assert.equal(LOST_JOB_MINUTES, 30);
   const young = lostWorld({ run, jobs: lostJobs(29) });
   assert.equal((await watch(young)).out.lost, "", "the run is old, the job is not");
@@ -1059,6 +1059,27 @@ test("lost: a job that has waited 29 minutes is not lost, 30 is", async () => {
   assert.match(c.text, /not cancelled: no job has waited 30 min or more with no runner and no step/);
   assert.equal((await watch(lostWorld({ run, jobs: lostJobs(30) }))).out.lost, LOST_PAIR);
   assert.equal((await watch(lostWorld({ run, jobs: lostJobs(31) }))).out.lost, LOST_PAIR);
+});
+
+test("lost: a Signer run is lost after 10 minutes, before it is stale, and leaves the young ones", async () => {
+  assert.equal(LOST_SIGNER_JOB_MINUTES, 10);
+  const at = (m, over = {}) => lostWorld({ run: { ...lostWorld().run, created_at: ago(m), run_started_at: ago(m), updated_at: ago(m), ...over }, jobs: lostJobs(m) });
+  const early = at(9);
+  assert.equal((await watch(early)).out.lost, "", "9 minutes: a slow runner");
+  const c = await cancelLost(early);
+  assert.deepEqual(early.posts, []);
+  assert.match(c.text, /not cancelled: it is younger than 10 min/);
+  const w = at(10);
+  const { out, text } = await watch(w);
+  assert.equal(out.lost, LOST_PAIR);
+  assert.equal(out.codes, "A_RUN_STALE");
+  assert.doesNotMatch(text, /in progress or queued and younger/, "it is not also counted as fine");
+  await cancelLost(w);
+  assert.deepEqual(w.posts[0], CANCEL(LOST_ID));
+  const other = at(12, { path: ".github/workflows/moderation-coverage.yml", name: "Moderation coverage" });
+  assert.equal((await watch(other)).out.lost, "", "any other workflow keeps 30 minutes");
+  const fresh = lostWorld({ run: { ...lostWorld().run, created_at: ago(25), run_started_at: ago(25), updated_at: ago(25) }, jobs: lostJobs(3) });
+  assert.equal((await watch(fresh)).out.lost, "", "the run waited its turn; the job is new");
 });
 
 test("lost: a job with a runner, a step, or fields that are not as GitHub states them is not lost", () => {
@@ -1152,7 +1173,7 @@ test("lost: a run that changed since the watchdog looked is not cancelled", asyn
     ["finished", { ...lostWorld().run, status: "completed" }, /its status is completed/],
     ["another run answered", { ...lostWorld().run, id: LOST_ID + 1 }, /GitHub answered with another run/],
     ["another commit", { ...lostWorld().run, head_sha: MAIN_SHA }, /commit changed between two reads/],
-    ["a re-run that is young", { ...lostWorld().run, created_at: ago(5), run_started_at: ago(5), run_attempt: 2 }, /it is younger than 30 min/],
+    ["a re-run that is young", { ...lostWorld().run, created_at: ago(5), run_started_at: ago(5), run_attempt: 2 }, /it is younger than 10 min/],
   ]) {
     const w = lostWorld({ reread });
     const { text } = await cancelLost(w);
@@ -1187,7 +1208,7 @@ test("lostDecision is the only judge, and says the first condition that fails", 
   assert.equal(lostDecision(ok).lost, true);
   assert.deepEqual(lostDecision(ok).jobs.map((j) => j.name), ["publish"]);
   for (const status of ["completed", "pending", "requested"]) assert.match(lostDecision({ ...ok, run: { ...w.run, status } }).why, /^its status is /, status);
-  assert.match(lostDecision({ ...ok, run: { ...w.run, created_at: ago(29), run_started_at: ago(29) } }).why, /younger than 30 min/, "never a run younger than the bound");
+  assert.match(lostDecision({ ...ok, run: { ...w.run, created_at: ago(9), run_started_at: ago(9) } }).why, /younger than 10 min/, "never a run younger than the bound");
   assert.match(lostDecision({ ...ok, jobs: null }).why, /could not be read in full/);
   assert.match(lostDecision({ ...ok, pendingEnvironments: null }).why, /could not be read/);
   assert.match(lostDecision({ ...ok, pendingEnvironments: undefined }).why, /could not be read/, "not asked is not empty");
@@ -1330,13 +1351,13 @@ test("untried ghost: after the stale lost runs, so a ghost never takes a real ru
 
 // ── review of 837b87c8: F1 updated_at, F2 waiting jobs, F3 confirm the end, F5 no jobs ──
 
-test("F1: a run updated less than 30 minutes ago is not lost, even when its job is old; 50102488474's own two-second update is", async () => {
+test("F1: a run updated less than its bound ago is not lost, even when its job is old; 50102488474's own two-second update is", async () => {
   const w = lostWorld();
   assert.equal(Date.parse(w.run.updated_at) - Date.parse(w.run.created_at), 2000, "the fixture is the real run's shape");
   assert.equal((await watch(w)).out.lost, LOST_PAIR);
   for (const [name, updated_at, why] of [
-    ["updated 10 minutes ago (a `queue: max` group advanced)", ago(10), /it was updated less than 30 min ago/],
-    ["updated 29 minutes ago", ago(29), /it was updated less than 30 min ago/],
+    ["updated 3 minutes ago (a `queue: max` group advanced)", ago(3), /it was updated less than 10 min ago/],
+    ["updated 9 minutes ago", ago(9), /it was updated less than 10 min ago/],
     ["no updated_at", undefined, /when it was last updated could not be read/],
     ["an updated_at that is not a date", "soon", /when it was last updated could not be read/],
   ]) {
@@ -1346,7 +1367,7 @@ test("F1: a run updated less than 30 minutes ago is not lost, even when its job 
     assert.deepEqual(x.posts, [], name);
     assert.match(c.text, why, name);
   }
-  assert.equal(lostDecision({ run: { ...w.run, updated_at: ago(30) }, jobs: lostJobs(), pendingEnvironments: [], now: NOW }).lost, true, "exactly 30 minutes counts");
+  assert.equal(lostDecision({ run: { ...w.run, updated_at: ago(10) }, jobs: lostJobs(), pendingEnvironments: [], now: NOW }).lost, true, "exactly 10 minutes counts");
 });
 
 test("F2: a job `waiting` is on a protection rule and is never a lost runner", async () => {
@@ -1356,7 +1377,7 @@ test("F2: a job `waiting` is on a protection rule and is never a lost runner", a
   assert.equal(out.lost, "");
   const c = await cancelLost(w);
   assert.deepEqual(w.posts, []);
-  assert.match(c.text, /no job has waited 30 min or more with no runner and no step/);
+  assert.match(c.text, /no job has waited 10 min or more with no runner and no step/);
 });
 
 test("F3: CANCELLED only when the run reads completed after the wait; the wait is five seconds, once", async () => {
@@ -1415,7 +1436,7 @@ test("F5: an untried ghost row with no jobs at all is never lost and keeps the `
   assert.doesNotMatch(v.text, /LOST/);
   const c = await cancelLost(w, LOST_PAIR, {}, data);
   assert.deepEqual(w.posts, []);
-  assert.match(c.text, /no job has waited 30 min or more/);
+  assert.match(c.text, /no job has waited 10 min or more/);
   const src = fs.readFileSync(path.join(ROOT, "tools", "run-watchdog-data.mjs"), "utf8");
   assert.match(src, /These five have NO jobs at all/);
   assert.match(fs.readFileSync(path.join(ROOT, "docs", "RUNBOOK.md"), "utf8"), /The five 2026-12-07 incident rows have no jobs at all, so they never qualify/);

@@ -1018,7 +1018,7 @@ The held run never reached a runner, so the cancel interrupts nothing.
 started it (queued, no runner, no step, 18 hours), and 15 later Signer runs were
 cancelled behind it. The held rule could not take it (its root IS acknowledged).
 The watchdog now cancels such a run itself, in every workflow: when a job has
-been `queued` for 30 minutes with no runner and no step (a job `waiting` is on a
+been `queued` for 30 minutes (a Signer run: 10) with no runner and no step (a job `waiting` is on a
 protection rule, which the held path owns), the run itself has not been updated
 for 30 minutes, no job of the run is in progress, and no deployment waits for an
 answer, its `cancel-held` job cancels the run (after reading all of it again),
