@@ -96,15 +96,6 @@ export function readmeCeiling(cap, floorReads2MiB = FLOOR_READS_2MIB_CATALOGUE) 
  */
 export const FLOOR_READS_README_FILE = false;
 
-/**
- * Contract 7.3.0 (BOT-109 (c)): the registry omits every inline README that has
- * a `readme_file` now, whatever the catalogue's size. The coordinator's decision
- * of 2026-12-21: the catalogue was 886,414 bytes against the 1 MiB that 0.2.6
- * and 0.2.7 still read (about 15% of clients), and dropping the duplicate frees
- * about 340 KB. Cost: 0.2.6/0.2.7 show no README text (they do not read
- * `readme_file`); 0.2.8+ reads the file. Rule (b)'s line stays as the fallback.
- */
-export const OMIT_READMES_NOW = true;
 
 /** How many listings the warning names. */
 export const NAMED_LISTINGS = 3;
