@@ -12,9 +12,9 @@
 //
 //   `bot/ingest.mjs`     — a RELEASE. Two typed facts, everything else read out
 //                          of the attested bundle. It proves ownership, verifies
-//                          the attestation against a root-signed
-//                          reusable-workflow allowlist, and writes the listing
-//                          itself. This is the trust boundary.
+//                          the build attestation against the repository being
+//                          listed, and writes the listing itself. This is the
+//                          trust boundary.
 //
 //   `bot/run-checks.mjs` — a HAND-EDITED listing in a pull request. It reads
 //                          files somebody wrote and asks whether they describe
@@ -38,7 +38,7 @@ export const PHASE_3_CHECKS = [
   {
     code: "E_WORKFLOW_NOT_ALLOWED",
     name: "reusable-workflow allowlist",
-    why: "landed in bot/ingest.mjs, against the root-signed trust.json. Not checked on the pull-request path.",
+    why: "retired on 2026-12-20 (step R4a): there is no pinned build workflow, so neither path holds the commit of the release workflow that built a release to a list. bot/ingest.mjs still requires the attestation, issued to the repository being listed, signed and covering the bytes.",
   },
   {
     code: "E_OWNERSHIP_UNPROVEN",

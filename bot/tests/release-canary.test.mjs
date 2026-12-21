@@ -194,14 +194,17 @@ test("a healthy week is green: one release per allowlisted SHA, every bundle ver
 
 // ── BOT-88's three fixtures ────────────────────────────────────────────────
 
-// Watched failing: with `runCanary` dropping the error findings
-// `verifyAttestation` returns (the `for` over `verified.findings` made to
-// push nothing), this is green-by-omission for E_WORKFLOW_NOT_ALLOWED and red.
-test("BOT-88: a release whose .10 is not allowlisted fails, E_WORKFLOW_NOT_ALLOWED", async () => {
+// Watched failing: with the `.10 === sha` comparison deleted from
+// `verifyBundle`, this is green. It used to expect E_WORKFLOW_NOT_ALLOWED from
+// `verifyAttestation`; since R4a (owner, 2026-12-20) ingest holds `.10` to no
+// allowlist, so the canary's own comparison is the only thing that sees a
+// release built through a commit it was not filed under.
+test("BOT-88: a release whose .10 is not allowlisted fails, RELEASE_CANARY_WRONG_SIGNER and no retired code", async () => {
   const [a] = SHAS;
   const report = await run(world({ cert: { [a]: { signerDigest: "f".repeat(40), signerUri: `https://github.com/${SIGNER_WORKFLOW}@${"f".repeat(40)}` } } }));
   assert.equal(report.status, "red");
-  assert.ok(findingsFor(report, a).some((f) => f.code === "E_WORKFLOW_NOT_ALLOWED"), JSON.stringify(report.findings));
+  assert.ok(findingsFor(report, a).some((f) => f.code === "RELEASE_CANARY_WRONG_SIGNER"), JSON.stringify(report.findings));
+  assert.ok(!findingsFor(report, a).some((f) => f.code === "E_WORKFLOW_NOT_ALLOWED"), "E_WORKFLOW_NOT_ALLOWED is retired; nothing emits it");
   const v = verdictOf(report, null);
   assert.ok(v.hexes.includes(a), "the alarm names the allowlisted commit whose canary failed");
 });

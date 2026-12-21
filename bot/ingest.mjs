@@ -14,15 +14,15 @@
 // The submitter supplies **two facts**: a repository and a release tag. The bot
 // then, in order:
 //
-//   1. reads the reusable-workflow allowlist out of a ROOT-SIGNED trust.json,
-//      and stops here if there is no root (which is today's state, on purpose);
+//   1. verifies a ROOT-SIGNED trust.json, and stops here if there is no root;
 //   2. proves the submitter controls the repository;
 //   3. finds the release and its `.astraplugin` assets, and checks each URL
 //      sits under that repository's release namespace;
 //   4. HEADs, downloads under a cap, and hashes;
-//   5. verifies the build attestation against the repository AND the pinned
-//      reusable-workflow commit — the second is what makes the first mean
-//      something;
+//   5. verifies the build attestation: issued to the repository being listed,
+//      covering these bytes, built from the tag. Which commit of the release
+//      workflow ran is no longer held to a list (R4a, 2026-12-20: the owner
+//      retired the pinned build workflow; `bot/lib/attestation.mjs`);
 //   6. and only then opens the archive, because until step 5 the bytes are a
 //      stranger's and nothing read out of them is worth anything.
 //
@@ -239,7 +239,7 @@ export async function ingest(opts, deps = {}) {
   }
   if (f.errors.length) return finish(f, null, opts);
 
-  // ── 1. the allowlist, from a root-signed document ─────────────────────────
+  // ── 1. the trust document, root-signed ────────────────────────────────────
   //
   // First, not last. Every later check is cheaper to skip than to run, and more
   // importantly: if there is no root, the bot has no basis for any of its
@@ -261,7 +261,7 @@ export async function ingest(opts, deps = {}) {
     return finish(f, null, opts);
   }
   f.pass("E_TRUST_UNPROVISIONED", "trust",
-    `trust.json serial ${trust.serial}, signed by ${trust.key_id}, allows ${trust.allowlist.length} release-workflow commit(s)`);
+    `trust.json serial ${trust.serial}, signed by ${trust.key_id}`);
 
   // ── 2. the release ────────────────────────────────────────────────────────
   let release;
@@ -369,7 +369,6 @@ export async function ingest(opts, deps = {}) {
         file: spilled.file,
         repo: opts.repo,
         signerWorkflow,
-        allowlist: trust.allowlist,
         artifactSha256: digest,
         // ID-28 row .14: the ref that built these bytes is the tag being
         // listed. Only this function knows which tag was submitted.
@@ -1239,7 +1238,7 @@ export async function verifyFacts(opts, deps = {}) {
     fs.writeFileSync(file, bytes);
 
     const att = await attest({
-      file, repo: lease.repo, signerWorkflow, allowlist: trust.allowlist, artifactSha256: digest,
+      file, repo: lease.repo, signerWorkflow, artifactSha256: digest,
       tag: lease.tag, runner: deps.ghRunner,
     });
     for (const x of att.findings) {

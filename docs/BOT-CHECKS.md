@@ -424,7 +424,7 @@ Held to the same rules a hand-written listing is held to.
 |---|---|
 | `bot/ingest.mjs` | The pipeline and the order of it |
 | `bot/manifest-probe/` | `plugin.toml`, parsed by `astra-plugin-manifest` — the daemon's crate, linked, not reimplemented |
-| `bot/lib/attestation.mjs` | `gh attestation verify`, and the root-signed workflow allowlist |
+| `bot/lib/attestation.mjs` | `gh attestation verify`, and the root-signed trust document |
 | `bot/lib/ownership.mjs` | `.well-known/astra-plugin-owner`, and the two methods that cannot replace it |
 | `bot/lib/bundle.mjs` | The archive, read in memory and never extracted |
 | `bot/lib/names.mjs` | Typosquatting and trademarks |

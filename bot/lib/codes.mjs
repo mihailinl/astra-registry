@@ -208,6 +208,14 @@ export const CODES = {
     title: "The attestation was issued to another repository",
     remedy: "The bundle was built somewhere other than the repository being listed. That is exactly the case this check exists to catch.",
   },
+  // RETIRED 2026-12-20 (step R4a): nothing emits it. The owner decided there
+  // is no pinned build workflow, so the bot no longer holds the attested
+  // `.10` commit to trust.json's `reusable_workflow_shas`
+  // (`bot/lib/attestation.mjs`, its head). The entry stays, title and remedy
+  // unchanged, because decision records written before then carry the code
+  // and still render through this table, FLOW-13's token file still has its
+  // row, and renaming or dropping a code is a breaking change (the head of
+  // this file).
   E_WORKFLOW_NOT_ALLOWED: {
     level: "error", stage: "attestation", fix: "new_tag",
     title: "The build ran a release workflow this registry does not allow",

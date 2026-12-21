@@ -200,9 +200,9 @@ export const FIXTURE_SIGNER_WORKFLOW =
 /**
  * A `gh attestation verify` that answers the way GitHub does.
  *
- * `signerDigest` is what the whole check turns on: the resolved commit of the
- * reusable workflow. A test that wants `E_WORKFLOW_NOT_ALLOWED` changes this
- * one string and nothing else.
+ * `signerDigest` is the resolved commit of the reusable workflow (`.10`).
+ * Since R4a (2026-12-20) the bot holds it to no allowlist, only requires it
+ * present; `null` is a certificate without one.
  *
  * **`--signer-workflow` is read, not ignored.** It used to be: this stub looked
  * at `--repo` and nothing else, so the 95-test ingest suite and the 45-test

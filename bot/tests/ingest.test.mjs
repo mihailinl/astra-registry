@@ -553,9 +553,8 @@ await test("with no signed trust.json, nothing is listed and the reason says so"
   // ["E_WORKFLOW_NOT_ALLOWED"]`. That is the run getting further, correctly:
   // the test was asserting a state of the world, not a behaviour.
   //
-  // What it exists for survives. With nothing delegated there is no allowlist
-  // to check an attestation against, and the bot must stop at the anchor rather
-  // than proceed on a catalogue nobody vouched for.
+  // What it exists for survives. With no root-signed trust.json the bot must
+  // stop at the anchor rather than proceed on a catalogue nobody vouched for.
   const r = await run({
     assets: [conformingAsset()],
     // The COMPILED roots, which is what production uses: `rootKeys` is left
@@ -579,7 +578,8 @@ await test("the published trust.json delegates a non-empty allowlist", () => {
   assert(verdict.ok, verdict.message ?? "the committed trust.json does not verify under the roots");
   assert(
     verdict.allowlist.length > 0,
-    "it verifies but delegates no reusable-workflow commit, so every release ingest would stop at E_WORKFLOW_NOT_ALLOWED",
+    "it verifies but delegates no reusable-workflow commit, so tools/release-canary.mjs has nothing to canary " +
+      "(ingest no longer reads the list: R4a, 2026-12-20)",
   );
 });
 
@@ -746,11 +746,49 @@ await test("E_ATTESTATION_REPO_MISMATCH — a certificate naming another reposit
   assertBlockedWith(r, "E_ATTESTATION_REPO_MISMATCH");
 });
 
-await test("E_WORKFLOW_NOT_ALLOWED — a valid attestation from a workflow nobody pinned", async () => {
-  const r = await run({ assets: [conformingAsset()], signerDigest: "c".repeat(40) });
-  assertBlockedWith(r, "E_WORKFLOW_NOT_ALLOWED");
-  const finding = r.findings.find((i) => i.code === "E_WORKFLOW_NOT_ALLOWED");
-  assert(finding.message.includes("c".repeat(40)), "the comment names the commit that was refused");
+// R4a (owner, 2026-12-20): there is no pinned build workflow. This was the
+// `E_WORKFLOW_NOT_ALLOWED` test, and it is turned round rather than deleted:
+// the commit it names is the one `plugin-release/v1` points at today, which
+// the served trust.json serial 6 does not list, and every fresh
+// `astra-plugin init-ci` pinned it and was refused. Watched failing: with the
+// `.10`-against-allowlist branch restored in `verifyAttestation`, both runs
+// block with E_WORKFLOW_NOT_ALLOWED.
+const PLUGIN_RELEASE_V1 = "b43526241b57e9ee0fda27933662f7cba2285209";
+
+await test("R4a: a valid attestation from a workflow commit nobody allowlisted is listed", async () => {
+  for (const sha of [PLUGIN_RELEASE_V1, "c".repeat(40)]) {
+    const r = await run({
+      assets: [conformingAsset()],
+      signerDigest: sha,
+      signerUri: `https://github.com/${DEFAULT_SIGNER_WORKFLOW}@${sha}`,
+    });
+    assert(!r.blocked, `${sha} was refused: ${JSON.stringify(r.findings.filter((i) => i.level === "error"))}`);
+    assert(!codes(r).includes("E_WORKFLOW_NOT_ALLOWED"), "a retired code was emitted");
+  }
+});
+
+await test("R4a: an unlisted workflow commit does not excuse a certificate from another repository", async () => {
+  const r = await run({ assets: [conformingAsset()], signerDigest: PLUGIN_RELEASE_V1, certRepo: "someone-else/other" });
+  assertBlockedWith(r, "E_ATTESTATION_REPO_MISMATCH");
+});
+
+await test("R4a: an unlisted workflow commit does not excuse a missing attestation", async () => {
+  const r = await run({
+    assets: [conformingAsset()],
+    signerDigest: PLUGIN_RELEASE_V1,
+    ghFail: "no attestations found for a-stranger/dice-roller",
+  });
+  assertBlockedWith(r, "E_ATTESTATION_MISSING");
+});
+
+await test("R4a: a certificate with no .10 at all is still refused", async () => {
+  // `.10` is held to no list, but it must still be THERE: ID-28's presence
+  // row is untouched, and "we could not read which commit signed this" is
+  // not "any commit may sign this".
+  const r = await run({ assets: [conformingAsset()], signerDigest: null });
+  assertBlockedWith(r, "E_ATTESTATION_INVALID");
+  assert(r.findings.some((i) => i.code === "E_ATTESTATION_INVALID" && i.message.includes("job_workflow_sha")),
+    JSON.stringify(r.findings.filter((i) => i.level === "error")));
 });
 
 await test("the default signer-workflow pin names a file that actually exists", () => {

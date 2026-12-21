@@ -15,9 +15,10 @@
 //
 // For every allowlisted commit it takes the newest canary Release built
 // through it, downloads and hashes each bundle, runs `gh attestation verify`
-// through the SAME `verifyAttestation` ingest uses — ID-28's ten fields, `.10`
-// against the root-signed allowlist, the subject digest, `.12` — and then asks
-// what only the canary can ask:
+// through the SAME `verifyAttestation` ingest uses — ID-28's ten fields, the
+// subject digest, `.12` — and then asks what only the canary can ask (since
+// R4a, 2026-12-20, ingest no longer holds `.10` to the allowlist at all, so the
+// first comparison below is the only place `.10` meets a commit):
 //
 //   * `.10` is THIS commit, not merely an allowlisted one. A caller whose pin
 //     moved to the other allowlisted commit builds a perfectly valid release
@@ -253,7 +254,7 @@ const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
  * One bundle: download, hash, verify, and the canary's own comparisons.
  * Returns its findings and, when the certificate was read, its fields.
  */
-async function verifyBundle({ sha, release, tagCommit, asset, allowlist, deps, dir }) {
+async function verifyBundle({ sha, release, tagCommit, asset, deps, dir }) {
   const out = [];
   const where = asset.name;
   const prefix = `https://github.com/${CANARY.repo}/releases/download/${release.tag_name}/`;
@@ -275,7 +276,6 @@ async function verifyBundle({ sha, release, tagCommit, asset, allowlist, deps, d
     file,
     repo: CANARY.repo,
     signerWorkflow: SIGNER_WORKFLOW,
-    allowlist,
     artifactSha256: sha256(bytes),
     tag: release.tag_name,
     runner: deps.ghRunner,
@@ -324,7 +324,7 @@ export async function runCanary({ allowlist, releases, tags, now, deps }) {
       const read = [];
       let verifiedCount = 0;
       for (const asset of bundles) {
-        const r = await verifyBundle({ sha, release, tagCommit, asset, allowlist, deps, dir });
+        const r = await verifyBundle({ sha, release, tagCommit, asset, deps, dir });
         findings.push(...r.findings);
         if (r.fields) read.push({ where: asset.name, fields: r.fields });
         if (r.fields && r.findings.length === 0) verifiedCount++;

@@ -256,12 +256,10 @@ the attestation, and in what the daemon hashes: one number in three places.</p>`
 
   return `<h3>Verify it yourself</h3>
 <pre class="copy"><code>${esc(cmd)}</code></pre>
-<p class="thin">Step 3 is the check this registry ran before listing, less one thing: the bot
-pins <code>--signer-workflow</code> to a commit SHA out of the root-signed
-<code>trust.json</code>, while the command above names the workflow without a pin. That is the
-difference between &ldquo;the reusable workflow we allow built it&rdquo; and &ldquo;that workflow
-at whichever commit&rdquo;. To close it, read <code>reusable_workflow_shas</code> out of
-<a href="/registry/v1/trust.json"><code>trust.json</code></a> and append <code>@&lt;sha&gt;</code>.
+<p class="thin">Step 3 is the check this registry ran before listing. Like the command above,
+the bot names the release workflow without pinning its commit (since 2026-12-20 there is no
+pinned build workflow), and it also checks that the certificate names this plugin&rsquo;s
+repository and the tag being listed.
 <strong>Do not drop the flag.</strong> Without it <code>gh</code> builds its identity matcher from
 <code>--repo</code>, and these certificates name the reusable workflow's repository rather than the
 plugin's, so the command fails on a perfectly good artifact.</p>`;

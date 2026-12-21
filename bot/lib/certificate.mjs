@@ -392,10 +392,11 @@ export function repoFromUri(uri) {
  * because the thing to compare them against (MIG-20's baseline, an identity
  * record) does not exist until then.
  *
- * `.10` is not re-checked here: `verifyAttestation` holds it against the
- * root-signed allowlist, which is the only place that knows the allowlist, and
- * two checks emitting `E_WORKFLOW_NOT_ALLOWED` would be two answers to one
- * question. `.13` is compared with the Release at ingest step 10, where the
+ * `.10` is required PRESENT here and held to nothing else: `verifyAttestation`
+ * used to hold it against the root-signed `reusable_workflow_shas`
+ * (`E_WORKFLOW_NOT_ALLOWED`), and the owner retired that on 2026-12-20 (R4a,
+ * the head of `bot/lib/attestation.mjs`). Do not re-add a `.10` comparison
+ * here without that decision being reversed. `.13` is compared with the Release at ingest step 10, where the
  * Release is. This function owns the rows nothing else was checking: presence,
  * `.9`, `.11`, `.14` and `.20`.
  *
