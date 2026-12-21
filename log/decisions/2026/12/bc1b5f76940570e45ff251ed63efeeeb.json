@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:b40d1d4e08855c0c857d99ba8816aef40786569e4ad9baf6f007053eface6ca0"
+  ],
+  "commit": "87ce8055a58a35258c1932abcadce3479d583689",
+  "decided_at": "2026-12-21T16:18:26Z",
+  "decision_id": "bc1b5f76940570e45ff251ed63efeeeb",
+  "fingerprint": "0db7bb71fa0406d7",
+  "plugin_id": "ytmd-controller",
+  "reasons": [
+    "E_TRADEMARK"
+  ],
+  "repo": "sskyl1n/YTMDesktop-Astra",
+  "repository_id": "1504466673",
+  "repository_owner_id": "196561222",
+  "run": "50843730514/1",
+  "schema": "astra.registry.decision/1",
+  "state": "refused",
+  "submission_id": "1489156f-ac43-42ba-ba17-0b37c4d836b9",
+  "tag": "v0.1.1",
+  "trigger": "panel",
+  "version": "0.1.1"
+}
