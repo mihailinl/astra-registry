@@ -978,8 +978,15 @@ coverage and Registry index are no longer wakers. Its summary
 page lists each stale run with its age, each workflow with no successful run
 inside its bound (`tools/run-watchdog-data.mjs`: 16 h ingest and moderation, 12 h
 coverage, signer, detectors and the index, 36 h served-set and the daily ones),
-and the known ghosts. It is red, in the Actions tab and in GitHub's failure
-e-mail, when anything is stale or silent; the verdict job needs no runner from
+and the known ghosts. A workflow that computes its own alert verdict and ends its
+run red on purpose when the verdict is red (Deadline watch, Moderation coverage,
+Detectors: the `verdict` of their rows in that file) is alive when its newest run
+inside the bound reached the verdict, red or not: it is listed apart as "alive,
+own verdict red" and its own alert pages for the verdict, so it is neither
+SILENT nor a red watchdog. A run that failed before its verdict (checkout, setup,
+a crash in the verdict step), was cancelled or never started is not alive: such a
+workflow is SILENT after its bound as before. It is red, in the Actions tab and
+in GitHub's failure e-mail, when anything is stale or silent; the verdict job needs no runner from
 environment `alerts`, so it turns red even when the alarm job hangs. The
 alarm to Telegram is sent once per state through the same action as every
 other check, and its alert job posts the heartbeat of receiver check
