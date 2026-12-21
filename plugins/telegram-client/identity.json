@@ -1,0 +1,8 @@
+{
+  "schema": "astra.registry.identity/1",
+  "plugin_id": "telegram-client",
+  "repository_id": "1203676452",
+  "repository_owner_id": "193032699",
+  "repo": "mihailinl/AstraPlugins",
+  "token_hash": "d678880156be50b5"
+}

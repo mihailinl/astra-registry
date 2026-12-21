@@ -1,0 +1,27 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:6889452ac4b6460c426f0577219986d471b92dbe6f5e26fe360924a77812c967",
+    "macos-arm64:65ee55399797fd425707f5aa2d3150df5796bf9ac5ae038a58e28d9eb5144459",
+    "windows-x64:59951cfe271177272d101008b04731ecac0d148b283dbb65c58b6a255cdc4012"
+  ],
+  "commit": "ac7ca5a406ad01e26787b7e1139d663dbd7e2321",
+  "decided_at": "2026-12-21T22:24:59Z",
+  "decision_id": "f34231ec79cdd791c20650cb712a4474",
+  "fingerprint": "9af36a3ae21b3234",
+  "plugin_id": "companion-cat",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "mihailinl/AstraPlugins",
+  "repository_id": "1203676452",
+  "repository_owner_id": "193032699",
+  "run": "50913221747/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "268f8ad8-7a88-4dab-8e81-fdc769600510",
+  "tag": "companion-cat-v0.1.9",
+  "trigger": "ci",
+  "version": "0.1.9"
+}
