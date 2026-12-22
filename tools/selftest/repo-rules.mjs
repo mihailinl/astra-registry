@@ -16,7 +16,7 @@ import { pathToFileURL } from "node:url";
 import { REPO_ROOT } from "../lib/sources.mjs";
 import { DOCUMENT_MEMBERS } from "../lib/priv-rules.mjs";
 import { cleanEnv } from "../lib/git-env.mjs";
-import { CATALOGUE_HOSTS } from "../served-set/host-vs-signed.mjs";
+import { CATALOGUE_HOSTS } from "../served-set/catalogue-host.mjs";
 import { VERDICT_PATH, verdictUrl } from "../signer/verdict-read.mjs";
 import { test, assert, assertEqual, walkRepo, grepRepo, isSuiteFile, tmp } from "./harness.mjs";
 

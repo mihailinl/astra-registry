@@ -30,8 +30,9 @@ import { SIGNED_FILES, fetchSignedHead, serialsAt } from "../signer/plan.mjs";
 import { emit, finding, verdict } from "./report.mjs";
 import { SIGNER_WORKFLOW, gather, mainsList, serve85 } from "./main-vs-signed.mjs";
 import { fetchServed, serve39 } from "./served-vs-signed.mjs";
+import { CATALOGUE_HOSTS } from "./catalogue-host.mjs";
 import {
-  CATALOGUE_HOSTS, artifactNameFrom, extraPathVerdict, fetchHosts, hostAgeVerdicts, probeExtraPaths, probePaths, serve39Hosts,
+  artifactNameFrom, extraPathVerdict, fetchHosts, hostAgeVerdicts, probeExtraPaths, probePaths, serve39Hosts,
 } from "./host-vs-signed.mjs";
 import { runwayVerdict } from "./runway.mjs";
 import { actionsRunLookup, gitAncestry, provenance, runsInScope, signedCommits } from "./provenance.mjs";

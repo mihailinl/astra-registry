@@ -17,7 +17,7 @@ import { assetMismatch, namedAssets } from "../../lib/catalogue-assets.mjs";
 import { HARD_MAX_SIGNED_DOCUMENT_BYTES } from "../../lib/signed-shape.mjs";
 import {
   CATALOGUE_HOSTS, SERVED_JSON_PATH, fetchFailed, fetchOne, fetchWitness, isArmedGateRefusal, readWitness,
-} from "../host-vs-signed.mjs";
+} from "../catalogue-host.mjs";
 import { SIGNED_FILES, inertLine } from "../../signer/signed.mjs";
 
 /** Why a host gave no complete set. Fixed words, so a log and a test name the same thing. */

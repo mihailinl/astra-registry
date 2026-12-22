@@ -27,7 +27,7 @@ import { DECIDE_CODES, OLDEST_CLIENTS_KEY_ID } from "../served-set/mirror/decide
 import { FETCH_CODES } from "../served-set/mirror/fetch.mjs";
 import { JUDGED_AGAIN, MIRROR_TRAILER, SIGNER_POLLS, TRIES, mirror, report, signerPublishingLookup } from "../served-set/mirror/run.mjs";
 import { newestSite } from "../served-set/mirror/site.mjs";
-import { CATALOGUE_HOSTS, SERVED_JSON_PATH } from "../served-set/host-vs-signed.mjs";
+import { CATALOGUE_HOSTS, SERVED_JSON_PATH } from "../served-set/catalogue-host.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
 import { buildSignedCommit, commitMessage, testRootKeys } from "../signer/run.mjs";
 import { SIGNED_FILES, fetchSignedHead, headAssetFiles, serialsAt } from "../signer/signed.mjs";

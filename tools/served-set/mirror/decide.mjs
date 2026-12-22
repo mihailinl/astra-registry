@@ -26,7 +26,7 @@
 import { CATALOG_TTL_DAYS, REVOCATIONS_SCHEMA, REVOCATION_TTL_DAYS, verifyEnvelope } from "../../../bot/lib/sign.mjs";
 import { revocationsShapeProblem } from "../../lib/signed-shape.mjs";
 import { isTime } from "../../lib/time.mjs";
-import { WITNESS_FORWARD_SKEW_MS, hasDuplicateMembers, keysValidAt } from "../host-vs-signed.mjs";
+import { WITNESS_FORWARD_SKEW_MS, hasDuplicateMembers, keysValidAt } from "../catalogue-host.mjs";
 import { DOCUMENT_DOMAINS, refusesDroppedKey } from "../../signer/key-window.mjs";
 import { indexSchemaProblem } from "../../signer/plan.mjs";
 import { trustProblem } from "../../signer/run.mjs";

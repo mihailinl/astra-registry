@@ -38,10 +38,13 @@ import { GRACE_MINUTES, emit, finding, minutesSince, verdict } from "../served-s
 import { gather, serve85, sourceOf } from "../served-set/main-vs-signed.mjs";
 import { serve39 } from "../served-set/served-vs-signed.mjs";
 import {
-  AGE_OVER_MAX_AGE_IS_FATAL, CATALOGUE_HOSTS, EXTRA_PATHS, EXTRA_PATHS_FLOOR, HOST, HOST_BASE, RU_HOST,
-  SERVED_JSON_PATH, STATS_PATH, WITNESS_FORWARD_SKEW_MS, WITNESS_GRACE_MINUTES, WITNESS_REREAD_MS,
-  armedWitnessVerdict, artifactNameFrom, extraPathVerdict, fetchHost, fetchHosts, fetchWitness, hostAgeVerdict,
-  hostAgeVerdicts, isArmedGateRefusal, otherSignersList, probeExtraPaths, probePaths, serve39Host, serve39Hosts,
+  CATALOGUE_HOSTS, HOST, HOST_BASE, RU_HOST, SERVED_JSON_PATH, WITNESS_FORWARD_SKEW_MS, WITNESS_GRACE_MINUTES,
+  WITNESS_REREAD_MS, fetchWitness, isArmedGateRefusal,
+} from "../served-set/catalogue-host.mjs";
+import {
+  AGE_OVER_MAX_AGE_IS_FATAL, EXTRA_PATHS, EXTRA_PATHS_FLOOR, STATS_PATH, armedWitnessVerdict, artifactNameFrom,
+  extraPathVerdict, fetchHost, fetchHosts, hostAgeVerdict, hostAgeVerdicts, otherSignersList, probeExtraPaths,
+  probePaths, serve39Host, serve39Hosts,
 } from "../served-set/host-vs-signed.mjs";
 // PROVENANCE_WINDOW_DAYS is deliberately NOT imported. Both fixtures that used
 // to compute an age from it could not see it move (2026-09-22: 7 → 1, nothing

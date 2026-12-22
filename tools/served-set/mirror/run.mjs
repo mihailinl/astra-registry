@@ -28,7 +28,7 @@ import { pathToFileURL } from "node:url";
 
 import { compiledRootKeys } from "../../../bot/lib/roots.mjs";
 import { REPO_ROOT } from "../../lib/sources.mjs";
-import { CATALOGUE_HOSTS, WITNESS_REREAD_MS } from "../host-vs-signed.mjs";
+import { CATALOGUE_HOSTS, WITNESS_REREAD_MS } from "../catalogue-host.mjs";
 import { MIRROR_WORKFLOW } from "../provenance.mjs";
 import { SIGNER_WORKFLOW } from "../main-vs-signed.mjs";
 import { blobRawAt, gitMaybe, gitText } from "../../signer/git.mjs";
