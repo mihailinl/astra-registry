@@ -1664,6 +1664,7 @@ export async function run() {
     // Contract ROLL-65: the line the mirror looks along for its Source-Commit.
     // Both serials it reads there are `serialsAt`'s (tools/signer/signed.mjs).
     "tools/served-set/mirror/run.mjs › mainFacts": [1, "main's first-parent line with no pathspec, the commits a withdrawal list may cover up to"],
+    "tools/served-set/mirror/run.mjs › floorOf": [1, "the commits under `signed`'s head, for the newest one that verifies"],
   }));
 
   await test("entry 128 — every catalogue-serial count under tools/, bot/ and .github/ is one the head check above asks at a merge, and every other `rev-list` there is declared as counting something else", () => {

@@ -1940,7 +1940,7 @@ const FLOORS = new Map(Object.entries({
   "rehearsal-push.mjs": 18,
   "rehearsal-resign.mjs": 13,
   "served-set.mjs": 46,
-  "mirror.mjs": 21,
+  "mirror.mjs": 23,
   "revocations.mjs": 27,
   "cli.mjs": 14,
   "root-delegation.mjs": 17,

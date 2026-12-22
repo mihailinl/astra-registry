@@ -11,12 +11,15 @@
 // same branch, and a run of it can carry a withdrawal. Sharing its concurrency
 // group would not protect it: GitHub keeps one waiting run per group, so a
 // mirror run that joined the queue would cancel the signer run already in it.
-// So the mirror has a group of its own, and waits here while the one job of
-// sign.yml that writes the branch is running. Only that job: some run of
-// sign.yml is open nearly all the time, and waiting for all of them would be
-// waiting for ever. After five minutes the mirror goes on, because the push is
-// fast-forward only on the head it judged: whoever is second is refused by
-// git, and plans again on the new head.
+// So the mirror has a group of its own, and waits here while a run of sign.yml
+// is between the start of its `prepare` job and the end of its `publish` job.
+// `prepare` writes down the head it judged against, and `publish` refuses the
+// whole artifact, a new withdrawal included, when that head has moved: a push
+// in between would cost the oldest clients that withdrawal until the next run.
+// A run that is only queued is not waited for, because some run of sign.yml is
+// open nearly all the time. After five minutes the mirror goes on, because the
+// push is fast-forward only on the head it judged: whoever is second is
+// refused by git, and plans again on the new head.
 //
 // **Exit 0 means that `signed` is not behind the host**: the set is committed
 // now or already there, less a document of an equal serial that stays the
@@ -29,7 +32,7 @@ import { pathToFileURL } from "node:url";
 import { compiledRootKeys } from "../../../bot/lib/roots.mjs";
 import { REPO_ROOT } from "../../lib/sources.mjs";
 import { CATALOGUE_HOSTS, WITNESS_REREAD_MS } from "../catalogue-host.mjs";
-import { MIRROR_WORKFLOW } from "../provenance.mjs";
+import { MIRROR_WORKFLOW, signedCommits } from "../provenance.mjs";
 import { SIGNER_WORKFLOW } from "../main-vs-signed.mjs";
 import { blobRawAt, gitMaybe, gitText } from "../../signer/git.mjs";
 import { SIGNER_TRAILER, buildSignedCommit, commitMessage, pushSigned } from "../../signer/run.mjs";
@@ -45,8 +48,8 @@ export const JUDGED_AGAIN = 3;
 /** ROLL-65 (b): how long one run waits for the signer, all its waits together: ten polls 30 s apart, five minutes. */
 export const SIGNER_POLLS = 10;
 export const SIGNER_POLL_MS = 30_000;
-/** sign.yml's job that writes `signed`. The jobs after it, and the one before, do not hold the branch. */
-const SIGNER_JOB = "publish";
+/** sign.yml's jobs that need `signed` to stay where it is: the one that reads its head, and the one that writes on it. */
+const SIGNER_JOBS = Object.freeze({ reads: "prepare", writes: "publish" });
 
 /** The `Signer:` trailer of a commit this workflow makes: its file's name, as sign.yml's is. */
 export const MIRROR_TRAILER = MIRROR_WORKFLOW.split("/").pop();
@@ -58,8 +61,23 @@ const MAIN_REF = "refs/astra-mirror/main";
 const SHA = /^[0-9a-f]{40}$/;
 const failed = (code, why) => ({ action: "refuse", code, why: inertLine(why) });
 
+/**
+ * What nothing may go back from: the head when it verifies, else its newest
+ * ancestor that does, else null. The branch only ever goes forward, so what a
+ * bad head was pushed over is still under it.
+ */
+export function floorOf({ root, head, rootKeys }) {
+  if (!head.present) return null;
+  if (head.verified) return head;
+  for (const sha of gitText(["rev-list", "--topo-order", "--skip=1", head.sha], { root }).split("\n").filter(Boolean)) {
+    const older = fetchSignedHead({ root, fetch: false, ref: sha, rootKeys });
+    if (older.verified) return older;
+  }
+  return null;
+}
+
 /** Everything decide.mjs asks of `main`, answered by git at the remote's `main` as it is now. */
-export function mainFacts({ root, remote = "origin", head }) {
+export function mainFacts({ root, remote = "origin", floor }) {
   const fetched = gitMaybe(["fetch", "--quiet", "--no-tags", remote, `+refs/heads/main:${MAIN_REF}`], { root });
   if (!fetched.ok) throw new Error(`main could not be fetched: ${fetched.error}`);
   const at = (sha) => ({
@@ -69,15 +87,15 @@ export function mainFacts({ root, remote = "origin", head }) {
   });
   const tip = gitText(["rev-parse", "--verify", `${MAIN_REF}^{commit}`], { root });
   const listSerialAt = (sha) => serialsAt({ root, sha }).revocations;
-  const trailers = head.present ? trailersOf(gitText(["log", "-1", "--format=%B", head.sha], { root })) : {};
+  const trailers = floor ? trailersOf(gitText(["log", "-1", "--format=%B", floor.sha], { root })) : {};
   const named = (trailer) => (SHA.test(String(trailers[trailer] ?? "")) ? trailers[trailer] : null);
   return {
     tip: at(tip),
     contains: (ancestor, descendant) => gitMaybe(["merge-base", "--is-ancestor", ancestor, descendant], { root }).ok,
     indexSerialAt: (sha) => serialsAt({ root, sha }).index,
-    headSource: named("Source-Commit"),
-    headIndexSource: named("Index-Source-Commit"),
-    headAssets: () => headAssetFiles({ root, sha: head.sha }),
+    floorSource: named("Source-Commit"),
+    floorIndexSource: named("Index-Source-Commit"),
+    floorAssets: () => headAssetFiles({ root, sha: floor.sha }),
     newestWithListSerial(serial) {
       // Newest first, and DEC-9's count never rises on the way back along
       // main's own line, so the first commit at or below the serial is it.
@@ -95,10 +113,16 @@ export function mainFacts({ root, remote = "origin", head }) {
 }
 
 /**
- * Whether sign.yml's `publish` job is running, asked of the Actions API with
- * the run's own token: the runs in progress, then the jobs of each.
+ * Whether a run of sign.yml is between the start of `prepare` and the end of
+ * `publish`, asked of the Actions API with the run's own token: the newest
+ * runs, then the jobs of each that is not over.
  *
- * @returns {() => Promise<string|null>} the job that is running, or null
+ * The jobs decide and the run's own status does not. Between the two jobs a
+ * run is `queued` or `waiting` again, for a runner or for the environment,
+ * and that is the very moment `prepare` has read the head and nothing has
+ * been pushed. A run whose `prepare` has not started has read no head yet.
+ *
+ * @returns {() => Promise<string|null>} what is waited for, or null
  */
 export function signerPublishingLookup({ repo, token, fetchImpl = fetch, api = "https://api.github.com" }) {
   const file = SIGNER_WORKFLOW.split("/").pop();
@@ -113,9 +137,15 @@ export function signerPublishingLookup({ repo, token, fetchImpl = fetch, api = "
     return answer;
   };
   return async () => {
-    for (const run of await list(`workflows/${file}/runs?status=in_progress&per_page=100`, "workflow_runs")) {
+    const runs = await list(`workflows/${file}/runs?per_page=100`, "workflow_runs");
+    for (const run of runs.filter((r) => r.status !== "completed")) {
       const jobs = await list(`runs/${run.id}/jobs?per_page=100`, "jobs");
-      if (jobs.some((j) => j.name === SIGNER_JOB && j.status === "in_progress")) return `the ${SIGNER_JOB} job of ${file} run ${run.id} is running`;
+      const status = (name) => jobs.find((j) => j.name === name)?.status;
+      // GitHub lists a job only once the jobs it needs are over, so a
+      // `publish` that is not in the answer is one that is still to come.
+      if (["in_progress", "completed"].includes(status(SIGNER_JOBS.reads)) && status(SIGNER_JOBS.writes) !== "completed") {
+        return `${file} run ${run.id} is between its ${SIGNER_JOBS.reads} and its ${SIGNER_JOBS.writes}`;
+      }
     }
     return null;
   };
@@ -152,12 +182,13 @@ export function mirrorMessage(record, runUrl) {
  * @param {object} o
  * @param {string} o.root
  * @param {string} o.runUrl
- * @param {() => Promise<string|null>} o.signerPublishing  the signer's job that is running, or null (`signerPublishingLookup`)
+ * @param {() => Promise<string|null>} o.signerPublishing  the signer run to wait for, or null (`signerPublishingLookup`)
+ * @param {number} [o.runAttempt]  which attempt of the run this is: a re-run keeps the run's address
  * @returns {Promise<{action: "committed", sha: string, set: object, documents: object, moved: string[], notes: string[]}
- *   | {action: "unchanged", set: object, documents: object, notes: string[]} | {action: "refuse", code: string, why: string}>}
+ *   | {action: "unchanged", set: object, documents: object, notes: string[]} | {action: "repeated", sha: string} | {action: "refuse", code: string, why: string}>}
  */
 export async function mirror({
-  root, remote = "origin", runUrl, signerPublishing, hosts = CATALOGUE_HOSTS, rootKeys = compiledRootKeys().keys,
+  root, remote = "origin", runUrl, runAttempt = 1, signerPublishing, hosts = CATALOGUE_HOSTS, rootKeys = compiledRootKeys().keys,
   maxBytes = maxIndexBytes(), fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   clock = () => new Date(), log = (line) => console.log(line),
 }) {
@@ -165,15 +196,16 @@ export async function mirror({
   const judge = (set) => {
     try {
       const head = fetchSignedHead({ root, remote, rootKeys });
-      const main = mainFacts({ root, remote, head });
-      return { ...decideMirror({ set, head, main, now: clock().toISOString(), rootKeys, maxIndexBytes: maxBytes }), set, head };
+      const floor = floorOf({ root, head, rootKeys });
+      const main = mainFacts({ root, remote, floor });
+      return { ...decideMirror({ set, head, floor, main, now: clock().toISOString(), rootKeys, maxIndexBytes: maxBytes }), set, head };
     } catch (e) {
       return failed(DECIDE_CODES.git, e?.message ?? e);
     }
   };
 
   let polls = SIGNER_POLLS;
-  /** Wait while the signer's job runs. An answer nobody can read is waited for too: it is not the same as nobody there. */
+  /** Wait while the signer is at work. An answer nobody can read is waited for too: it is not the same as nobody there. */
   const signerFirst = async () => {
     for (; ; polls--) {
       let busy;
@@ -205,6 +237,19 @@ export async function mirror({
     }
   };
 
+  // One run makes at most one commit: SERVE-90 finds a commit by its `Run:`
+  // trailer, and two that cite one run read as a forgery. A re-run has the same
+  // address, so what an earlier attempt made is all this run will make.
+  if (runAttempt > 1) {
+    const head = fetchSignedHead({ root, remote });
+    const made = head.present ? signedCommits({ root, ref: head.sha }).find((c) => c.trailers.Run === runUrl) : null;
+    if (made?.sha === head.sha) return { action: "repeated", sha: made.sha };
+    if (made) {
+      return failed(DECIDE_CODES.repeated,
+        `this run already made ${made.sha.slice(0, 12)}, and \`${SIGNED_BRANCH}\` has moved on since; dispatch a new run instead of re-running this one`);
+    }
+  }
+
   let last = null;
   for (let attempt = 1; attempt <= TRIES; attempt++) {
     if (attempt > 1) await sleep(WITNESS_REREAD_MS);
@@ -231,10 +276,14 @@ function output(pairs) {
 
 /** Say what a run did, in its log and its outputs, and answer the exit status: 0 only when `signed` is not behind the host. */
 export function report(done) {
-  output({ committed: String(done.action === "committed"), signed_sha: done.sha ?? "" });
+  output({ committed: String(done.action === "committed"), signed_sha: done.action === "committed" ? done.sha : "" });
   if (done.action === "refuse") {
     console.error(`::error::${done.code}: ${done.why}. Nothing was committed; \`${SIGNED_BRANCH}\` and Pages keep what they have.`);
     return 1;
+  }
+  if (done.action === "repeated") {
+    console.log(`ok    an earlier attempt of this run made ${done.sha}, which is \`${SIGNED_BRANCH}\`'s head; a run commits once`);
+    return 0;
   }
   for (const note of done.notes) console.log(`note  ${note}`);
   const { index, revocations } = done.documents;
@@ -247,12 +296,14 @@ export function report(done) {
 
 async function main(argv) {
   if (argv.length) throw new Error("tools/served-set/mirror/run.mjs takes no argument: there is nothing to aim a mirror run at");
-  const { GITHUB_SERVER_URL: server = "https://github.com", GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, GITHUB_TOKEN: token } = process.env;
+  const { GITHUB_SERVER_URL: server = "https://github.com", GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: runAttempt, GITHUB_TOKEN: token } = process.env;
   // Without these the commit could not name the run that made it, and the
   // signer could not be asked about, so there is no such thing as a local run.
-  if (!repo || !run || !token) throw new Error("this runs in mirror-signed.yml alone: GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_TOKEN are not all set");
+  if (!repo || !run || !runAttempt || !token) {
+    throw new Error("this runs in mirror-signed.yml alone: GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT and GITHUB_TOKEN are not all set");
+  }
   return report(await mirror({
-    root: REPO_ROOT, runUrl: `${server}/${repo}/actions/runs/${run}`, signerPublishing: signerPublishingLookup({ repo, token }),
+    root: REPO_ROOT, runUrl: `${server}/${repo}/actions/runs/${run}`, runAttempt: Number(runAttempt), signerPublishing: signerPublishingLookup({ repo, token }),
   }));
 }
 
