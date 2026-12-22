@@ -302,7 +302,8 @@ find nothing in the procedure that matched it.
 documents (D2) and lays the same four over Pages.
 `.github/workflows/mirror-signed.yml` writes the same branch with what the
 catalogue host serves, takes `trust.json` from `main` as the signer does, and
-holds no key (contract ROLL-65). There is no third publisher,
+holds no key (contract ROLL-65); until the plugins service signs the catalogue
+it runs only when somebody dispatches it. There is no third publisher,
 and a `trust.json` sitting on `main` with neither run behind it is a document
 nobody is serving. Watch the run, then read `signed`'s head and Pages, in that
 order — §7.6 and RC-R1-4's check do the same thing every fifteen minutes.
