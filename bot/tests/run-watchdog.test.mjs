@@ -19,7 +19,7 @@ import test from "node:test";
 import { alertDecision } from "../alert.mjs";
 import { verdictProblems } from "../lib/alert-verdict.mjs";
 import {
-  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, GATE_UNANSWERED_MINUTES, gateSuspects, cancelAndConfirm, CANCEL_SETTLE_LONG_MS, CANCEL_SETTLE_MS, ISO_UTC_RE, LOST_JOB_MINUTES, LOST_SIGNER_JOB_MINUTES, LOST_RELEASE_GRACE_MS, lostDecision, parseLostCandidates, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
+  alarmCodes, alarmIds, cancelDecision, classify, GATE_JOB, gateSuspects, cancelAndConfirm, CANCEL_SETTLE_LONG_MS, CANCEL_SETTLE_MS, ISO_UTC_RE, LOST_JOB_MINUTES, LOST_SIGNER_JOB_MINUTES, LOST_RELEASE_GRACE_MS, lostDecision, parseLostCandidates, MAX_CANCEL_CANDIDATES, MAX_LOST_READS, noRunnerMinutes, readJobs, readTrust31Verdict, SIGNER_PATH, TRUST31_VERDICT_SCHEMA, cronMaxGapMinutes, cronsOf, exitCode, fetchLastSuccess, fetchUnfinished, loadData, main,
   render, runAgeMinutes, silent, UNFINISHED, ghostIdSets,
   fetchVerdictRuns, lastAlive, ownVerdictRed, reachedRedVerdict, VERDICT_LOOKBACK,
 } from "../../tools/run-watchdog.mjs";
@@ -662,8 +662,8 @@ async function cancel(w, ids = String(HELD_ID)) {
   return { code, text: printed };
 }
 
-test("gate held: a Signer waiting on publish past twenty minutes is A_SIGNER_GATE_HELD, named with both verdicts, and a candidate", async () => {
-  assert.equal(data.gate_held_minutes, 20);
+test("gate held: a Signer waiting on publish past ten minutes is A_SIGNER_GATE_HELD, named with both verdicts, and a candidate", async () => {
+  assert.equal(data.gate_held_minutes, 10);
   const w = world();
   const { code, out, text } = await watch(w);
   assert.equal(code, 1);
@@ -693,8 +693,8 @@ test("gate held: a run waiting on another environment, a young one, or one whose
   const other = await watch(world({ environments: ["alerts"] }));
   assert.equal(other.out.codes, "A_RUN_STALE", "waiting on something else: the stale rule, as before");
   assert.equal(other.out.held, "");
-  const young = await watch(world({ run: { ...world().run, created_at: ago(19), run_started_at: ago(19) } }));
-  assert.equal(young.out.codes, "", "19 minutes: neither held nor stale");
+  const young = await watch(world({ run: { ...world().run, created_at: ago(9), run_started_at: ago(9) } }));
+  assert.equal(young.out.codes, "", "9 minutes: neither held nor stale");
   const blind = await watch(world({ pendingFails: true }));
   assert.equal(blind.out.codes, "A_RUN_STALE", "an unread pending_deployments leaves it to the stale rule");
   const ingest = world({ run: { ...world().run, path: ".github/workflows/plugins-ingest.yml", name: "Plugins ingest" } });
@@ -704,7 +704,7 @@ test("gate held: a run waiting on another environment, a young one, or one whose
 
 test("gateSuspects: sign.yml, waiting, older than the bound, never a ghost or this run", () => {
   const r = world().run;
-  const o = { gateHeldMinutes: 20, now: NOW };
+  const o = { gateHeldMinutes: data.gate_held_minutes, now: NOW };
   assert.equal(gateSuspects([r], o).length, 1);
   assert.equal(gateSuspects([{ ...r, status: "queued" }], o).length, 0);
   assert.equal(gateSuspects([{ ...r, path: ".github/workflows/sign.yml.bak" }], o).length, 0);
@@ -727,10 +727,10 @@ const NO_CANCEL = {
   "the run left environment publish": { environments: [] },
   "the run waits on another environment": { environments: ["alerts"] },
   "a non-sign.yml run waiting on publish": { run: { ...world().run, path: ".github/workflows/plugins-ingest.yml", name: "Plugins ingest" } },
-  "the run is younger than gate_held_minutes": { run: { ...world().run, created_at: ago(15), run_started_at: ago(15) } },
-  "the run queued for hours, but its publish job has waited only 15 minutes": { jobCreated: ago(15) },
+  "the run is younger than gate_held_minutes": { run: { ...world().run, created_at: ago(9), run_started_at: ago(9) } },
+  "the run queued for hours, but its publish job has waited only 9 minutes": { jobCreated: ago(9) },
   "how long the publish job has waited cannot be read": { jobsFail: true },
-  "the held commit's root IS acknowledged and the gate has had an hour or less": { jobCreated: ago(GATE_UNANSWERED_MINUTES), verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } },
+  "the held commit's root IS acknowledged and the gate has had ten minutes or less": { jobCreated: ago(data.gate_held_minutes), verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } },
   "the held commit's root IS acknowledged, unanswered, but main's head is not": { verdicts: { [HELD_SHA]: true, [MAIN_SHA]: false } },
   "the held commit's root IS acknowledged, unanswered, and main's head verdict is unreadable": { verdicts: { [HELD_SHA]: true, [MAIN_SHA]: answer(503, {}) } },
   "the held verdict's fetch fails": { verdicts: { [HELD_SHA]: () => { throw new Error("ECONNRESET"); }, [MAIN_SHA]: true } },
@@ -782,7 +782,7 @@ test("readTrust31Verdict: a malformed sha is never asked, and a slow service is 
   assert.match(slow.reason, /no answer/);
 });
 
-test("UNANSWERED (2026-12-21, Signer 50756341127 held 13 h at an acknowledged commit): cancelled after an hour, and the next Signer dispatched", async () => {
+test("UNANSWERED (2026-12-21, Signer 50756341127 held 13 h at an acknowledged commit): cancelled after ten minutes, and the next Signer dispatched", async () => {
   for (const mainSha of [MAIN_SHA, HELD_SHA]) {
     const w = world({ mainSha, verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } });
     const { code, text } = await cancel(w);
@@ -791,15 +791,15 @@ test("UNANSWERED (2026-12-21, Signer 50756341127 held 13 h at an acknowledged co
     assert.match(text, /CANCELLED: the gate left an acknowledged commit unanswered/);
     assert.equal(w.posts.filter((p) => p[2].endsWith("/dispatches")).length, 1, "the next Signer run is dispatched");
   }
-  const d = (m) => cancelDecision({ run: world().run, environments: ["publish"], waitedMinutes: m, heldVerdict: { ok: true, root_acknowledged: true }, mainSha: MAIN_SHA, mainVerdict: { ok: true, root_acknowledged: true }, gateHeldMinutes: 20 }).cancel;
-  assert.equal(d(GATE_UNANSWERED_MINUTES), false, "at the bound: still the gate's");
-  assert.equal(d(GATE_UNANSWERED_MINUTES + 1), true, "past it: unanswered");
-  assert.equal(cancelDecision({ run: world().run, environments: ["publish"], waitedMinutes: 600, heldVerdict: { ok: true, root_acknowledged: null }, mainSha: MAIN_SHA, mainVerdict: { ok: true, root_acknowledged: true }, gateHeldMinutes: 20 }).cancel, false, "a verdict that is neither is left alone");
+  const d = (m) => cancelDecision({ run: world().run, environments: ["publish"], waitedMinutes: m, heldVerdict: { ok: true, root_acknowledged: true }, mainSha: MAIN_SHA, mainVerdict: { ok: true, root_acknowledged: true }, gateHeldMinutes: data.gate_held_minutes }).cancel;
+  assert.equal(d(data.gate_held_minutes), false, "at the bound: still the gate's");
+  assert.equal(d(data.gate_held_minutes + 1), true, "past it: unanswered");
+  assert.equal(cancelDecision({ run: world().run, environments: ["publish"], waitedMinutes: 600, heldVerdict: { ok: true, root_acknowledged: null }, mainSha: MAIN_SHA, mainVerdict: { ok: true, root_acknowledged: true }, gateHeldMinutes: data.gate_held_minutes }).cancel, false, "a verdict that is neither is left alone");
 });
 
 test("cancelDecision is the only judge, and says the first condition that fails", () => {
   const w = world();
-  const ok = { run: w.run, environments: ["publish"], waitedMinutes: 17 * 60, heldVerdict: { ok: true, root_acknowledged: false }, mainSha: MAIN_SHA, mainVerdict: { ok: true, root_acknowledged: true }, gateHeldMinutes: 20 };
+  const ok = { run: w.run, environments: ["publish"], waitedMinutes: 17 * 60, heldVerdict: { ok: true, root_acknowledged: false }, mainSha: MAIN_SHA, mainVerdict: { ok: true, root_acknowledged: true }, gateHeldMinutes: data.gate_held_minutes };
   assert.deepEqual(cancelDecision(ok).cancel, true);
   assert.match(cancelDecision({ ...ok, run: { ...w.run, status: "queued" } }).why, /no longer waiting/);
   assert.match(cancelDecision({ ...ok, mainVerdict: { ok: true, root_acknowledged: null } }).why, /not acknowledged either/);
@@ -881,7 +881,7 @@ test("after a cancel, a Signer already pending (or otherwise on its way) is left
 });
 
 test("no cancel, no dispatch; an unreadable run list dispatches nothing; a failed dispatch is red", async () => {
-  const none = world({ jobCreated: ago(30), verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } });
+  const none = world({ jobCreated: ago(30), verdicts: { [HELD_SHA]: true, [MAIN_SHA]: false } });
   await cancel(none);
   assert.deepEqual(none.posts, []);
   const blind = world({ signerReadFails: true });
@@ -1103,10 +1103,10 @@ test("lost: a run waiting on a deployment protection rule is the held case or th
   assert.equal(h.out.lost, "", "not also lost");
   assert.doesNotMatch(h.text, /LOST/);
   // The gate's verdict says it would not be cancelled: still not lost, only alarmed.
-  const kept = world({ jobs: lostJobs(30), jobCreated: ago(30), verdicts: { [HELD_SHA]: true, [MAIN_SHA]: true } });
+  const kept = world({ jobs: lostJobs(30), jobCreated: ago(30), verdicts: { [HELD_SHA]: true, [MAIN_SHA]: false } });
   const k = await watch(kept);
   assert.equal(k.out.lost, "");
-  assert.match(k.text, /not cancelled: the held commit's root IS acknowledged/);
+  assert.match(k.text, /not cancelled: main's head root is not acknowledged/);
   // Another environment waits for an answer: the stale rule, with a pending deployment it is not lost.
   const other = lostWorld({ run: { ...lostWorld().run, status: "waiting" }, environments: ["alerts"] });
   const o = await watch(other);
