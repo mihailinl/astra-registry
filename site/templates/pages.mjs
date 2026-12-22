@@ -202,12 +202,16 @@ when a release carries one, the registry checks it, and refuses it if it does no
 the Minice account that will publish, mint a binding token for your repository, and write it with</p>
 <pre><code>astra-plugin init-ci --binding &lt;token&gt;</code></pre>
 <p>It puts the line <code>astra-binding: &lt;token&gt;</code> into
-<code>.well-known/astra-plugin-owner</code>. Commit and push it: it must be in the commit you tag.</p>
+<code>.well-known/astra-plugin-owner</code>. Commit and push the workflow and
+this file: the binding line must be in the commit you tag.</p>
 
 <h2>3. Publish</h2>
 <pre><code>astra-plugin publish</code></pre>
 <p>Runs the checks that can run locally, asks, tags the commit, pushes that one tag, waits for the
-GitHub Release and opens the submission page. The bytes users install are the bytes on your release
+GitHub Release and opens the submission page. For a first listing, press <strong>Submit</strong> there,
+signed in to the account the repository is bound to; nothing is submitted until you do. If you release
+another way, push the tag and create the GitHub Release first, then run it.</p>
+<p>The bytes users install are the bytes on your release
 page; this registry never hosts them, and never gets a copy to swap. A bot downloads them, parses the
 manifest with the daemon&rsquo;s own parser, and either lists the plugin or tells you exactly which
 check failed and in which file, by a notice to your account.</p>
@@ -221,10 +225,10 @@ at its next run, every 10 minutes, and verifies it from scratch. A tag is a requ
 never a claim the registry believes.</p>
 <p>A release that passes every check publishes at once, marked <em>not reviewed by Astra
 moderators</em> until a moderator reads that version and marks it reviewed; a first listing
-publishes the same way, and nothing adds a delay. Two things wait for a person: a change of hands on
-a listing that already exists (a new repository or identity, a different binding token, or the first
-release of the listing to carry a binding line), and a plugin that asks for <code>dom_access</code>. <a href="../policy/">The policy</a> says why, and
-which windows an approval then waits out.</p>
+publishes the same way, and nothing adds a delay. Two things wait for a moderator: a change of hands on
+a listing that already exists (a new repository or identity, or a different binding token), and a plugin
+that asks for <code>dom_access</code>. Once approved, the release publishes at the registry&rsquo;s next
+run. <a href="../policy/">The policy</a> says why.</p>
 
 <h2>What you are signing up for</h2>
 <ul>
