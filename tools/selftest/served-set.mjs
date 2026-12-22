@@ -26,7 +26,8 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fixtureEnv } from "../lib/git-env.mjs";
 
-import { REVOCATIONS_SCHEMA, TRUST_SCHEMA, signEnvelope } from "../../bot/lib/sign.mjs";
+import { INDEX_SCHEMA, REVOCATIONS_SCHEMA, TRUST_SCHEMA, signEnvelope } from "../../bot/lib/sign.mjs";
+import { signIndex } from "../../bot/sign-index.mjs";
 import { stableStringify } from "../lib/canonical.mjs";
 import { loadTestRoot } from "../testkeys/regenerate.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
@@ -796,6 +797,30 @@ export async function run() {
     }
     const same = serve39Host({ head, headClock: HEAD_CLOCK, served: servedFrom(head), now: minutesAgo(HEAD_CLOCK, 600) });
     assertEqual(same.status, "green", `a host serving signed's four documents byte for byte paged: ${codesOf(same)}`);
+  });
+
+  await test("a host ahead of `signed` by a catalogue that verifies is the mirror's delay for an hour, and nothing else is", () => {
+    // ROLL-65 (h). `signed`'s head is a day old, so its own 30 minutes are long over.
+    const at = (serial, minutesOld, signer = signerFor()) =>
+      signIndex({ signed: { schema: INDEX_SCHEMA, serial, plugins: [] } }, { signer, issuedAt: new Date(Date.parse(HEAD_CLOCK) - minutesOld * 60000) });
+    const head = headFrom({ index: at(7, 1440), revocations: hostHead().documents.revocations });
+    const judge = (doc, overrides = {}) => codesOf(serve39Host({
+      head, headClock: minutesAgo(HEAD_CLOCK, -1440), now: HEAD_CLOCK,
+      served: servedFrom(head, { index: { ok: true, url: "u", status: 200, body: stableStringify(doc), error: null }, ...overrides }),
+    }));
+    const stranger = { key_id: KEY_A, privateKey: generateKeyPairSync("ed25519").privateKey };
+    const DRIFT = "SERVE_39_HOST_DRIFT";
+    for (const [what, doc, want] of [
+      ["a higher serial, 59 minutes old", at(8, 59), ""],
+      ["a higher serial, 61 minutes old", at(8, 61), DRIFT],
+      ["the same serial, signed again", at(7, 5), ""],
+      ["the same serial, issued earlier", at(7, 2000), DRIFT],
+      ["a lower serial, however fresh", at(6, 5), DRIFT],
+      ["a higher serial nobody trusted signed", at(8, 5, stranger), DRIFT],
+      ["a higher serial from two hours ahead", at(8, -120), DRIFT],
+    ]) assertEqual(judge(doc), want, what);
+    // The signature is asked of the trust.json the host itself serves; without one there is nothing to ask.
+    assert(judge(at(8, 5), { trust: { ok: false, url: "u", status: 503, body: null, error: "HTTP 503" } }).includes(DRIFT), "a host with no trust.json was believed");
   });
 
   // ── SERVE-30's «Two signers»: the service signs the list with its own key ───

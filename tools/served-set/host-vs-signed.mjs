@@ -79,7 +79,7 @@
 
 import { createHash } from "node:crypto";
 
-import { REVOCATIONS_SCHEMA, REVOCATION_TTL_DAYS, publicKeyFromBase64, verifyEnvelope } from "../../bot/lib/sign.mjs";
+import { INDEX_SCHEMA, REVOCATIONS_SCHEMA, REVOCATION_TTL_DAYS, publicKeyFromBase64, verifyEnvelope } from "../../bot/lib/sign.mjs";
 import { stableStringify } from "../lib/canonical.mjs";
 import { isTime } from "../lib/time.mjs";
 import { SIGNED_FILES } from "../signer/plan.mjs";
@@ -653,6 +653,39 @@ export function otherSignersList({ body, signedDoc, trust, main = null, mainSeri
   return { same: true, of };
 }
 
+/**
+ * How long a host may serve a newer catalogue than `signed` holds before it is
+ * a finding (contract ROLL-65 (h)). The service signs and serves it first and
+ * the mirror carries it here afterwards, at the latest on its hourly run, so a
+ * host that is ahead is the mirror's delay until that hour is over.
+ */
+export const AHEAD_GRACE_MINUTES = 60;
+
+/**
+ * For how many minutes the catalogue a host serves can have been ahead of
+ * `signed`'s, or null when it is not ahead: a catalogue its clients take
+ * (signed by a key the host's own trust.json delegates for now, not expired),
+ * with a higher serial, or the same serial issued later.
+ *
+ * Counted from its own `issued_at`, the one clock both sides can read. A
+ * catalogue signed again within the hour starts the hour again, so a service
+ * that never stops publishing can hide a mirror that has stopped for as long
+ * as it keeps that up.
+ */
+function minutesAhead({ body, signedDoc, trust, now }) {
+  try {
+    const doc = JSON.parse(body);
+    if (!verifyEnvelope(doc, INDEX_SCHEMA, keysValidAt(trust, now)).ok) return null;
+    const [got, held] = [doc.signed, signedDoc.signed];
+    if (!isTime(got.issued_at) || !isTime(got.expires_at) || Date.parse(got.expires_at) <= Date.parse(now)) return null;
+    const newer = got.serial > held.serial || (got.serial === held.serial && Date.parse(got.issued_at) > Date.parse(held.issued_at));
+    const minutes = minutesSince(got.issued_at, now);
+    return newer && minutes >= -GRACE_MINUTES ? minutes : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The `expires_at` of a withdrawal list as served has passed. False when it cannot be read: that is drift, not expiry. */
 function servedListExpired(body, now) {
   try {
@@ -805,12 +838,20 @@ export function serve39Host({ host = HOST, head, headClock, served, mainList = n
       notes.push(`${rel} on ${host} is not \`signed\`'s yet, ${age?.toFixed(1)} minutes in; the service has ${graceMinutes}`);
       continue;
     }
+    const ahead = name === "index" && served?.trust?.ok
+      ? minutesAhead({ body: got.body, signedDoc: head.documents?.index, trust: served.trust.body, now })
+      : null;
+    if (ahead !== null && ahead <= AHEAD_GRACE_MINUTES) {
+      notes.push(`${host} serves a newer catalogue than \`signed\`@${head.sha.slice(0, 12)}, issued ${ahead.toFixed(1)} minutes ago; the mirror has ${AHEAD_GRACE_MINUTES} (ROLL-65)`);
+      continue;
+    }
     findings.push(finding(
       `SERVE_39_HOST_DRIFT${suffix}`,
       `${host} serves a ${rel} that is not \`signed\`@${head.sha.slice(0, 12)}'s, ` +
       `${age === null ? "at an unreadable time" : `${age.toFixed(0)} minutes`} after that commit (served ` +
       `${got.body.length} bytes, \`signed\` holds ${want.length}). A split view between the branch and the ` +
       "catalogue host is what SERVE-39 exists to find." +
+      (ahead === null ? "" : ` The host's is the newer one, issued ${ahead.toFixed(0)} minutes ago, and the mirror has not carried it here.`) +
       (other?.why ? ` Nor is it the other signer's copy of that list (SERVE-30): ${other.why}.` : ""),
     ));
   }
