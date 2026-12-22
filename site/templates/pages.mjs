@@ -188,7 +188,7 @@ export function publishPage({ repo }) {
 <h1>Publish a plugin</h1>
 <p>One path, and it is the same path for the first release and the hundredth. You never upload a
 file here and you never hold a credential for this repository. The full guide, with the install
-commands and every refusal and its fix, is <a href="${guide}">Publishing a plugin</a>.</p>
+commands, the common refusals and their fixes, is <a href="${guide}">Publishing a plugin</a>.</p>
 
 <h2>1. Give your repository a release workflow</h2>
 <pre><code>astra-plugin init-ci</code></pre>
