@@ -919,16 +919,29 @@ outright, and it will not accept a deleted advisory unless a log entry names it
 as reversed or the deleting commit carries the trailer — which is why §7.2 puts
 the trailer on the deletion.
 
-### 7.12 A red `TRUST-31 set` check on a pull request
+### 7.12 The `TRUST-31 set` check on a pull request
 
-The plugins service runs the bot live only while the bot's code on `main` is
-the tree the owner acknowledged. `TRUST-31 set` runs on every pull request to
-`main` and says whether merging it would change that tree. It is red when it
-would, and its summary names the entries that differ and the files under them.
+`TRUST-31 set` runs on every pull request to `main` and says whether merging it
+would change the bot's code or its rules; its summary names the entries that
+differ and the files under them. It is red when the change touches `root` in
+`tools/lib/trust31-lists.json`, comes from a fork, or cannot be judged. For
+another change it is green, and the summary says that the service acknowledges
+it on merge.
 
-Red means **do not merge yet**. Merged as it is, the pull request puts every
-bot call in shadow, and no author's release publishes until the owner
-acknowledges `main` again. Instead:
+Since 2026-12-22 (contract 7.0.0) no merge pauses the bot. What happens to the
+signing depends on the files:
+
+- **None of them in the trust root the service compiles.** Until its list is
+  cut to `root` in `tools/lib/trust31-lists.json`, that root is longer (97
+  files): count any changed set file under `bot/` (except `bot/tests/`),
+  `tools/` or `policy/` as root. Otherwise merge through a pull request from
+  this repository once `suites` and `registry-selftest` are green; the service
+  acknowledges the change itself and tells the owner.
+- **One of them in that root** (the signing workflow and what its key job loads,
+  the passkey pins and the key lists among them): the bot runs on, but the
+  signer signs nothing at the new commit until the owner acknowledges it, so no
+  release and no withdrawal reaches users meanwhile. **Do not merge yet**; have
+  the branch acknowledged first:
 
 1. The owner acknowledges the branch on the site's operator page (Workshop →
    operator → "pre-acknowledge"), comparing the head and the two digests the
@@ -945,10 +958,10 @@ open the pull request from there.
 
 The check stays red after the owner's acknowledgement until the service
 publishes the read it would ask (`TRUST31_PROPOSED_READ_URL`, unset today), so
-for now the merge waits for the owner's word and not for a green check. It
-**gates nothing**: `main` has no required checks, and merging past a red one is
-choosing the shadow. Green means the pull request touches nothing in the set,
-and needs no acknowledgement.
+for a root change the merge waits for the owner's word and not for a green
+check. It **gates nothing**: `main` has no required checks. Green means nothing
+in the set changed, or only files outside the registry's `root`: read the
+summary, and apply the longer list above.
 
 `node tools/trust31-pr-check.mjs --base origin/main --head <branch>` gives the
 same answer on a desk, and `--at <commit>` prints the three values for any
@@ -1010,7 +1023,7 @@ support to purge it. For the six known ghosts (37655506182, 39698520903,
 (2026-12-21, 08:02Z to 20:58Z): its commit's root WAS acknowledged, and the gate
 still sent nothing for 13 hours; every later Signer run was cancelled behind it.
 The watchdog now cancels such a run itself once the gate has left it more than
-60 minutes and main's head is acknowledged too, then dispatches the next Signer.
+10 minutes and main's head is acknowledged too, then dispatches the next Signer.
 The held run never reached a runner, so the cancel interrupts nothing.
 
 **A run whose job never got a runner (LOST).** Signer run 50102488474
@@ -1103,13 +1116,13 @@ Signer run at a commit whose root is not the acknowledged one waits on
 (1b0bbe01) waited from 2026-12-14 22:53Z after the owner acknowledged a later
 root (#546 with #539), 99 later Signer runs were cancelled before starting,
 and nothing was signed for 17 hours. The watchdog names such a run once its
-`publish` job has waited 20 minutes (`gate_held_minutes`; time spent queued
+`publish` job has waited 10 minutes (`gate_held_minutes`; time spent queued
 behind another Signer run does not count): which run, its commit, that commit's verdict and
 main's head verdict as read, and what was done. It is reported under this code
 only, not also as stale. Its `cancel-held` job then cancels the run itself, and
 only when everything holds when checked again just before the cancel: the run
 still waits on `publish`, it is a sign.yml run whose `publish` job has waited
-more than 20 minutes, its
+more than 10 minutes, its
 commit's verdict is `root_acknowledged: false`, and main's head is another
 commit whose verdict is `root_acknowledged: true`. That is safe because the
 held run can never receive the key, and the next Signer run, at main, will be

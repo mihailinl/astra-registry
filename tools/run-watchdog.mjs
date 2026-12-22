@@ -27,7 +27,7 @@
 //     A run that failed before its verdict (checkout, setup, a crash in the
 //     verdict step), was cancelled or never started is not live.
 //   * SIGNER GATE HELD: a Signer run (sign.yml) waiting on environment
-//     `publish` for more than `gate_held_minutes` (20). The TRUST-31 gate (the
+//     `publish` for more than `gate_held_minutes` (10). The TRUST-31 gate (the
 //     plugins service's deployment protection rule) approves only a commit
 //     whose root the owner acknowledged, and otherwise sends nothing, by
 //     contract; sign.yml's concurrency group does not cancel in progress, so a
@@ -38,8 +38,8 @@
 //     the code says what is wrong. `--cancel-held` (the workflow's
 //     `cancel-held` job, the only one with `actions: write`) cancels it when it
 //     can never be approved and the run at main will be (`cancelDecision`),
-//     or when its root IS acknowledged and the gate has left it unanswered
-//     for over an hour (Signer 50756341127, 2026-12-21: 13 h, a lost event).
+//     or when its root IS acknowledged and the gate never answered it
+//     (Signer 50756341127, 2026-12-21: 13 h, a lost event).
 //   * LOST (a kind of stale, same code A_RUN_STALE, same ids): a run one of whose
 //     jobs GitHub never gave a runner. The job is `queued` with no runner and
 //     not one step for `LOST_JOB_MINUTES` (30; a Signer run 10), the run itself has not been
@@ -320,12 +320,6 @@ export async function readTrust31Verdict(sha, { fetch = globalThis.fetch, timeou
 }
 
 /**
- * How long the gate may leave a run whose commit's root IS acknowledged waiting before it counts as unanswered.
- * The gate answers such a run within a minute; an hour is a lost event, not a slow one.
- */
-export const GATE_UNANSWERED_MINUTES = 60;
-
-/**
  * May the watchdog cancel this held Signer run? Only when every condition
  * holds; the first that does not is the reason it is not cancelled.
  *
@@ -334,8 +328,8 @@ export const GATE_UNANSWERED_MINUTES = 60;
  * never receive the signing key; it only holds the slot. A run at main, whose
  * root IS acknowledged, will be approved, and the next Signer run takes main.
  * A run whose commit IS acknowledged and that the gate has still not answered
- * after `GATE_UNANSWERED_MINUTES` is cancelled too, when main's head is
- * acknowledged: the event was lost, and the next run asks again.
+ * by then is cancelled too, when main's head is acknowledged: the event was
+ * lost, and the next run asks again.
  * Anything unread or unclear leaves the run alone and only alarms.
  */
 export function cancelDecision({ run, environments, waitedMinutes, heldVerdict, mainSha, mainVerdict, gateHeldMinutes }) {
@@ -348,15 +342,13 @@ export function cancelDecision({ run, environments, waitedMinutes, heldVerdict, 
   if (!heldVerdict?.ok) return no(`the held commit's TRUST-31 verdict is unreadable (${heldVerdict?.reason ?? "not read"})`);
   if (heldVerdict.root_acknowledged === true) {
     // UNANSWERED: the gate approves an acknowledged commit within a minute, so one left waiting this long is a
-    // protection-rule event the gate never answered (2026-12-21: Signer 50756341127, 13 h). A fresh run gets a
-    // fresh event; the held one never reached a runner, so cancelling it interrupts nothing.
-    if (!(waitedMinutes > GATE_UNANSWERED_MINUTES)) {
-      return no(`the held commit's root IS acknowledged, so the gate may still approve it (cancelled as unanswered after ${GATE_UNANSWERED_MINUTES} min)`);
-    }
+    // protection-rule event the gate never answered (2026-12-21: Signer 50756341127, 13 h; 2026-12-22: 51159996463,
+    // left standing for the hour this rule then allowed). A fresh run gets a fresh event; the held one never
+    // reached a runner, so cancelling it interrupts nothing.
     if (typeof mainSha !== "string" || !HEX40.test(mainSha)) return no("main's head could not be read");
     if (!mainVerdict?.ok) return no(`main's head TRUST-31 verdict is unreadable (${mainVerdict?.reason ?? "not read"})`);
     if (mainVerdict.root_acknowledged !== true) return no("main's head root is not acknowledged, so a new run would be held too");
-    return { cancel: true, why: `the gate left an acknowledged commit unanswered for over ${GATE_UNANSWERED_MINUTES} min, and a new run at main's head gets a new request` };
+    return { cancel: true, why: `the gate left an acknowledged commit unanswered for over ${gateHeldMinutes} min, and a new run at main's head gets a new request` };
   }
   if (heldVerdict.root_acknowledged !== false) return no("the held commit's TRUST-31 verdict is neither acknowledged nor refused");
   if (typeof mainSha !== "string" || !HEX40.test(mainSha)) return no("main's head could not be read");
