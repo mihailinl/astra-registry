@@ -898,6 +898,14 @@ export async function run() {
       assertEqual(codesOf(judge(newer, { mainSerialNow: 8 })), "", "main moved while the run read, and the host paged for it");
       assertEqual(codesOf(judge(newer, { mainSerialNow: 7 })), "SERVE_39_HOST_DRIFT", "a serial main never reached was put down to a race");
       assertEqual(codesOf(judge(newer, { mainSerialNow: null })), "SERVE_39_HOST_DRIFT", "an unreadable main was taken as a race");
+      // Two advisories minutes apart: signed 7, the host 8, main 9.
+      const third = { ...list({ serial: 9, revocations: [...next.revocations, entry("d")] }), changedAt: minutesAgo(later, 10) };
+      assertEqual(codesOf(judge(newer, { main: third, now: minutesAgo(later, 39) })), "", "the service had 29 minutes for the second advisory, and paged");
+      assertEqual(codesOf(judge(newer, { main: third, now: minutesAgo(later, 41) })), "SERVE_39_HOST_DRIFT", "the service stayed on the first advisory");
+      assertEqual(codesOf(judge(newer, { main: { ...third, changedAt: null }, now: minutesAgo(later, 39) })), "SERVE_39_HOST_DRIFT", "an undated main gave grace");
+      // A run whose checkout is older than signed's head: both have left serial 6.
+      const left = list({ serial: 6, revocations: [entry("a-one")] });
+      assertEqual(codesOf(judge(signList(otherSigner, { at: later, over: left }), { main: left })), "SERVE_39_HOST_DRIFT", "main's list below signed's serial was taken");
       assertEqual(codesOf(judge(signList(otherSigner, { at: later }), { main: null })), "", "a main that does not build is SERVE-85's subject: signed's own list still answers");
     });
 
@@ -922,13 +930,17 @@ export async function run() {
         ["issued in a bare year", raw({ issued_at: "2026" }), "not a time"],
         ["a member named twice", text.replace('"serial": 7', '"serial": 7, "serial": 7'), "names a member twice"],
         ["a number nothing canonicalises", '{"signatures":[],"signed":{"serial":1.5}}', "could not be verified"],
-        ["the registry's own key, other bytes", signList(signerFor(), { at }), "other than the one that signed"],
+        ["the registry's own key, other bytes", signList(signerFor(), { at }), "other than those that signed"],
+        ["a body too deep to walk", `{"signatures":[],"signed":${"[".repeat(6000)}${"]".repeat(6000)}}`, "could not be verified"],
       ];
       for (const [what, doc, why] of cases) {
         const v = judge(doc, { now });
         assertEqual(codesOf(v), "SERVE_39_HOST_DRIFT", `${what} was accepted`);
         assert(v.findings[0].message.includes(why), `${what}: the finding does not say why: ${v.findings[0].message}`);
       }
+      // A planned rotation: signed's copy carries both registry keys, and an old copy under the second is still an old copy.
+      const rotating = headFrom({ trust: two, revocations: signRevocations(list(), { signers: [signerFor(), otherSigner], issuedAt: new Date(HEAD_CLOCK), ttlDays: 7 }) });
+      assertEqual(codesOf(judge(good, { h: rotating, now })), "SERVE_39_HOST_DRIFT", "a copy under the registry's second key passed for the service's");
     });
 
     await test("every other list the host could serve is still a split view, and says why", () => {

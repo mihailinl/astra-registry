@@ -315,7 +315,7 @@ export const OTHER_LIST_MAX_AGE_MINUTES = 13 * 60;
 /**
  * Whether a withdrawal list that is not `signed`'s bytes is the other signer's
  * copy (SERVE-30, contract 7.4.0): `{same: true, of}`, `{same: false, why}`, or
- * `{mainMoved: true}` when main moved past this checkout while the run read.
+ * `{passing: sentence}` for a list that is on its way to being main's.
  *
  * It must be a list a client takes: signed by a key the host's own trust.json
  * delegates and whose window contains now, with sound times. The key must not
@@ -335,7 +335,7 @@ export const OTHER_LIST_MAX_AGE_MINUTES = 13 * 60;
  * @param {object} o.signedDoc   `signed`'s list, parsed, whole
  * @param {string|null} o.trust  the trust.json the host serves: the one its clients verify with. It is itself
  *                               held to `signed`'s bytes, so a host cannot delegate a key of its own quietly
- * @param {{serial: number, revocations: object[]}|null} o.main  what the checkout's main implies; null if it does not build
+ * @param {{serial: number, revocations: object[], changedAt: string|null}|null} o.main  what the checkout's main implies; null if it does not build
  * @param {number|null} o.mainSerialNow  the list serial of the remote's main, read AFTER the hosts were
  * @param {string} o.now
  */
@@ -348,17 +348,18 @@ export function otherSignersList({ body, signedDoc, trust, main = null, mainSeri
   } catch {
     return not("it is not JSON");
   }
-  if (hasDuplicateMembers(body, doc)) return not("it names a member twice, which a client refuses");
   let verified;
   try {
-    const keys = keysValidAt(trust ?? "", now);
-    const registrys = verifyEnvelope(signedDoc, REVOCATIONS_SCHEMA, keys);
-    verified = verifyEnvelope(doc, REVOCATIONS_SCHEMA, keys.filter((k) => !registrys.ok || k.key_id !== registrys.key_id));
+    if (hasDuplicateMembers(body, doc)) return not("it names a member twice, which a client refuses");
+    // Every key named on `signed`'s copy is the registry's: in a planned
+    // rotation there are two, and one signature is enough to be an old copy.
+    const registrys = new Set((signedDoc?.signatures ?? []).map((s) => s?.key_id));
+    verified = verifyEnvelope(doc, REVOCATIONS_SCHEMA, keysValidAt(trust ?? "", now).filter((k) => !registrys.has(k.key_id)));
   } catch (e) {
     return not(`it could not be verified under the host's own trust.json (${String(e?.message ?? e)})`);
   }
   if (!verified.ok) {
-    return not(`no key that the host's trust.json delegates for now, other than the one that signed \`signed\`'s copy, signed it (${verified.reason})`);
+    return not(`no key that the host's trust.json delegates for now, other than those that signed \`signed\`'s copy, signed it (${verified.reason})`);
   }
   const got = doc.signed;
   if (got?.schema !== REVOCATIONS_SCHEMA) return not("its schema is not the withdrawal list's");
@@ -373,14 +374,25 @@ export function otherSignersList({ body, signedDoc, trust, main = null, mainSeri
 
   const asSet = (entries) => entries.map((e) => stableStringify(e)).sort().join("\n");
   const isListOf = (l) => Array.isArray(l?.revocations) && got.serial === l.serial && asSet(got.revocations) === asSet(l.revocations);
-  const of = isListOf(want) ? "signed" : isListOf(main) ? "main" : null;
+  // Main's list counts only from `signed`'s serial up: a run whose checkout is
+  // older than `signed`'s head would otherwise take a list both have left.
+  const mains = main !== null && !(main.serial < want?.serial) ? main : null;
+  const of = isListOf(want) ? "signed" : isListOf(mains) ? "main" : null;
   if (of === null) {
-    if (got.serial === want?.serial || got.serial === main?.serial) {
+    if (got.serial === want?.serial || got.serial === mains?.serial) {
       return not(`it carries serial ${got.serial} with other entries than ${got.serial === want?.serial ? "`signed`" : "main"}'s, and a client keeps whichever it read first`);
     }
     // An advisory that merged after this job's checkout. Only as far as main
     // has really gone, and only for this run: the next one checks it out.
-    if (main !== null && got.serial > main.serial && mainSerialNow !== null && got.serial <= mainSerialNow) return { mainMoved: true };
+    if (main !== null && got.serial > main.serial && mainSerialNow !== null && got.serial <= mainSerialNow) {
+      return { passing: "main moved while this run read, and the next run judges the list" };
+    }
+    // Two advisories close together: the service has signed the first, and has
+    // the usual grace for the second. It runs from main's own commit, which no
+    // host can move.
+    if (mains !== null && got.serial > want?.serial && got.serial < mains.serial && withinGrace(mains.changedAt, now)) {
+      return { passing: `main reached serial ${mains.serial} at ${mains.changedAt}, and the service has ${GRACE_MINUTES} minutes to follow` };
+    }
     return not(`its serial is ${JSON.stringify(got.serial)}; \`signed\`'s is ${JSON.stringify(want?.serial)} and main's ${main ? main.serial : "could not be built"}`);
   }
   if (Date.parse(got.issued_at) < Date.parse(want?.issued_at) && age > OTHER_LIST_MAX_AGE_MINUTES) {
@@ -533,12 +545,12 @@ export function serve39Host({
           body: got.body, signedDoc: head.documents?.revocations, trust: served?.trust?.ok ? served.trust.body : null,
           main: mainList, mainSerialNow, now,
         });
-        if (other.same || other.mainMoved) {
+        if (other.same || other.passing) {
           notes.push(
             other.same
               ? `${host} serves the withdrawal list under the service's own key, with the serial and entries of ${other.of === "main" ? "main's, ahead of `signed`@" : "`signed`@"}` +
                 `${head.sha.slice(0, 12)} (SERVE-30, two signers)`
-              : `${host} serves a withdrawal list newer than this run's checkout; main moved while the run read, and the next run judges it`,
+              : `${host} serves a withdrawal list that is neither \`signed\`'s nor main's yet: ${other.passing}`,
           );
           continue;
         }
