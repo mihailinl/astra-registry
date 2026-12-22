@@ -921,14 +921,20 @@ the trailer on the deletion.
 
 ### 7.12 A red `TRUST-31 set` check on a pull request
 
-The plugins service runs the bot live only while the bot's code on `main` is
-the tree the owner acknowledged. `TRUST-31 set` runs on every pull request to
-`main` and says whether merging it would change that tree. It is red when it
-would, and its summary names the entries that differ and the files under them.
+`TRUST-31 set` runs on every pull request to `main` and says whether merging it
+would change the bot's code or its rules. It is red when it would, and its
+summary names the entries that differ and the files under them.
 
-Red means **do not merge yet**. Merged as it is, the pull request puts every
-bot call in shadow, and no author's release publishes until the owner
-acknowledges `main` again. Instead:
+Since 2026-12-22 (contract 7.0.0) such a merge no longer pauses the bot. What
+happens depends on the files:
+
+- **None of them in the trust root** (`root` in `tools/lib/trust31-lists.json`):
+  merge when the review and the checks are done. The service acknowledges the
+  change itself and tells the owner.
+- **One of them in the trust root** (the signing workflow and what its key job
+  loads): the bot runs on, but the signer signs nothing at the new commit until
+  the owner acknowledges it, so no release reaches users meanwhile. **Do not
+  merge yet**; have the branch acknowledged first:
 
 1. The owner acknowledges the branch on the site's operator page (Workshop →
    operator → "pre-acknowledge"), comparing the head and the two digests the
@@ -945,10 +951,9 @@ open the pull request from there.
 
 The check stays red after the owner's acknowledgement until the service
 publishes the read it would ask (`TRUST31_PROPOSED_READ_URL`, unset today), so
-for now the merge waits for the owner's word and not for a green check. It
-**gates nothing**: `main` has no required checks, and merging past a red one is
-choosing the shadow. Green means the pull request touches nothing in the set,
-and needs no acknowledgement.
+for a root change the merge waits for the owner's word and not for a green
+check. It **gates nothing**: `main` has no required checks. Green means the pull
+request touches nothing in the set, and needs no acknowledgement.
 
 `node tools/trust31-pr-check.mjs --base origin/main --head <branch>` gives the
 same answer on a desk, and `--at <commit>` prints the three values for any
