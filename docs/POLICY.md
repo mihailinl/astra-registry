@@ -149,7 +149,7 @@ open on purpose: it is where you object.
 | Outcome | What it means | Who is involved |
 |---|---|---|
 | **Published** | Every check passed. It is committed in the run that checked it, marked not reviewed by Astra moderators (§2.1). | Nobody. A moderator may review it later. |
-| **Held** | A change of hands on a listing that already exists (§3). | A moderator, and then the windows in §3.2. |
+| **Held** | A change of hands on a listing that already exists (§3), or a release that asks for `dom_access`. | A moderator; once approved it publishes at the next run (§3.2). |
 | **Refused** | A check failed. The policy never got a say. | The author, who fixes what the code names. |
 
 The author is told through the plugins service, not on an issue.
@@ -248,9 +248,9 @@ that moderators read it first.
 ## 3. What waits for a person
 
 > **Since the cutover (ROLL-33).** Only the service path's table below
-> applies: a change of hands on a listing that already exists, decided by a
-> moderator in the panel and then waiting out every window in §3.2. Everything
-> else publishes at once, marked not reviewed (§2.1). `/approve`, `/reject` and
+> applies, with the `dom_access` hold under it: a moderator decides in the panel,
+> and an approved release publishes in the run that reads the approval (§3.2).
+> Everything else publishes at once, marked not reviewed (§2.1). `/approve`, `/reject` and
 > `/publish` on an issue decide nothing any more (BOT-49). The issue path's
 > three events, its `R_CHECK_HELD`, §3.1 and its 48-hour SLA stay as the record
 > of what applied to submissions made before the cutover, and none of it
@@ -267,7 +267,7 @@ listing that already exists.** *Amended 2026-09-26 (contract 3.0.0, DEC-19).*
 Each of these ships another party's code, or another party's control, as an
 update to people who already trust the listing, and a warning on an update is
 the one a user is least likely to read. So each still waits for a moderator's
-approval, and then for every window in §3.2. `P_APPROVAL_STALE` can stand
+approval, and for nothing after it (§3.2). `P_APPROVAL_STALE` can stand
 beside them. The approved release still publishes marked `unreviewed` (§2.1).
 
 **For now, a second kind waits, on both paths: a release that asks for

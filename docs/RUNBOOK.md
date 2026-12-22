@@ -48,10 +48,8 @@ thread to answer on.
 
 **Deciding.** In the panel, as a moderator whose account holds an enrolled TOTP
 factor and an enrolled confirmation channel (MOD-11, TRUST-16). An approval is
-honoured whatever its age (contract 5.8.0), and an approved change of hands
-still waits every window in `docs/POLICY.md` §3.2 — the author's notice where
-the binding moves, and DEC-6's operator window — before it publishes; none of
-them is yours to shorten (MOD-10). A first binding has no extra wait since
+honoured whatever its age (contract 5.8.0), and an approved release publishes in
+the run that reads the approval (`docs/POLICY.md` §3.2). A first binding has no extra wait since
 contract 6.7.0: MIG-31's 14 days became a check of who built it, the owner's
 own first binding with a live token is not held at all, and an approval
 covers the binding, so the next tag under it is not held again.
@@ -727,7 +725,7 @@ whole interface:
 | `cancel` | `state/holds/<id>.cancel.json`. Ends the hold without applying the decision |
 | `revert` | Finds the log entry by `service_decision_id`; refuses unless it is a `delist`, `deprecate` or `revoke`; removes the `unlisted` flag or deletes the advisory; and writes a `relist` or `unrevoke` entry naming what it reverses |
 | `deny` | `state/deny/<fingerprint>.json` — §7.9. This one takes a `fingerprint` instead of a `service_decision_id` |
-| `ok` | `state/ok/<fingerprint>.json` — §7.9, the operator OK. Takes a `fingerprint`; **the owner's account only**, by numeric id (TRUST-32, contract 5.8.0) |
+| `ok` | `state/ok/<fingerprint>.json` — history: nothing reads it since contract 7.0.0 (§7.9). Takes a `fingerprint`; **the owner's account only**, by numeric id (TRUST-32, contract 5.8.0) |
 
 It takes no free text. A revert logs one of two fixed public reasons — "made in
 error", or "a test of the withdrawal path" when the reverted decision was one —
@@ -832,28 +830,10 @@ Use it when a release must not be published again however many times it is
 re-submitted. Anything short of that is a decision with a reason, and belongs in
 the log where a reader can find it.
 
-**The operator OK** (TRUST-32, since contract 5.8.0) is the opposite answer to
-the same alert. An approved change of hands waits 6 hours after its operator
-alert is delivered, so that an operator can object; an operator who has read
-the alert and has no objection ends that wait at once:
-
-    gh workflow run operator.yml -f act=ok -f fingerprint=<fingerprint>
-
-It writes `state/ok/<fingerprint>.json` — `schema`, `fingerprint`,
-`approval_decided_at`, `run`, `at` — copying `approval_decided_at` from
-`state/alerts/<fingerprint>.json`, so it answers that alert's approval and no
-other: a new approval of the same release raises a new alert and needs a new
-OK. It is refused unless the alert is on `main` with a reported delivery, for a
-denied fingerprint, twice for one alert, and for **any account but the
-owner's**: after `authority`, the workflow checks `github.actor_id` against the
-id pinned in `bot/lib/operator-role.mjs`. KNICE's OK is a condition, not a
-grant — his id is added only after the owner re-opens contract ID-39's premise
-for a second registry writer and a ruleset on `main` restricts its updates.
-The OK ends the operator window and nothing else: an undelivered alert still
-waits, a deny record still refuses, a stop still stops, and the notice and
-every other wait still stand. The bot reads it at the next claim, at most 15
-minutes later (the wait's `earliest_retry_at` is a retry hint; its
-`window_ends_at` is the window's end).
+**The operator OK is history** (contract 5.8.0 to 7.0.0). An approved release
+publishes in the run that reads the approval; nothing reads `state/ok/`. To stop
+one, write the deny before the approval is read; after publication, revert it
+(§7.7).
 
 ### 7.10 The takedown bound
 
@@ -936,7 +916,9 @@ signing depends on the files:
   files): count any changed set file under `bot/` (except `bot/tests/`),
   `tools/` or `policy/` as root. Otherwise merge through a pull request from
   this repository once `suites` and `registry-selftest` are green; the service
-  acknowledges the change itself and tells the owner.
+  acknowledges the change itself and tells the owner, unless
+  `.github/workflows/build-index.yml` was edited since the last acknowledged
+  version: then it waits for the owner.
 - **One of them in that root** (the signing workflow and what its key job loads,
   the passkey pins and the key lists among them): the bot runs on, but the
   signer signs nothing at the new commit until the owner acknowledges it, so no
@@ -1110,9 +1092,10 @@ five days.
 `publish` environment has a custom deployment protection rule, the
 `astra-trust-31-gate` App of the plugins service. It approves a run only when
 `GET https://api.minice.ai/plugins/v1/trust31/verdict?sha=<commit>` says
-`root_acknowledged: true`, and otherwise sends nothing, by contract. So a
-Signer run at a commit whose root is not the acknowledged one waits on
-`publish` for ever and holds the Signer's group: Signer run 49413588128
+`root_acknowledged: true`; otherwise it waits, and rejects the run once `main`
+has moved past it or after an hour. Until contract 6.51.0 it never rejected, and
+a run whose event it never received still waits for ever, holding the Signer's
+group: Signer run 49413588128
 (1b0bbe01) waited from 2026-12-14 22:53Z after the owner acknowledged a later
 root (#546 with #539), 99 later Signer runs were cancelled before starting,
 and nothing was signed for 17 hours. The watchdog names such a run once its
@@ -1128,9 +1111,11 @@ commit whose verdict is `root_acknowledged: true`. That is safe because the
 held run can never receive the key, and the next Signer run, at main, will be
 approved. If no other Signer run is on its way after the cancel, the job
 dispatches sign.yml on main itself. When a read fails or any condition is false, it only alarms, and the
-summary says why it did not cancel. Then the owner either acknowledges the
-held commit's root on the site, which lets the gate approve the run, or ends
-it with `gh run cancel <id>`, so the next Signer run takes main.
+summary says why it did not cancel. Then the owner acknowledges
+`main`'s root on the site. The gate then approves the waiting run if its
+root is the same one; if it rejected it (`main` moved past it, or an hour passed)
+or never heard of it, the next Signer run or
+this watchdog gets signing going again. `gh run cancel <id>` ends a run at once.
 
 ### 7.14 The owner's quiet chat
 
@@ -1142,7 +1127,7 @@ the `owner_codes` of their check's row in `bot/lib/alert-checks.mjs`:
 |---|---|---|
 | `run-watchdog` | `A_RUN_STALE`, `A_WORKFLOW_SILENT`, `A_SIGNER_GATE_HELD` | a run GitHub will not end; a bot workflow that stopped succeeding; a Signer the TRUST-31 gate will not release (acknowledge the root, or cancel the run) |
 | `served-set` | `ROLL_45_TRUST_EXPIRES_SOON`, `ROLL_45_INDEX_KEY_EXPIRES_SOON` | the root ceremony |
-| `poll-and-sweep` | `BOT_92_SHADOW_RUNS` | acknowledge the tree on the site: the service answered `claim` in shadow 3 ingest runs in a row |
+| `poll-and-sweep` | `BOT_92_SHADOW_RUNS` | see on the operator page why the bot is paused (since contract 7.0.0 a pause by hand or a cause outside TRUST-31, never a merge) and return it to live: the service answered `claim` in shadow 3 ingest runs in a row |
 
 With secret `ASTRA_ALERT_OWNER_CHAT_ID` (environment `alerts`) set to a chat of
 his own, those pages go there ONLY — the first page, the daily repeat and

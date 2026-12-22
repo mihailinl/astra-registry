@@ -1,21 +1,21 @@
 # Does this pull request change the tree the owner acknowledged for the bot?
 #
-# The plugins service runs the bot live only while the bot-code tree at the
-# run's commit is the one the owner acknowledged (contract TRUST-31). A merge
-# that changes any path of that tree puts every bot call in shadow, and no
-# author's release publishes, until the owner acknowledges the new tree on the
-# site. On 2026-11-09 pull request #498 changed one line of
+# The signer signs a commit's catalogue only while the bot-code tree at that
+# commit is the acknowledged one (contract TRUST-31). After a merge that changes
+# any path of that tree the bot runs on (since contract 7.0.0; until then every
+# bot call went to shadow), but no new release is signed until the new tree is
+# acknowledged. On 2026-11-09 pull request #498 changed one line of
 # `policy/spdx-allowlist.json` and was merged with a note "no acknowledgement
 # needed", written from memory; the file is in the set, and three releases sat
 # unpublished for a day. Since contract 6.8.0 the owner can acknowledge a
-# branch's tree BEFORE its merge, and then the merge shadows nothing. This
+# branch's tree BEFORE its merge, and then signing never waits. This
 # workflow is what tells a maintainer that a pull request needs that, and
 # prints the three values the owner compares. `tools/trust31-pr-check.mjs`
 # says how they are computed and where the set is read from.
 #
 # RED means: do not merge yet. Either the owner acknowledges this branch at
-# this head first (the summary says how), or the merge is made knowing the bot
-# goes to shadow until he acknowledges `main`. docs/RUNBOOK.md §7.12.
+# this head first (the summary says how), or the merge is made knowing that no
+# release is signed until he acknowledges `main`. docs/RUNBOOK.md §7.12.
 #
 # **Since contract 6.43.0 the verdict says whose acknowledgement it is.** The
 # check reads the trust root (`root` in tools/lib/trust31-lists.json since
@@ -24,9 +24,11 @@
 # root list reads "needs the owner's pre-ack". A change outside the root from
 # a branch of this repository reads "the service acknowledges it on merge when
 # checks pass": the service acknowledges such a merge itself once `suites` and
-# `registry-selftest` pass, and the owner gets a notice with «Вернуть». That
-# one is green, as a notice: it needs nobody's word, and a red there sent
-# agents to ask the owner for a pre-acknowledgement he did not need to give.
+# `registry-selftest` pass, and the owner gets a notice. That
+# one is green, as a notice: a red there sent agents to ask the owner for a
+# pre-acknowledgement he did not need to give. The service's own root list is
+# still longer than this repository's: docs/RUNBOOK.md §7.12 says for which
+# files a green one needs the owner after all.
 #
 # **A red check blocks no merge.** ROLL-5 allows no required checks on `main`,
 # so this is a check a person reads, like the door in bot-checks.yml.
