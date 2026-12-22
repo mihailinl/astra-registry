@@ -23,16 +23,16 @@
 // functions it is handed, so every refusal below can be watched in
 // tools/selftest/mirror.mjs.
 
-import { CATALOG_TTL_DAYS, REVOCATIONS_SCHEMA, REVOCATION_TTL_DAYS, verifyEnvelope } from "../../bot/lib/sign.mjs";
-import { revocationsShapeProblem } from "../lib/signed-shape.mjs";
-import { isTime } from "../lib/time.mjs";
-import { WITNESS_FORWARD_SKEW_MS, hasDuplicateMembers, keysValidAt } from "../served-set/host-vs-signed.mjs";
-import { DOCUMENT_DOMAINS, refusesDroppedKey } from "../signer/key-window.mjs";
-import { indexSchemaProblem } from "../signer/plan.mjs";
-import { trustProblem } from "../signer/run.mjs";
+import { CATALOG_TTL_DAYS, REVOCATIONS_SCHEMA, REVOCATION_TTL_DAYS, verifyEnvelope } from "../../../bot/lib/sign.mjs";
+import { revocationsShapeProblem } from "../../lib/signed-shape.mjs";
+import { isTime } from "../../lib/time.mjs";
+import { WITNESS_FORWARD_SKEW_MS, hasDuplicateMembers, keysValidAt } from "../host-vs-signed.mjs";
+import { DOCUMENT_DOMAINS, refusesDroppedKey } from "../../signer/key-window.mjs";
+import { indexSchemaProblem } from "../../signer/plan.mjs";
+import { trustProblem } from "../../signer/run.mjs";
 import {
   SIGNED_FILES, contentOf, indexSizeVerdict, inertLine, recordStringProblems, rootCatalogueGate, supersetProblem, trustedHead,
-} from "../signer/signed.mjs";
+} from "../../signer/signed.mjs";
 
 /**
  * The one index key the oldest clients verify a withdrawal list with

@@ -13,12 +13,12 @@
 
 import crypto from "node:crypto";
 
-import { assetMismatch, namedAssets } from "../lib/catalogue-assets.mjs";
-import { HARD_MAX_SIGNED_DOCUMENT_BYTES } from "../lib/signed-shape.mjs";
+import { assetMismatch, namedAssets } from "../../lib/catalogue-assets.mjs";
+import { HARD_MAX_SIGNED_DOCUMENT_BYTES } from "../../lib/signed-shape.mjs";
 import {
   CATALOGUE_HOSTS, SERVED_JSON_PATH, fetchFailed, fetchOne, fetchWitness, isArmedGateRefusal, readWitness,
-} from "../served-set/host-vs-signed.mjs";
-import { SIGNED_FILES, inertLine } from "../signer/signed.mjs";
+} from "../host-vs-signed.mjs";
+import { SIGNED_FILES, inertLine } from "../../signer/signed.mjs";
 
 /** Why a host gave no complete set. Fixed words, so a log and a test name the same thing. */
 export const FETCH_CODES = Object.freeze({

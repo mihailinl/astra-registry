@@ -23,10 +23,10 @@ import { REVOCATIONS_SCHEMA, TRUST_SCHEMA, signEnvelope } from "../../bot/lib/si
 import { buildCatalogue } from "../build-index.mjs";
 import { catalogueStringify, stableStringify } from "../lib/canonical.mjs";
 import { fixtureEnv } from "../lib/git-env.mjs";
-import { DECIDE_CODES, OLDEST_CLIENTS_KEY_ID } from "../mirror/decide.mjs";
-import { FETCH_CODES } from "../mirror/fetch.mjs";
-import { JUDGED_AGAIN, MIRROR_TRAILER, SIGNER_POLLS, TRIES, mirror, report, signerPublishingLookup } from "../mirror/run.mjs";
-import { newestSite } from "../mirror/site.mjs";
+import { DECIDE_CODES, OLDEST_CLIENTS_KEY_ID } from "../served-set/mirror/decide.mjs";
+import { FETCH_CODES } from "../served-set/mirror/fetch.mjs";
+import { JUDGED_AGAIN, MIRROR_TRAILER, SIGNER_POLLS, TRIES, mirror, report, signerPublishingLookup } from "../served-set/mirror/run.mjs";
+import { newestSite } from "../served-set/mirror/site.mjs";
 import { CATALOGUE_HOSTS, SERVED_JSON_PATH } from "../served-set/host-vs-signed.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
 import { buildSignedCommit, commitMessage, testRootKeys } from "../signer/run.mjs";
@@ -724,7 +724,7 @@ export async function run() {
     // There is nothing to aim a run at, and no run outside Actions.
     for (const [args, says] of [[["--host", "example.invalid"], "takes no argument"], [[], "runs in mirror-signed.yml alone"]]) {
       const env = Object.fromEntries(Object.entries(fixtureEnv(world.dir)).filter(([k]) => !k.startsWith("GITHUB_")));
-      const r = spawnSync(process.execPath, [path.join(import.meta.dirname, "..", "mirror", "run.mjs"), ...args], { encoding: "utf8", env });
+      const r = spawnSync(process.execPath, [path.join(import.meta.dirname, "..", "served-set", "mirror", "run.mjs"), ...args], { encoding: "utf8", env });
       assert(r.status !== 0 && r.stderr.includes(says), `${args.join(" ") || "no environment"}: ${r.status} ${r.stderr}`);
     }
   });

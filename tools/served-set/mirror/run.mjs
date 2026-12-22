@@ -26,15 +26,15 @@
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
-import { compiledRootKeys } from "../../bot/lib/roots.mjs";
-import { REPO_ROOT } from "../lib/sources.mjs";
-import { CATALOGUE_HOSTS, WITNESS_REREAD_MS } from "../served-set/host-vs-signed.mjs";
-import { MIRROR_WORKFLOW } from "../served-set/provenance.mjs";
-import { SIGNER_WORKFLOW } from "../served-set/main-vs-signed.mjs";
-import { blobRawAt, gitMaybe, gitText } from "../signer/git.mjs";
-import { SIGNER_TRAILER, buildSignedCommit, commitMessage, pushSigned } from "../signer/run.mjs";
-import { SIGNED_BRANCH, SIGNED_FILES, fetchSignedHead, headAssetFiles, inertLine, maxIndexBytes, serialsAt } from "../signer/signed.mjs";
-import { trailersOf } from "../signer/trailers.mjs";
+import { compiledRootKeys } from "../../../bot/lib/roots.mjs";
+import { REPO_ROOT } from "../../lib/sources.mjs";
+import { CATALOGUE_HOSTS, WITNESS_REREAD_MS } from "../host-vs-signed.mjs";
+import { MIRROR_WORKFLOW } from "../provenance.mjs";
+import { SIGNER_WORKFLOW } from "../main-vs-signed.mjs";
+import { blobRawAt, gitMaybe, gitText } from "../../signer/git.mjs";
+import { SIGNER_TRAILER, buildSignedCommit, commitMessage, pushSigned } from "../../signer/run.mjs";
+import { SIGNED_BRANCH, SIGNED_FILES, fetchSignedHead, headAssetFiles, inertLine, maxIndexBytes, serialsAt } from "../../signer/signed.mjs";
+import { trailersOf } from "../../signer/trailers.mjs";
 import { DECIDE_CODES, decideMirror } from "./decide.mjs";
 import { firstCompleteSet } from "./fetch.mjs";
 
@@ -246,7 +246,7 @@ export function report(done) {
 }
 
 async function main(argv) {
-  if (argv.length) throw new Error("tools/mirror/run.mjs takes no argument: there is nothing to aim a mirror run at");
+  if (argv.length) throw new Error("tools/served-set/mirror/run.mjs takes no argument: there is nothing to aim a mirror run at");
   const { GITHUB_SERVER_URL: server = "https://github.com", GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: run, GITHUB_TOKEN: token } = process.env;
   // Without these the commit could not name the run that made it, and the
   // signer could not be asked about, so there is no such thing as a local run.

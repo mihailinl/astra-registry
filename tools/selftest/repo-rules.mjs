@@ -529,7 +529,7 @@ export async function run() {
     const deployers = new Set();
     for (const job of workflowJobs()) {
       const body = job.body.join("\n");
-      if (/--step\s+commit/.test(body) || /tools\/mirror\/run\.mjs/.test(body) || /git push[^\n]*\bsigned\b/.test(body)) pushers.add(job.file);
+      if (/--step\s+commit/.test(body) || /tools\/served-set\/mirror\/run\.mjs/.test(body) || /git push[^\n]*\bsigned\b/.test(body)) pushers.add(job.file);
       if (/actions\/deploy-pages/.test(body)) deployers.add(job.file);
     }
     assertEqual([...pushers].sort().join(", "), PUBLISHERS.join(", "),

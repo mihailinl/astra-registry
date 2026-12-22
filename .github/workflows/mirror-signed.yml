@@ -8,7 +8,7 @@
 # HTTPS instead, and writes with its own run's token.
 #
 # It holds no key and signs nothing. What it may commit is decided from the
-# signatures in the documents, by `tools/mirror/`, whose every refusal is
+# signatures in the documents, by `tools/served-set/mirror/`, whose every refusal is
 # watched in `tools/selftest/mirror.mjs`; what these jobs may hold is watched
 # in `tools/selftest/repo-rules.mjs`.
 #
@@ -35,7 +35,7 @@ on:
 # A group of its own and never sign.yml's `registry-signer`. GitHub keeps one
 # waiting run per group and cancels the one before it, so a mirror run that
 # joined that queue would cancel a signer run waiting there with a withdrawal.
-# What keeps the two apart is in `tools/mirror/run.mjs`: it waits for the
+# What keeps the two apart is in `tools/served-set/mirror/run.mjs`: it waits for the
 # signer's publish job, and pushes fast-forward only.
 concurrency:
   group: signed-mirror
@@ -88,7 +88,7 @@ jobs:
         id: mirror
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node tools/mirror/run.mjs
+        run: node tools/served-set/mirror/run.mjs
 
       # SERVE-90's receipt, as sign.yml leaves one: a zero-byte artifact named
       # after the commit, which only the run that made it can have uploaded.
@@ -160,7 +160,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node tools/mirror/site.mjs --out "$RUNNER_TEMP/site" --work "$RUNNER_TEMP/documents"
+        run: node tools/served-set/mirror/site.mjs --out "$RUNNER_TEMP/site" --work "$RUNNER_TEMP/documents"
 
       - name: Assemble what Pages serves, and ask whether it differs
         id: assemble

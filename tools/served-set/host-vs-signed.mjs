@@ -273,7 +273,7 @@ function witnessClockProblem(at, readAt, graceMinutes = WITNESS_GRACE_MINUTES) {
  * clock, with no `signed` head to compare it with. `{doc}` when the witness
  * can be used, `{message}` when SERVE-109 calls it a witness failure:
  * missing, unreadable, the wrong schema or members, or off either clock edge.
- * Shared by the comparison below and by the mirror (tools/mirror/fetch.mjs),
+ * Shared by the comparison below and by the mirror (tools/served-set/mirror/fetch.mjs),
  * so that a witness one of them believes is a witness the other believes.
  *
  * @returns {{doc: object, message: null} | {doc: null, message: string}}

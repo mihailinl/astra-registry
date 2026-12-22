@@ -3,7 +3,7 @@
 // job makes it: rendered from what `signed` holds, or, when it does not
 // render, the newest one that did (registry plan D5; MOD-46, ROLL-55).
 //
-//     node tools/mirror/site.mjs --out <dir> --work <dir>
+//     node tools/served-set/mirror/site.mjs --out <dir> --work <dir>
 //
 // A Pages deployment replaces everything Pages serves, so a run that mirrors
 // four documents has to bring the site with them. Exit 1 says the site did not
@@ -16,8 +16,8 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-import { REPO_ROOT } from "../lib/sources.mjs";
-import { SIGNED_FILES, fetchSignedHead } from "../signer/signed.mjs";
+import { REPO_ROOT } from "../../lib/sources.mjs";
+import { SIGNED_FILES, fetchSignedHead } from "../../signer/signed.mjs";
 
 const ARTIFACT = "pages-site";
 

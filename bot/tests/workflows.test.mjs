@@ -1712,7 +1712,7 @@ function publishes(job) {
   // alone would report it as a pusher — true answer, wrong sentence, and the
   // sentence is what a reader acts on.
   if (/actions\/deploy-pages|upload-pages-artifact/.test(body)) return "a Pages deploy";
-  if (/--step\s+commit|tools\/mirror\/run\.mjs/.test(body) || /git push[^\n]*\bsigned\b/.test(body)) return "a push to `signed`";
+  if (/--step\s+commit|tools\/served-set\/mirror\/run\.mjs/.test(body) || /git push[^\n]*\bsigned\b/.test(body)) return "a push to `signed`";
   return null;
 }
 
@@ -1743,8 +1743,8 @@ test("no publishing job runs a check that is about something other than the docu
           );
         }
       }
-      // tools/mirror/site.mjs is the mirror's name for the same render.
-      if (!/site\/build\.mjs|tools\/mirror\/site\.mjs/.test(lines[i])) continue;
+      // tools/served-set/mirror/site.mjs is the mirror's name for the same render.
+      if (!/site\/build\.mjs|tools\/served-set\/mirror\/site\.mjs/.test(lines[i])) continue;
       // The step this line is in, and whether that step may fail the job.
       let start = i;
       while (start > 0 && !/^\s+- (name|uses):/.test(lines[start])) start--;
