@@ -1023,7 +1023,7 @@ support to purge it. For the six known ghosts (37655506182, 39698520903,
 (2026-12-21, 08:02Z to 20:58Z): its commit's root WAS acknowledged, and the gate
 still sent nothing for 13 hours; every later Signer run was cancelled behind it.
 The watchdog now cancels such a run itself once the gate has left it more than
-60 minutes and main's head is acknowledged too, then dispatches the next Signer.
+10 minutes and main's head is acknowledged too, then dispatches the next Signer.
 The held run never reached a runner, so the cancel interrupts nothing.
 
 **A run whose job never got a runner (LOST).** Signer run 50102488474
@@ -1116,13 +1116,13 @@ Signer run at a commit whose root is not the acknowledged one waits on
 (1b0bbe01) waited from 2026-12-14 22:53Z after the owner acknowledged a later
 root (#546 with #539), 99 later Signer runs were cancelled before starting,
 and nothing was signed for 17 hours. The watchdog names such a run once its
-`publish` job has waited 20 minutes (`gate_held_minutes`; time spent queued
+`publish` job has waited 10 minutes (`gate_held_minutes`; time spent queued
 behind another Signer run does not count): which run, its commit, that commit's verdict and
 main's head verdict as read, and what was done. It is reported under this code
 only, not also as stale. Its `cancel-held` job then cancels the run itself, and
 only when everything holds when checked again just before the cancel: the run
 still waits on `publish`, it is a sign.yml run whose `publish` job has waited
-more than 20 minutes, its
+more than 10 minutes, its
 commit's verdict is `root_acknowledged: false`, and main's head is another
 commit whose verdict is `root_acknowledged: true`. That is safe because the
 held run can never receive the key, and the next Signer run, at main, will be
