@@ -163,8 +163,8 @@ async function hostVsSigned({ root, now }) {
   // merged during the run is told apart from a serial nobody published.
   const { generated: mainList } = mainsList({ root, sha: gitText(["rev-parse", "HEAD"], { root }) });
   const mainRef = fetchMain({ root });
-  const mainSerialNow = mainRef ? serialsAt({ root, sha: mainRef }).revocations : null;
-  const documents = serve39Hosts({ hosts: CATALOGUE_HOSTS, head, headClock, servedByHost, mainList, mainSerialNow, now });
+  const { revocations: mainSerialNow, index: mainIndexSerialNow } = mainRef ? serialsAt({ root, sha: mainRef }) : { revocations: null, index: null };
+  const documents = serve39Hosts({ hosts: CATALOGUE_HOSTS, head, headClock, servedByHost, mainList, mainSerialNow, mainIndexSerialNow, now });
   const age = hostAgeVerdicts({ hosts: CATALOGUE_HOSTS, servedByHost });
   const probes = await probeExtraPaths({ paths: probePaths(artifactNameFrom(head.documents?.index)) });
   const paths = extraPathVerdict({ probes });

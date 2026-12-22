@@ -42,8 +42,8 @@ import {
   WITNESS_REREAD_MS, fetchWitness, isArmedGateRefusal,
 } from "../served-set/catalogue-host.mjs";
 import {
-  AGE_OVER_MAX_AGE_IS_FATAL, EXTRA_PATHS, EXTRA_PATHS_FLOOR, STATS_PATH, armedWitnessVerdict, artifactNameFrom,
-  extraPathVerdict, fetchHost, fetchHosts, hostAgeVerdict, hostAgeVerdicts, otherSignersList, probeExtraPaths,
+  AGE_OVER_MAX_AGE_IS_FATAL, EXTRA_PATHS, EXTRA_PATHS_FLOOR, HOST_MAY_BE_AHEAD, STATS_PATH, armedWitnessVerdict,
+  artifactNameFrom, extraPathVerdict, fetchHost, fetchHosts, hostAgeVerdict, hostAgeVerdicts, otherSignersList, probeExtraPaths,
   probePaths, serve39Host, serve39Hosts,
 } from "../served-set/host-vs-signed.mjs";
 // PROVENANCE_WINDOW_DAYS is deliberately NOT imported. Both fixtures that used
@@ -802,14 +802,14 @@ export async function run() {
     assertEqual(same.status, "green", `a host serving signed's four documents byte for byte paged: ${codesOf(same)}`);
   });
 
-  await test("a host ahead of `signed` by a catalogue that verifies is the mirror's delay for an hour, and nothing else is", () => {
+  await test("a host ahead of `signed` by a catalogue that main explains is, once the switch is on, the mirror's delay for an hour, and nothing else is", () => {
     // ROLL-65 (h). `signed`'s head is a day old, so its own 30 minutes are long over.
-    const at = (serial, minutesOld, signer = signerFor()) =>
-      signIndex({ signed: { schema: INDEX_SCHEMA, serial, plugins: [] } }, { signer, issuedAt: new Date(Date.parse(HEAD_CLOCK) - minutesOld * 60000) });
+    const at = (serial, minutesOld, signer = signerFor(), plugins = []) =>
+      signIndex({ signed: { schema: INDEX_SCHEMA, serial, plugins } }, { signer, issuedAt: new Date(Date.parse(HEAD_CLOCK) - minutesOld * 60000) });
     const head = headFrom({ index: at(7, 1440), revocations: hostHead().documents.revocations });
-    const judge = (doc, overrides = {}) => codesOf(serve39Host({
-      head, headClock: minutesAgo(HEAD_CLOCK, -1440), now: HEAD_CLOCK,
-      served: servedFrom(head, { index: { ok: true, url: "u", status: 200, body: stableStringify(doc), error: null }, ...overrides }),
+    const judge = (doc, { served = {}, ...over } = {}) => codesOf(serve39Host({
+      head, headClock: minutesAgo(HEAD_CLOCK, -1440), now: HEAD_CLOCK, mayBeAhead: true, mainIndexSerialNow: 8,
+      served: servedFrom(head, { index: { ok: true, url: "u", status: 200, body: stableStringify(doc), error: null }, ...served }), ...over,
     }));
     const stranger = { key_id: KEY_A, privateKey: generateKeyPairSync("ed25519").privateKey };
     const DRIFT = "SERVE_39_HOST_DRIFT";
@@ -818,12 +818,26 @@ export async function run() {
       ["a higher serial, 61 minutes old", at(8, 61), DRIFT],
       ["the same serial, signed again", at(7, 5), ""],
       ["the same serial, issued earlier", at(7, 2000), DRIFT],
+      ["the same serial, signed again with other content", at(7, 5, signerFor(), [{ id: "dice-roller" }]), DRIFT],
+      ["a serial main has not reached", at(9, 5), DRIFT],
       ["a lower serial, however fresh", at(6, 5), DRIFT],
       ["a higher serial nobody trusted signed", at(8, 5, stranger), DRIFT],
       ["a higher serial from two hours ahead", at(8, -120), DRIFT],
     ]) assertEqual(judge(doc), want, what);
     // The signature is asked of the trust.json the host itself serves; without one there is nothing to ask.
-    assert(judge(at(8, 5), { trust: { ok: false, url: "u", status: 503, body: null, error: "HTTP 503" } }).includes(DRIFT), "a host with no trust.json was believed");
+    assert(judge(at(8, 5), { served: { trust: { ok: false, url: "u", status: 503, body: null, error: "HTTP 503" } } }).includes(DRIFT), "a host with no trust.json was believed");
+    assertEqual(judge(at(8, 5), { mainIndexSerialNow: null }), DRIFT, "main could not be read, and a higher serial was believed");
+    // Until step S5 the hosts copy what sign.yml signed, so nothing is ahead:
+    // the default is off, for one host and through the call the check makes.
+    assertEqual(HOST_MAY_BE_AHEAD, false, "turned on by the change that schedules the mirror, not before");
+    for (const doc of [at(8, 5), at(7, 5)]) {
+      assertEqual(judge(doc, { mayBeAhead: undefined }), DRIFT, "a host with a newer catalogue was excused before step S5");
+    }
+    const all = (o) => codesOf(serve39Hosts({
+      hosts: [HOST], head, headClock: minutesAgo(HEAD_CLOCK, -1440), now: HEAD_CLOCK, mainIndexSerialNow: 8,
+      servedByHost: { [HOST]: servedFrom(head, { index: { ok: true, url: "u", status: 200, body: stableStringify(at(8, 5)), error: null } }) }, ...o,
+    }));
+    assertEqual(`${all({})} ${all({ mayBeAhead: true })}`, `${DRIFT} `, "the switch does not reach a host through serve39Hosts");
   });
 
   // ── SERVE-30's «Two signers»: the service signs the list with its own key ───

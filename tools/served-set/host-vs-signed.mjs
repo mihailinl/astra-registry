@@ -82,7 +82,7 @@ import { createHash } from "node:crypto";
 import { INDEX_SCHEMA, REVOCATIONS_SCHEMA, REVOCATION_TTL_DAYS, verifyEnvelope } from "../../bot/lib/sign.mjs";
 import { stableStringify } from "../lib/canonical.mjs";
 import { isTime } from "../lib/time.mjs";
-import { SIGNED_FILES } from "../signer/plan.mjs";
+import { SIGNED_FILES, contentOf } from "../signer/plan.mjs";
 import {
   CATALOGUE_HOSTS, FETCH_TIMEOUT_MS, HOST, HOST_BASE, RU_HOST, WITNESS_REREAD_MS,
   fetchFailed, fetchOne, fetchWitness, hasDuplicateMembers, isArmedGateRefusal, keysValidAt, readWitness,
@@ -390,31 +390,47 @@ export function otherSignersList({ body, signedDoc, trust, main = null, mainSeri
 }
 
 /**
- * How long a host may serve a newer catalogue than `signed` holds before it is
- * a finding (contract ROLL-65 (h)). The service signs and serves it first and
- * the mirror carries it here afterwards, at the latest on its hourly run, so a
- * host that is ahead is the mirror's delay until that hour is over.
+ * Whether a catalogue host may be ahead of `signed` at all (contract ROLL-65
+ * (h)). False until rollout step S5: until then sign.yml signs every catalogue
+ * and the hosts copy it, so a host with a newer one is a split view, and
+ * pages like any other difference. The change that turns this on is the one
+ * that schedules the mirror, once the plugins service signs the catalogue.
+ */
+export const HOST_MAY_BE_AHEAD = false;
+
+/**
+ * How long a host may then serve a newer catalogue than `signed` holds before
+ * it is a finding. The service signs and serves it first and the mirror
+ * carries it here afterwards, so a host that is ahead is the mirror's delay
+ * until that hour is over.
  */
 export const AHEAD_GRACE_MINUTES = 60;
 
 /**
  * For how many minutes the catalogue a host serves can have been ahead of
- * `signed`'s, or null when it is not ahead: a catalogue its clients take
- * (signed by a key the host's own trust.json delegates for now, not expired),
- * with a higher serial, or the same serial issued later.
+ * `signed`'s, or null when it is not ahead but another one.
+ *
+ * Ahead is a catalogue its clients take (signed by a key the host's own
+ * trust.json delegates for now, not expired) that `main` explains. At
+ * `signed`'s serial that is the same content signed later: two catalogues with
+ * one serial and other content are two answers to one question. At a higher
+ * serial it is one main has really reached, as `otherSignersList` asks of a
+ * list; a serial past DEC-9's count was made from nothing on main.
  *
  * Counted from its own `issued_at`, the one clock both sides can read. A
  * catalogue signed again within the hour starts the hour again, so a service
  * that never stops publishing can hide a mirror that has stopped for as long
  * as it keeps that up.
  */
-function minutesAhead({ body, signedDoc, trust, now }) {
+function minutesAhead({ body, signedDoc, trust, mainSerialNow, now }) {
   try {
     const doc = JSON.parse(body);
     if (!verifyEnvelope(doc, INDEX_SCHEMA, keysValidAt(trust, now)).ok) return null;
     const [got, held] = [doc.signed, signedDoc.signed];
     if (!isTime(got.issued_at) || !isTime(got.expires_at) || Date.parse(got.expires_at) <= Date.parse(now)) return null;
-    const newer = got.serial > held.serial || (got.serial === held.serial && Date.parse(got.issued_at) > Date.parse(held.issued_at));
+    const newer = got.serial === held.serial
+      ? Date.parse(got.issued_at) > Date.parse(held.issued_at) && stableStringify(contentOf(doc)) === stableStringify(contentOf(signedDoc))
+      : got.serial > held.serial && mainSerialNow !== null && got.serial <= mainSerialNow;
     const minutes = minutesSince(got.issued_at, now);
     return newer && minutes >= -GRACE_MINUTES ? minutes : null;
   } catch {
@@ -444,10 +460,15 @@ function servedListExpired(body, now) {
  * @param {object} o.served         from fetchHost
  * @param {object|null} [o.mainList]       the list main implies, from `mainsList` (SERVE-30)
  * @param {number|null} [o.mainSerialNow]  the remote main's list serial, read after the hosts
+ * @param {number|null} [o.mainIndexSerialNow]  its catalogue serial, read with it
+ * @param {boolean} [o.mayBeAhead]  ROLL-65 (h); a suite asks for both answers
  * @param {string} o.now
  * @param {number} [o.graceMinutes]
  */
-export function serve39Host({ host = HOST, head, headClock, served, mainList = null, mainSerialNow = null, now, graceMinutes = GRACE_MINUTES }) {
+export function serve39Host({
+  host = HOST, head, headClock, served, mainList = null, mainSerialNow = null, mainIndexSerialNow = null,
+  mayBeAhead = HOST_MAY_BE_AHEAD, now, graceMinutes = GRACE_MINUTES,
+}) {
   const findings = [];
   const waiting = [];
   const notes = [];
@@ -574,8 +595,8 @@ export function serve39Host({ host = HOST, head, headClock, served, mainList = n
       notes.push(`${rel} on ${host} is not \`signed\`'s yet, ${age?.toFixed(1)} minutes in; the service has ${graceMinutes}`);
       continue;
     }
-    const ahead = name === "index" && served?.trust?.ok
-      ? minutesAhead({ body: got.body, signedDoc: head.documents?.index, trust: served.trust.body, now })
+    const ahead = mayBeAhead && name === "index" && served?.trust?.ok
+      ? minutesAhead({ body: got.body, signedDoc: head.documents?.index, trust: served.trust.body, mainSerialNow: mainIndexSerialNow, now })
       : null;
     if (ahead !== null && ahead <= AHEAD_GRACE_MINUTES) {
       notes.push(`${host} serves a newer catalogue than \`signed\`@${head.sha.slice(0, 12)}, issued ${ahead.toFixed(1)} minutes ago; the mirror has ${AHEAD_GRACE_MINUTES} (ROLL-65)`);
@@ -641,18 +662,23 @@ export function serve39Host({ host = HOST, head, headClock, served, mainList = n
  * @param {string[]} [o.hosts]
  * @param {object} o.head
  * @param {string|null} o.headClock
- * @param {Record<string, object>} o.servedByHost keyed by host, each from `fetchHost`
+ * @param {Record<string, object>} o.servedByHost keyed by host, each from `fetchHost`; the other members are `serve39Host`'s
  * @param {string} o.now
  * @param {number} [o.graceMinutes]
  */
-export function serve39Hosts({ hosts = CATALOGUE_HOSTS, head, headClock, servedByHost, mainList = null, mainSerialNow = null, now, graceMinutes = GRACE_MINUTES }) {
+export function serve39Hosts({
+  hosts = CATALOGUE_HOSTS, head, headClock, servedByHost, mainList = null, mainSerialNow = null, mainIndexSerialNow = null,
+  mayBeAhead = HOST_MAY_BE_AHEAD, now, graceMinutes = GRACE_MINUTES,
+}) {
   if (!head?.present) return serve39Host({ host: hosts[0] ?? HOST, head, headClock, served: {}, now, graceMinutes });
   const findings = [];
   const waiting = [];
   const notes = [];
   const hexes = [];
   for (const host of hosts) {
-    const v = serve39Host({ host, head, headClock, served: servedByHost?.[host] ?? {}, mainList, mainSerialNow, now, graceMinutes });
+    const v = serve39Host({
+      host, head, headClock, served: servedByHost?.[host] ?? {}, mainList, mainSerialNow, mainIndexSerialNow, mayBeAhead, now, graceMinutes,
+    });
     findings.push(...v.findings);
     waiting.push(...v.waiting);
     hexes.push(...v.hexes);
