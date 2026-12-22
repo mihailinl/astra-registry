@@ -174,9 +174,9 @@ function provenance(entry, release, meta) {
     .join("")}</tbody></table></div>
 
 <div class="does-not-prove">
-<p>This proves the file came from that repository&rsquo;s automated build of that commit, and that
-Astra listed it. It does not prove the code is safe, and it does not prove the author&rsquo;s GitHub
-account was not compromised. <strong>Plugins run as normal programs with your user account&rsquo;s
+<p>This proves the file is the one from that repository&rsquo;s release under that tag, and that Astra
+listed it. It does not prove how the file was built: an author may upload one by hand. It does not
+prove the code is safe, or that the author&rsquo;s GitHub account was not compromised. <strong>Plugins run as normal programs with your user account&rsquo;s
 full privileges.</strong></p>
 </div>`;
 }

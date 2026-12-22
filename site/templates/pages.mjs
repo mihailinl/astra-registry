@@ -175,61 +175,60 @@ it says.</p>
 }
 
 /**
- * `/publish/` — the one path.
+ * `/publish/` — the one path, in short; the guide it links to is the long form.
  *
  * Every command named here was read out of AstraPlugins
- * `astra-plugin-cli/src/main.rs`: `init-ci` (with `--ref`, `--linux-packages`,
- * `--offline`), `publish` (with `--dry-run`, `--notify`, `--repo`, `--tag`,
- * `--print-url`), `check`, `build`, `verify`, `test`. There is no `login`,
- * because there is nothing to log in to.
+ * `astra-plugin-cli/src/main.rs` at `cli-v0.6.0`: `init-ci` (with `--binding`)
+ * and `publish` (with `--dry-run`). There is no `login`, because there is
+ * nothing to log in to.
  */
 export function publishPage({ repo }) {
+  const guide = href("https://github.com/mihailinl/AstraPlugins/blob/master/docs/en/publishing.md");
   const body = `
 <h1>Publish a plugin</h1>
 <p>One path, and it is the same path for the first release and the hundredth. You never upload a
-file here and you never hold a credential for this repository.</p>
+file here and you never hold a credential for this repository. The full guide, with the install
+commands and every refusal and its fix, is <a href="${guide}">Publishing a plugin</a>.</p>
 
-<h2>1. Let CI build and attest it</h2>
+<h2>1. Give your repository a release workflow</h2>
 <pre><code>astra-plugin init-ci</code></pre>
-<p>Writes a workflow into your repository that calls Astra&rsquo;s reusable release workflow, pinned
-by commit SHA. Pushing a tag then builds your plugin on GitHub-hosted runners and asks GitHub to
-attest the result &mdash; a statement, signed by GitHub, that <em>this file</em> came out of
-<em>that workflow</em> at <em>that commit</em>.</p>
-<p class="thin">The pin is a commit, never a tag: a mutable <code>@v1</code> is a workflow whose
-contents can change after you read them. <code>--ref</code> pins a different one on purpose,
-<code>--offline</code> keeps whatever pin the file already has.</p>
+<p>Writes a workflow that is yours to edit: on a version tag it builds your plugin and creates a
+GitHub Release with the bundles. Any other CI, or a release you make by hand, works as well, as long
+as the files are the ones <code>astra-plugin build</code> writes. A build attestation is optional:
+when a release carries one, the registry checks it, and refuses it if it does not match the file.</p>
 
-<h2>2. Push a tag</h2>
-<pre><code>git tag my-plugin-v0.2.0 &amp;&amp; git push --tags</code></pre>
-<p>The release workflow builds every target, verifies the bundle it just built, and publishes it as
-a GitHub Release asset in <em>your</em> repository. The bytes users install are the bytes on your
-release page; this registry never hosts them, and never gets a copy to swap.</p>
+<h2>2. Bind the repository &mdash; once</h2>
+<p>Sign in at <a href="${href("https://astra.minice.ai/plugins")}">astra.minice.ai/plugins</a> with
+the Minice account that will publish, mint a binding token for your repository, and write it with</p>
+<pre><code>astra-plugin init-ci --binding &lt;token&gt;</code></pre>
+<p>It puts the line <code>astra-binding: &lt;token&gt;</code> into
+<code>.well-known/astra-plugin-owner</code>. Commit and push the workflow and
+this file: the binding line must be in the commit you tag.</p>
 
-<h2>3. Ask to be listed &mdash; once, ever</h2>
-<p>Since the cutover (ROLL-33) a listing is requested in Minice&rsquo;s panel, not through an issue
-here. Sign in at <a href="${href("https://astra.minice.ai/plugins")}">astra.minice.ai/plugins</a> with
-a Minice account holding <code>astraUser</code>, mint a binding token for your repository, commit the
-line it shows you &mdash; <code>astra-binding: &lt;token&gt;</code> &mdash; into
-<code>.well-known/astra-plugin-owner</code> on the commit you tag, and submit the repository and the
-tag. A bot downloads the release asset, checks the attestation against a root-signed allowlist of
-build workflows, parses the manifest with the daemon&rsquo;s own parser, and either lists it or tells
-you exactly which check failed and in which file, by a notice to your account.</p>
-<p>You can rehearse all of that before you submit anything:</p>
-<pre><code>astra-plugin publish --dry-run</code></pre>
-<p>It runs every check the registry runs that can be run locally, and names the ones only the
+<h2>3. Publish</h2>
+<pre><code>astra-plugin publish</code></pre>
+<p>Runs the checks that can run locally, asks, tags the commit, pushes that one tag, waits for the
+GitHub Release and opens the submission page. For a first listing, press <strong>Submit</strong> there,
+signed in to the account the repository is bound to; nothing is submitted until you do. If you release
+another way, push the tag and create the GitHub Release first, then run it.</p>
+<p>The bytes users install are the bytes on your release
+page; this registry never hosts them, and never gets a copy to swap. A bot downloads them, parses the
+manifest with the daemon&rsquo;s own parser, and either lists the plugin or tells you exactly which
+check failed and in which file, by a notice to your account.</p>
+<p><code>astra-plugin publish --dry-run</code> runs only the local checks, and names the ones only the
 registry can run.</p>
 
 <h2>4. Every release after that</h2>
-<p>Push a tag with your listing&rsquo;s tag prefix, on a commit that carries your binding line. That
-is the whole step. This registry polls your release feed every 30 minutes and takes a new release up
+<p><code>astra-plugin publish</code> again, or push the tag yourself, on a commit that carries your
+binding line. A listed plugin needs no submission. This registry polls your release feed every 30 minutes and takes a new release up
 at its next run, every 10 minutes, and verifies it from scratch. A tag is a request to go and look,
 never a claim the registry believes.</p>
 <p>A release that passes every check publishes at once, marked <em>not reviewed by Astra
 moderators</em> until a moderator reads that version and marks it reviewed; a first listing
-publishes the same way, and nothing adds a delay. Only a change of hands on a listing that already
-exists waits for a person: a new repository or identity, a different binding token, or the first
-release of the listing to carry a binding line. <a href="../policy/">The policy</a> says why, and
-which windows an approval then waits out.</p>
+publishes the same way, and nothing adds a delay. Two things wait for a moderator: a change of hands on
+a listing that already exists (a new repository or identity, or a different binding token), and a plugin
+that asks for <code>dom_access</code>. Once approved, the release publishes at the registry&rsquo;s next
+run. <a href="../policy/">The policy</a> says why.</p>
 
 <h2>What you are signing up for</h2>
 <ul>
@@ -248,7 +247,7 @@ contains no hostname check &mdash; it believes a catalogue because a root key si
 document that names the key that signed it, not because of where it was fetched from. Point it at
 your own tree and the same tooling works.</p>
 `;
-  return page({ title: "Publish — Astra plugin registry", description: "How a plugin gets built, attested, released and listed.", depth: 1, active: "publish", body });
+  return page({ title: "Publish — Astra plugin registry", description: "How a plugin gets built, released and listed.", depth: 1, active: "publish", body });
 }
 
 /** A repository document, rendered. `parts` is [heading, html] pairs. */
