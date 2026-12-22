@@ -1774,6 +1774,30 @@ export async function run() {
     }
   });
 
+  await test("a mirror run may write `signed`, on its own two events, with the same receipt, and may name an older commit", () => {
+    // Contract ROLL-65. The mirror names the newest commit of main its list
+    // covers, which can be older than the run's checkout, so the rule "the run
+    // could have read it" is the signer's alone; every other proof is asked of
+    // the mirror as of the signer.
+    const sha = "1".repeat(40);
+    const mirrorRun = (o = {}) => signerRun({ path: ".github/workflows/mirror-signed.yml", artifacts: [receiptName(sha)], ...o });
+    const ask = (run, facts = {}) => codesOf(provenance({
+      commits: [commitOf({ sha, source: "c".repeat(40) })], repo: REPO, runs: new Map([["77", run]]), now: NOW,
+      reachableFromMain: () => true, descendsFrom: () => false, ...facts,
+    }));
+    assertEqual(ask(mirrorRun()), "", "a commit the mirror made was refused");
+    assertEqual(ask(mirrorRun({ event: "workflow_dispatch" })), "", "a dispatched mirror run was refused");
+    assertEqual(ask(mirrorRun({ event: "push" })), "SERVE_90_RUN_NOT_A_SIGNER_RUN", "the mirror does not run on a push, and one was accepted");
+    assertEqual(ask(mirrorRun({ head_branch: "side" })), "SERVE_90_RUN_NOT_A_SIGNER_RUN", "a mirror run off main was accepted");
+    assertEqual(ask(mirrorRun({ artifacts: [] })), "SERVE_90_NO_RECEIPT", "a mirror run without the receipt was accepted");
+    assertEqual(ask(mirrorRun(), { reachableFromMain: () => false }), "SERVE_90_SOURCE_COMMIT_UNREACHABLE",
+      "a mirrored set computed from a commit off main was accepted");
+    assertEqual(ask(mirrorRun({ path: ".github/workflows/mirror-signed.yml.yml" })), "SERVE_90_RUN_NOT_A_SIGNER_RUN", "a third workflow was accepted");
+    // The signer is still held to what its run could have read.
+    assertEqual(ask(signerRun({ artifacts: [receiptName(sha)] })), "SERVE_90_SOURCE_COMMIT_NOT_DESCENDANT",
+      "the signer's Source-Commit is no longer held to its run");
+  });
+
   await test("the head is checked however old it is, and older commits fall out of the 7-day window", () => {
     // Artifacts expire, so a receipt for last year's commit is gone and a
     // check demanding one would be permanently red about history nobody can

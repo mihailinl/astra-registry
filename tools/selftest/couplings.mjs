@@ -1661,6 +1661,9 @@ export async function run() {
     // Each one's serial is `serialAt` in tools/export-stub.mjs, a `revCount`
     // over CATALOGUE_PATHSPEC, so this line counts nothing itself.
     "tools/export-replay.mjs › serialLine": [1, "main's first-parent line with no pathspec, the commits an export may be replayed against"],
+    // Contract ROLL-65: the line the mirror looks along for its Source-Commit.
+    // Both serials it reads there are `serialsAt`'s (tools/signer/signed.mjs).
+    "tools/mirror/run.mjs › mainFacts": [1, "main's first-parent line with no pathspec, the commits a withdrawal list may cover up to"],
   }));
 
   await test("entry 128 — every catalogue-serial count under tools/, bot/ and .github/ is one the head check above asks at a merge, and every other `rev-list` there is declared as counting something else", () => {

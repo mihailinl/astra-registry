@@ -917,6 +917,8 @@ export async function run() {
     // because the two sides it compares agree that the module is gone.
     "baseline.mjs",
     "served-set.mjs",
+    // `mirror.mjs` was added on 2026-12-21 with contract ROLL-65's mirror.
+    "mirror.mjs",
     // `signer-run.mjs` was added on 2026-09-19 with RC-R1-2 — the signer's
     // acts, SERVE-95's caller among them. Watched both ways: deleted from disk
     // together with its runner entry, which is the loss `checkModuleSet`

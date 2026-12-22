@@ -172,6 +172,13 @@ const MODULES = [
   // (ROLL-45, RC-R1-6). It prints its own six section headers, so inserting
   // here moves no existing name under a header it does not belong to.
   "served-set.mjs",
+  // Contract ROLL-65 — the other writer of `signed`, which holds no key: what
+  // `tools/mirror/` takes from a catalogue host, what it refuses, and the
+  // commit it makes. After served-set.mjs, whose reads of the hosts it reuses.
+  // It prints its own section header between two modules that print theirs, so
+  // it moves no existing name. **This line, its FLOORS entry and the file are
+  // one change.**
+  "mirror.mjs",
   "revocations.mjs",
   "cli.mjs",
   "root-delegation.mjs",
@@ -1933,6 +1940,7 @@ const FLOORS = new Map(Object.entries({
   "rehearsal-push.mjs": 18,
   "rehearsal-resign.mjs": 13,
   "served-set.mjs": 46,
+  "mirror.mjs": 21,
   "revocations.mjs": 27,
   "cli.mjs": 14,
   "root-delegation.mjs": 17,
