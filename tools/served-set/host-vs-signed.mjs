@@ -269,36 +269,36 @@ function witnessClockProblem(at, readAt, graceMinutes = WITNESS_GRACE_MINUTES) {
 }
 
 /**
- * One read of `served.json`, judged against `signed`'s head (Table 5-N;
- * §0.7). `null` means the witness checks out. Otherwise `{kind, message}`:
- * `"malformed"` for anything SERVE-109 calls a witness failure — missing,
- * unreadable, the wrong schema or members, or off either clock edge — which
- * is always an immediate finding regardless of `signed`'s own grace;
- * `"mismatch"` for a witness that reads fine but names other bytes or
- * another serial than `signed`'s head, which the caller may read as a note
- * while `signed`'s head is still within its own 30-minute grace, exactly as
- * an unarmed host's stale bytes are today.
+ * One read of `served.json` on its own: Table 5-N's members and SERVE-109's
+ * clock, with no `signed` head to compare it with. `{doc}` when the witness
+ * can be used, `{message}` when SERVE-109 calls it a witness failure:
+ * missing, unreadable, the wrong schema or members, or off either clock edge.
+ * Shared by the comparison below and by the mirror (tools/mirror/fetch.mjs),
+ * so that a witness one of them believes is a witness the other believes.
+ *
+ * @returns {{doc: object, message: null} | {doc: null, message: string}}
  */
-function witnessProblem({ fetched, head }) {
-  if (!fetched?.ok) return { kind: "malformed", message: `could not be read (${fetched?.error ?? "no answer"})` };
+export function readWitness(fetched) {
+  const unusable = (message) => ({ doc: null, message });
+  if (!fetched?.ok) return unusable(`could not be read (${fetched?.error ?? "no answer"})`);
   let doc;
   try {
     doc = JSON.parse(fetched.body);
   } catch (e) {
-    return { kind: "malformed", message: `is not readable JSON (${e.message})` };
+    return unusable(`is not readable JSON (${e.message})`);
   }
   if (!doc || typeof doc !== "object" || doc.schema !== WITNESS_SCHEMA) {
-    return { kind: "malformed", message: `names schema ${JSON.stringify(doc?.schema ?? null)}, not ${WITNESS_SCHEMA} (Table 5-N)` };
+    return unusable(`names schema ${JSON.stringify(doc?.schema ?? null)}, not ${WITNESS_SCHEMA} (Table 5-N)`);
   }
   const idx = doc.index;
   if (!idx || typeof idx !== "object" || !Number.isSafeInteger(idx.serial) || idx.serial < 0 || typeof idx.sha256 !== "string" || !HEX64_RE.test(idx.sha256)) {
-    return { kind: "malformed", message: "index.serial is missing or not a non-negative integer, or index.sha256 is missing or not 64 lowercase hex (Table 5-N)" };
+    return unusable("index.serial is missing or not a non-negative integer, or index.sha256 is missing or not 64 lowercase hex (Table 5-N)");
   }
   if (!("stats" in doc) || !(doc.stats === null || (doc.stats && typeof doc.stats === "object" && typeof doc.stats.sha256 === "string" && HEX64_RE.test(doc.stats.sha256)))) {
-    return { kind: "malformed", message: "stats is missing, or is neither null nor {sha256: 64 lowercase hex} (Table 5-N)" };
+    return unusable("stats is missing, or is neither null nor {sha256: 64 lowercase hex} (Table 5-N)");
   }
   if (typeof doc.at !== "string" || !WITNESS_AT_RE.test(doc.at)) {
-    return { kind: "malformed", message: "`at` is missing or not a §0.7 time (Table 5-N)" };
+    return unusable("`at` is missing or not a §0.7 time (Table 5-N)");
   }
   // The regex alone admits calendar nonsense a Date happily normalises
   // instead of rejecting — `T24:00:00Z`, or `02-30` rolled into March. A
@@ -307,11 +307,27 @@ function witnessProblem({ fetched, head }) {
   const atMs = Date.parse(doc.at);
   const roundTrip = Number.isFinite(atMs) ? new Date(atMs).toISOString().replace(".000Z", "Z") : null;
   if (roundTrip !== doc.at) {
-    return { kind: "malformed", message: `names \`at\` ${JSON.stringify(doc.at)}, which is not a real instant (Table 5-N)` };
+    return unusable(`names \`at\` ${JSON.stringify(doc.at)}, which is not a real instant (Table 5-N)`);
   }
   const clockProblem = witnessClockProblem(doc.at, fetched.readAt);
-  if (clockProblem) return { kind: "malformed", message: clockProblem };
+  if (clockProblem) return unusable(clockProblem);
+  return { doc, message: null };
+}
 
+/**
+ * One read of `served.json`, judged against `signed`'s head (Table 5-N;
+ * §0.7). `null` means the witness checks out. Otherwise `{kind, message}`:
+ * `"malformed"` for anything `readWitness` refuses, which is always an
+ * immediate finding regardless of `signed`'s own grace; `"mismatch"` for a
+ * witness that reads fine but names other bytes or another serial than
+ * `signed`'s head, which the caller may read as a note while `signed`'s head
+ * is still within its own 30-minute grace, exactly as an unarmed host's stale
+ * bytes are today.
+ */
+function witnessProblem({ fetched, head }) {
+  const { doc, message } = readWitness(fetched);
+  if (!doc) return { kind: "malformed", message };
+  const idx = doc.index;
   const wantHex = createHash("sha256").update(String(head.bytes?.index ?? ""), "utf8").digest("hex");
   if (idx.sha256 !== wantHex) {
     return { kind: "mismatch", message: `names index.sha256 ${idx.sha256}, not \`signed\`@${head.sha.slice(0, 12)}'s index.json (${wantHex})` };
@@ -326,9 +342,10 @@ function witnessProblem({ fetched, head }) {
 /**
  * Fetch `served.json` once. Never thrown: a network failure is `{ok: false}`,
  * as `fetchHost` treats one. `readAt` is this read's own clock (SERVE-109),
- * taken the moment the response arrives, not when the caller started.
+ * taken the moment the response arrives, not when the caller started; `clock`
+ * is what a test hands in instead of the wall clock.
  */
-export async function fetchWitness({ host = HOST, fetchImpl = fetch } = {}) {
+export async function fetchWitness({ host = HOST, fetchImpl = fetch, clock = () => new Date() } = {}) {
   const url = new URL(SERVED_JSON_PATH, `https://${host}/`).toString();
   try {
     const res = await fetchImpl(url, {
@@ -337,7 +354,7 @@ export async function fetchWitness({ host = HOST, fetchImpl = fetch } = {}) {
       headers: { "Cache-Control": "no-cache", Pragma: "no-cache", "User-Agent": "astra-registry-served-set" },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    const readAt = new Date().toISOString();
+    const readAt = clock().toISOString();
     if (res.status !== 200) {
       let body = null;
       try {
@@ -349,7 +366,7 @@ export async function fetchWitness({ host = HOST, fetchImpl = fetch } = {}) {
     }
     return { ok: true, url, status: 200, body: await res.text(), error: null, readAt };
   } catch (e) {
-    return { ok: false, url, status: null, body: null, error: String(e?.message ?? e), readAt: new Date().toISOString() };
+    return { ok: false, url, status: null, body: null, error: String(e?.message ?? e), readAt: clock().toISOString() };
   }
 }
 
@@ -416,7 +433,7 @@ if (new Set(EXTRA_PATHS).size !== EXTRA_PATHS.length || EXTRA_PATHS.length < EXT
 class Refused extends Error {}
 
 /** A failure placeholder, shared by every `fetchOne`/`fetchWitness` catch — one shape, never retyped at each call site. */
-function fetchFailed(url, e) {
+export function fetchFailed(url, e) {
   return { ok: false, url, status: null, body: null, error: String(e?.message ?? e), age: null, cacheControl: null, cfCacheStatus: null, cache: null, xCache: null };
 }
 
@@ -441,8 +458,11 @@ function fetchFailed(url, e) {
  * grace reads as "not synced yet, and said so" (a false pass hiding a real
  * outage) and a run past the grace crashes on, since nothing here expects
  * `body.length` to be called on `null`.
+ *
+ * `read` is how a 200's body is taken: as text for the comparisons here, as
+ * bounded bytes for the mirror, which hashes and re-publishes them.
  */
-async function fetchOne({ url, fetchImpl }) {
+export async function fetchOne({ url, fetchImpl, read = (res) => res.text() }) {
   const res = await fetchImpl(url, {
     cache: "no-store",
     redirect: "manual",
@@ -464,7 +484,7 @@ async function fetchOne({ url, fetchImpl }) {
     }
     return { ok: false, url, status: res.status, body, error: `HTTP ${res.status}`, age, cacheControl, cfCacheStatus, cache, xCache };
   }
-  return { ok: true, url, status: 200, body: await res.text(), error: null, age, cacheControl, cfCacheStatus, cache, xCache };
+  return { ok: true, url, status: 200, body: await read(res), error: null, age, cacheControl, cfCacheStatus, cache, xCache };
 }
 
 /**
@@ -538,7 +558,7 @@ export const OTHER_LIST_MAX_AGE_MINUTES = 13 * 60;
  * was served: Astra's `index_keys_valid_at`. A key whose window is unreadable
  * or does not contain `now` is no key, whoever delegated it.
  */
-function keysValidAt(trustText, now) {
+export function keysValidAt(trustText, now) {
   const entries = JSON.parse(trustText)?.signed?.index_keys;
   const at = Date.parse(now);
   return (Array.isArray(entries) ? entries : [])
@@ -549,7 +569,7 @@ function keysValidAt(trustText, now) {
 }
 
 /** Whether a JSON text names a member twice. `JSON.parse` keeps the last one; the client refuses the document. */
-function hasDuplicateMembers(text, parsed) {
+export function hasDuplicateMembers(text, parsed) {
   const named = [...text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)].filter((m) => m[1]).length;
   const kept = (v) => (v === null || typeof v !== "object" ? 0
     : Object.values(v).reduce((n, x) => n + kept(x), Array.isArray(v) ? 0 : Object.keys(v).length));
