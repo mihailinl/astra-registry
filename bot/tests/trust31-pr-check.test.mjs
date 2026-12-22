@@ -365,14 +365,14 @@ test("a change outside the root from the registry's own repository reads as the 
 
   const r = report({ base, merged, head: merged, diff, root, refs: refs() });
   assert.equal(r.verdict, AUTO_ON_MERGE);
-  assert.equal(r.verdict, "TRUST-31: this PR changes the bot's acknowledged tree outside the trust root; the service " +
-    "acknowledges it on merge when checks pass.");
+  assert.equal(r.verdict, "TRUST-31: this PR changes the bot's acknowledged tree outside the registry's trust root; the " +
+    "service acknowledges it on merge when checks pass, unless its own, longer root covers the change (docs/RUNBOOK.md §7.12).");
   assert.equal(r.exit, 0, "a change outside the root is the service's to acknowledge: a green notice, never a red that sends anyone to the owner");
   assert.match(r.text, /Nothing from the owner/);
   // The same change from a fork is never the service's: red, as before.
   const forked = report({ base, merged, head: merged, diff, root, refs: refs({ headRepo: "someone/astra-registry" }) });
   assert.deepEqual([forked.verdict === AUTO_ON_MERGE, forked.exit], [false, 1]);
-  assert.match(r.text, /Nothing from the owner\. When `suites` and `registry-selftest` pass/);
+  assert.match(r.text, /Nothing from the owner, unless .*Otherwise, when `suites` and `registry-selftest` pass/);
   assert.match(r.text, /No root entry and no part of the root list changes/);
 
   // A fork never: the automatic acknowledgement needs a head in the registry's own repository.

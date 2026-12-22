@@ -97,8 +97,8 @@ export const ROOT_NEEDS_OWNER =
   "TRUST-31: this PR changes the trust root, so it needs the owner's pre-ack. If it is merged before he " +
   "acknowledges its tree, the signer signs nothing until he does, withdrawals included.";
 export const AUTO_ON_MERGE =
-  "TRUST-31: this PR changes the bot's acknowledged tree outside the trust root; the service acknowledges it on " +
-  "merge when checks pass.";
+  "TRUST-31: this PR changes the bot's acknowledged tree outside the registry's trust root; the service acknowledges " +
+  "it on merge when checks pass, unless its own, longer root covers the change (docs/RUNBOOK.md §7.12).";
 export const CANNOT_SAY =
   "TRUST-31: this check cannot say what the service will compare.";
 export const NO_READ_YET =
@@ -482,7 +482,9 @@ export function report({ base, merged, head, diff, refs, read = null, root = nul
     out.push("### What to do", "");
     if (auto) {
       out.push(
-        "Nothing from the owner. When `suites` and `registry-selftest` pass on the head, the service acknowledges the merge " +
+        "Nothing from the owner, unless this changes a set file under `bot/` (except `bot/tests/`), `tools/` or `policy/`, " +
+        "which the service still counts as its trust root, or `build-index.yml` was edited since the last acknowledged " +
+        "version: then have the branch acknowledged first (docs/RUNBOOK.md §7.12). Otherwise, when `suites` and `registry-selftest` pass on the head, the service acknowledges the merge " +
         "commit itself and sends the owner one notice, from which he can pause the bot. " +
         "A pre-acknowledgement of this branch is still possible.",
         "");
