@@ -1431,6 +1431,12 @@ const NOT_HEARD = new Map([
     "block per listing — but it reaches it at the next serial rise by design: publishers/ is outside the path " +
     "D3 counts, which is exactly why TRUST-28's equal-serial comparison takes the publisher block off each entry.",
   ],
+  [
+    "Mirror signed",
+    "commits to the `signed` branch alone, never to `main` (contract ROLL-65): it carries what the plugins service " +
+    "signed. There is nothing on main for the signer to sign after it, and a signer run started by each mirror run " +
+    "would push to the branch the mirror had just moved.",
+  ],
 ]);
 
 // M-T3.5 (attack B-2). The operator's acts — a hold's confirm or cancel record,
@@ -1587,6 +1593,11 @@ const DETECTORS_NOT_HEARD = new Map([
     "detector about `signed`, measures what `signed` does not carry against the run's clock (gap 76), so a " +
     "run after each signer commit would answer what the next run answers anyway.",
   ],
+  [
+    "Mirror signed",
+    "the signer's other half (contract ROLL-65): it commits to `signed` and never to `main`, so what is said of " +
+    "`Signer` above is said of it.",
+  ],
 ]);
 
 test("detectors hears every workflow that commits to main, and every name the signer hears", () => {
@@ -1701,17 +1712,18 @@ function publishes(job) {
   // alone would report it as a pusher — true answer, wrong sentence, and the
   // sentence is what a reader acts on.
   if (/actions\/deploy-pages|upload-pages-artifact/.test(body)) return "a Pages deploy";
-  if (/--step\s+commit/.test(body) || /git push[^\n]*\bsigned\b/.test(body)) return "a push to `signed`";
+  if (/--step\s+commit|tools\/mirror\/run\.mjs/.test(body) || /git push[^\n]*\bsigned\b/.test(body)) return "a push to `signed`";
   return null;
 }
 
 test("no publishing job runs a check that is about something other than the documents", () => {
   const publishing = allJobs().map((j) => [j, publishes(j)]).filter(([, why]) => why !== null);
   // The floor, written before the mutation: with none found every loop below
-  // runs over nothing. Two today — sign.yml's `publish` and `pages`.
+  // runs over nothing. Four since contract ROLL-65: `publish` and `pages` in
+  // sign.yml, `mirror` and `pages` in mirror-signed.yml.
   assert.ok(
-    publishing.length >= 2,
-    `only ${publishing.length} publishing job(s) found and there were 2 on 2026-09-19; this rule would pass by ` +
+    publishing.length >= 4,
+    `only ${publishing.length} publishing job(s) found and there were 4 on 2026-12-21; this rule would pass by ` +
     `finding nothing`,
   );
   assert.ok(
@@ -1731,7 +1743,8 @@ test("no publishing job runs a check that is about something other than the docu
           );
         }
       }
-      if (!lines[i].includes("site/build.mjs")) continue;
+      // tools/mirror/site.mjs is the mirror's name for the same render.
+      if (!/site\/build\.mjs|tools\/mirror\/site\.mjs/.test(lines[i])) continue;
       // The step this line is in, and whether that step may fail the job.
       let start = i;
       while (start > 0 && !/^\s+- (name|uses):/.test(lines[start])) start--;
@@ -1740,7 +1753,7 @@ test("no publishing job runs a check that is about something other than the docu
       const step = lines.slice(start, end).join("\n");
       if (!/^\s+continue-on-error:\s*true\s*$/m.test(step)) {
         problems.push(
-          `${job.file}:${job.line + i} (job ${job.job}) holds ${why} and runs site/build.mjs in a step that can ` +
+          `${job.file}:${job.line + i} (job ${job.job}) holds ${why} and renders the site in a step that can ` +
           `fail the job. A template that cannot render would take the catalogue and the withdrawal list down ` +
           `with it (M-T1.7b, MOD-46, ROLL-55)`,
         );
@@ -1819,6 +1832,21 @@ test("the receipt sign.yml uploads is the artifact SERVE-90 looks for", async ()
     `sign.yml can be started by an event SERVE-90 does not list as one the signer runs on (${SIGNER_EVENTS.join(", ")}); ` +
     `every commit a run of that kind makes would be reported as a hand-pushed forgery`,
   );
+});
+
+// The mirror's half of the same coupling (contract ROLL-65): SERVE-90 finds a
+// mirrored commit by the mirror's own path, its own events, and a receipt of
+// the same name.
+test("the receipt mirror-signed.yml uploads, its path and its events are the ones SERVE-90 accepts from it", async () => {
+  const { MIRROR_WORKFLOW, SIGNED_WRITERS, receiptName } = await import("../../tools/served-set/provenance.mjs");
+  assert.ok(fs.existsSync(path.join(REPO, MIRROR_WORKFLOW)), `${MIRROR_WORKFLOW} is not on disk`);
+  const src = read(path.basename(MIRROR_WORKFLOW));
+  const sha = "b".repeat(40);
+  const names = [...src.matchAll(/^\s+name:\s*(signed-commit-.*?)\s*$/gm)].map((m) => m[1].replace(/\$\{\{[^}]*\}\}/g, sha));
+  assert.deepEqual(names, [receiptName(sha), receiptName(sha)], "the receipt and its retry");
+  const on = /^on:\n([\s\S]*?)\n\S/m.exec(src)[1];
+  const events = [...on.matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(events, [...SIGNED_WRITERS[MIRROR_WORKFLOW]].sort(), "a run started any other way would read as a forgery");
 });
 
 // An alarm speaks for a list of jobs, and the list is written twice.

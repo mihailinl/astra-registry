@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 import { REPO_ROOT } from "../lib/sources.mjs";
 import { DOCUMENT_MEMBERS } from "../lib/priv-rules.mjs";
 import { cleanEnv } from "../lib/git-env.mjs";
+import { CATALOGUE_HOSTS } from "../served-set/host-vs-signed.mjs";
 import { VERDICT_PATH, verdictUrl } from "../signer/verdict-read.mjs";
 import { test, assert, assertEqual, walkRepo, grepRepo, isSuiteFile, tmp } from "./harness.mjs";
 
@@ -520,20 +521,23 @@ export async function run() {
     return out;
   };
 
-  await test("exactly one workflow writes `signed`, and exactly one deploys Pages", async () => {
+  // The two that may, since contract ROLL-65: the signer, and the mirror that
+  // carries what the plugins service signed. Never a third.
+  const PUBLISHERS = ["mirror-signed.yml", "sign.yml"];
+  await test("only the signer and the mirror write `signed`, and only they deploy Pages", async () => {
     const pushers = new Set();
     const deployers = new Set();
     for (const job of workflowJobs()) {
       const body = job.body.join("\n");
-      if (/--step\s+commit/.test(body) || /git push[^\n]*\bsigned\b/.test(body)) pushers.add(job.file);
+      if (/--step\s+commit/.test(body) || /tools\/mirror\/run\.mjs/.test(body) || /git push[^\n]*\bsigned\b/.test(body)) pushers.add(job.file);
       if (/actions\/deploy-pages/.test(body)) deployers.add(job.file);
     }
-    assertEqual([...pushers].sort().join(", "), "sign.yml",
-      "the `signed` branch has more than one writer, or none. D1: one publisher, and a two-publisher interval is " +
-      "the race this design removes");
-    assertEqual([...deployers].sort().join(", "), "sign.yml",
-      "something other than the signer deploys Pages. Two deployers is two answers to what a shipped 0.2.x " +
-      "daemon is served, decided by whichever finished last");
+    assertEqual([...pushers].sort().join(", "), PUBLISHERS.join(", "),
+      "the writers of the `signed` branch are not the signer and the mirror (D1; ROLL-65). Each of the two pushes " +
+      "fast-forward only, on the head it judged; a third writer is one nobody has asked that of");
+    assertEqual([...deployers].sort().join(", "), PUBLISHERS.join(", "),
+      "the deployers of Pages are not the signer and the mirror. Both deploy `signed`'s head, by one step, in one " +
+      "concurrency group; a third is another answer to what a shipped 0.2.x daemon is served");
   });
 
   await test("every publishing job is serialised, and none of them may be cancelled", async () => {
@@ -541,7 +545,7 @@ export async function run() {
     // pushed and not uploaded its receipt. `cancel-in-progress: true` on
     // either group would make the newer run kill the older one mid-publication
     // — and the older one is the one holding the key.
-    const GROUPS = ["registry-signer", "pages"];
+    const GROUPS = ["registry-signer", "signed-mirror", "pages"];
     const problems = [];
     let checked = 0;
     for (const name of workflowFiles()) {
@@ -564,7 +568,7 @@ export async function run() {
         }
       });
     }
-    assert(checked >= 2, `only ${checked} publishing concurrency group(s) found; the signer declares two`);
+    assert(checked >= 4, `only ${checked} publishing concurrency group(s) found; the signer and the mirror declare two each`);
     assertEqual(problems.join("; "), "", "a publishing run can be cancelled by a newer one");
   });
 
@@ -683,6 +687,38 @@ export async function run() {
     assertEqual(problems.join("; "), "", "sign.yml's prepare job holds");
     const publish = workflowJobs().find((j) => j.file === "sign.yml" && j.job === "publish");
     assert(publish.body.some((l) => /^\s+needs:\s*prepare\s*$/.test(l)), "sign.yml's publish job does not need prepare");
+  });
+
+  // ROLL-65 (a) and (b), as the YAML states them. The mirror reads bytes from
+  // outside and writes the branch every client reads, so what it may hold is a
+  // closed list: its own run's token and nothing else.
+  await test("the mirror holds no key, no secret and no credential for anything outside, and joins no queue of the signer's", async () => {
+    const jobs = workflowJobs().filter((j) => j.file === "mirror-signed.yml");
+    const { problems } = mirrorWorkflowProblems(fs.readFileSync(path.join(WORKFLOW_DIR, "mirror-signed.yml"), "utf8"), jobs);
+    assertEqual(problems.join("; "), "", "mirror-signed.yml is not what ROLL-65 allows it to be");
+
+    // The same reading, over jobs one line away from the committed ones: each
+    // rule is watched refusing what it is about.
+    const src = fs.readFileSync(path.join(WORKFLOW_DIR, "mirror-signed.yml"), "utf8");
+    const bent = (job, line) => jobs.map((j) => (j.job === job ? { ...j, body: [...j.body, line] } : j));
+    const quiet = [];
+    for (const [what, text, over] of [
+      ["a secret", src, bent("mirror", "          KEY: ${{ secrets.ASTRA_INDEX_SIGNING_KEY }}")],
+      ["the publish environment", src, bent("mirror", "    environment: publish")],
+      ["an OIDC token beside the push", src, bent("mirror", "      id-token: write")],
+      ["a push beside the OIDC token", src, bent("pages", "      contents: write")],
+      ["a cache", src, bent("mirror", "      - uses: actions/cache@11d5960a326750d5838078e36cf38b85af677262")],
+      ["an artifact download", src, bent("mirror", "      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093")],
+      ["an unpinned action", src, bent("pages", "      - uses: actions/checkout@v4")],
+      ["another host", src, bent("mirror", "          curl -sS https://api.minice.ai/plugins/v1/signed/wake")],
+      ["a self-hosted runner", src, bent("mirror", "    runs-on: self-hosted")],
+      ["the signer's queue", src.replace("group: signed-mirror", "group: registry-signer"), jobs],
+      ["an input", src.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n"), jobs],
+      ["a pull request", src.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n"), jobs],
+    ]) {
+      if (!mirrorWorkflowProblems(text, over).problems.length) quiet.push(what);
+    }
+    assertEqual(quiet.join(", "), "", "the rule above says nothing about");
   });
 
   // ── RC-R2-3 commit (ii): the wake hint goes on only against an answer ─────
@@ -1313,6 +1349,51 @@ const PUBLISH_RUNS = new Set([
   "b73d69670581998c3bf149174250ddea550875ba5c35bcb00098e76913097878", // a commit with no receipt is red
   "c7639ff923305c99e086b5f30d2148a030d11795a26045aa17dc4d62a5abb810", // SERVE-94's wake hint
 ]);
+
+/**
+ * What mirror-signed.yml may be (ROLL-65 (a), (b)), over its text and its jobs
+ * as `workflowJobs` reads them: comments dropped.
+ */
+function mirrorWorkflowProblems(text, jobs) {
+  const problems = [];
+  const names = jobs.map((j) => j.job).join(", ");
+  if (names !== "mirror, pages") problems.push(`its jobs are ${names || "none"}, not mirror and pages`);
+  const code = text.split("\n").filter((l) => !l.trim().startsWith("#"));
+  const on = code.slice(code.indexOf("on:") + 1);
+  const events = on.slice(0, on.findIndex((l) => /^\S/.test(l))).filter((l) => l.trim());
+  const starts = events.filter((l) => /^ {2}\S/.test(l)).map((l) => l.trim());
+  if (starts.sort().join(" ") !== "schedule: workflow_dispatch:") problems.push(`it starts on ${starts.join(" ")}, not its schedule and a dispatch`);
+  if (events.some((l) => /inputs:/.test(l))) problems.push("its dispatch takes inputs, so it can be aimed");
+  const group = code.slice(0, code.indexOf("jobs:")).find((l) => /^ {2}group:/.test(l))?.trim();
+  if (group !== "group: signed-mirror") problems.push(`its runs wait in ${group ?? "no group"}; in the signer's a waiting mirror run cancels a waiting signer run`);
+  if (!code.includes("permissions: {}")) problems.push("it does not start from no permission");
+
+  const PERMISSIONS = {
+    mirror: "actions: read, contents: write",
+    pages: "actions: read, contents: read, id-token: write, pages: write",
+  };
+  const HOSTS = CATALOGUE_HOSTS.map((h) => `https://${h}/`);
+  for (const { job, body } of jobs) {
+    const say = (what) => problems.push(`its ${job} job ${what}`);
+    const scopes = body.map((l) => /^ {6}([a-z-]+: (?:read|write|none))\s*$/.exec(l)?.[1]).filter(Boolean).sort().join(", ");
+    if (scopes !== PERMISSIONS[job]) say(`asks for ${scopes || "nothing"}, not ${PERMISSIONS[job]}`);
+    const all = body.join("\n");
+    if (/secrets\./.test(all)) say("reads a secret");
+    const environment = /^ {4}environment:[ \t]*(\S.*)?$/m.exec(all);
+    if (environment && !(job === "pages" && environment[1] === undefined && /^ {6}name: github-pages$/m.test(all))) say("is in an environment");
+    if (/actions\/cache/.test(all)) say("reads a cache");
+    if (/actions\/download-artifact|gh run download/.test(all)) say("downloads an artifact");
+    if (/self-hosted/.test(all)) say("runs on a self-hosted runner");
+    for (const line of body) {
+      const uses = /^\s+(?:-\s+)?uses:\s*(\S+)/.exec(line);
+      if (uses && !/^actions\/[a-z-]+@[0-9a-f]{40}$/.test(uses[1])) say(`uses ${uses[1]}, which is not an action of GitHub's own pinned by its commit`);
+      for (const [url] of line.matchAll(/https?:\/\/[^\s"'`)]+/g)) {
+        if (!HOSTS.some((h) => url.startsWith(h))) say(`names ${url}, and the only addresses it may name are the catalogue hosts`);
+      }
+    }
+  }
+  return { problems };
+}
 
 /** Each `run:` of a job's body (comments already dropped), as its dedented text and that text's SHA-256. */
 export function publishRunScripts(body) {

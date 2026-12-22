@@ -299,8 +299,11 @@ find nothing in the procedure that matched it.
 **Nothing here publishes anything by hand.** `trust.json` is committed to
 `main` like any other file and reaches a client through the signer's next run:
 `.github/workflows/sign.yml` builds one `signed` commit holding all four
-documents (D2) and lays the same four over Pages. There is no second publisher,
-and a `trust.json` sitting on `main` with no signer run behind it is a document
+documents (D2) and lays the same four over Pages.
+`.github/workflows/mirror-signed.yml` writes the same branch with what the
+catalogue host serves, takes `trust.json` from `main` as the signer does, and
+holds no key (contract ROLL-65). There is no third publisher,
+and a `trust.json` sitting on `main` with neither run behind it is a document
 nobody is serving. Watch the run, then read `signed`'s head and Pages, in that
 order — §7.6 and RC-R1-4's check do the same thing every fifteen minutes.
 
@@ -484,8 +487,11 @@ after it is the vocabulary that procedure uses and the acts that touch the same
 files.
 
 **What exists today, so you find out here and not mid-incident.**
-`.github/workflows/sign.yml` is the one publisher of the catalogue and the
-withdrawal list, and it is live. It replaces a withdrawal workflow that was
+`.github/workflows/sign.yml` is the one signer of the withdrawal list the
+oldest clients read, and it is live. (`mirror-signed.yml` also writes `signed`:
+it carries the catalogue a catalogue host serves, and leaves the list alone
+unless `astra-index-2026a` signed it. A withdrawal never waits for it, and it
+is not the workflow to run in an incident.) The signer replaces a withdrawal workflow that was
 deleted at R0 having failed every scheduled run it ever made; if you remember
 that one, the procedure below is not it. What is **not** here yet: `state/holds/**`
 has its library (`bot/lib/holds.mjs`) and its schemas, and nothing yet writes

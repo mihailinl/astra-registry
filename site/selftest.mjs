@@ -29,6 +29,7 @@ import { markdown, esc, href } from "./lib/html.mjs";
 import { checkEntry, buildModerationLog } from "../bot/lib/moderation.mjs";
 import { withdrawalsFor } from "./templates/plugin.mjs";
 import * as successors from "./successors.mjs";
+import { renderArgs } from "../tools/mirror/site.mjs";
 
 let failures = 0;
 function test(name, fn) {
@@ -745,6 +746,12 @@ test("the committed redirects file is armable, and arming it reaches the job tha
   for (const f of files) {
     const text = fs.readFileSync(path.join(dir, f), "utf8");
     for (const c of siteBuildCommands(text)) invocations.push({ file: f, ...c });
+    // mirror-signed.yml renders through a script; what it runs is asked of the script.
+    text.split("\n").forEach((l, i) => {
+      if (/^\s+run: node tools\/mirror\/site\.mjs /.test(l)) {
+        invocations.push({ file: f, line: i + 1, text: ["node", ...renderArgs({ root: "", out: "o", work: "w", repo: "r" })].join(" ") });
+      }
+    });
     if (/uses:\s*actions\/deploy-pages@/.test(text)) deployers.push(f);
   }
   assert.ok(deployers.length > 0, "no workflow deploys Pages with actions/deploy-pages, so this check stopped asking anything");
