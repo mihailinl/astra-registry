@@ -919,22 +919,29 @@ outright, and it will not accept a deleted advisory unless a log entry names it
 as reversed or the deleting commit carries the trailer — which is why §7.2 puts
 the trailer on the deletion.
 
-### 7.12 A red `TRUST-31 set` check on a pull request
+### 7.12 The `TRUST-31 set` check on a pull request
 
 `TRUST-31 set` runs on every pull request to `main` and says whether merging it
-would change the bot's code or its rules. It is red when it would, and its
-summary names the entries that differ and the files under them.
+would change the bot's code or its rules; its summary names the entries that
+differ and the files under them. It is red when the change touches `root` in
+`tools/lib/trust31-lists.json`, comes from a fork, or cannot be judged. For
+another change it is green, and the summary says that the service acknowledges
+it on merge.
 
-Since 2026-12-22 (contract 7.0.0) such a merge no longer pauses the bot. What
-happens depends on the files:
+Since 2026-12-22 (contract 7.0.0) no merge pauses the bot. What happens to the
+signing depends on the files:
 
-- **None of them in the trust root** (`root` in `tools/lib/trust31-lists.json`):
-  merge when the review and the checks are done. The service acknowledges the
-  change itself and tells the owner.
-- **One of them in the trust root** (the signing workflow and what its key job
-  loads): the bot runs on, but the signer signs nothing at the new commit until
-  the owner acknowledges it, so no release reaches users meanwhile. **Do not
-  merge yet**; have the branch acknowledged first:
+- **None of them in the trust root the service compiles.** Until its list is
+  cut to `root` in `tools/lib/trust31-lists.json`, that root is longer (97
+  files): count any changed set file under `bot/` (except `bot/tests/`),
+  `tools/` or `policy/` as root. Otherwise merge through a pull request from
+  this repository once `suites` and `registry-selftest` are green; the service
+  acknowledges the change itself and tells the owner.
+- **One of them in that root** (the signing workflow and what its key job loads,
+  the passkey pins and the key lists among them): the bot runs on, but the
+  signer signs nothing at the new commit until the owner acknowledges it, so no
+  release and no withdrawal reaches users meanwhile. **Do not merge yet**; have
+  the branch acknowledged first:
 
 1. The owner acknowledges the branch on the site's operator page (Workshop →
    operator → "pre-acknowledge"), comparing the head and the two digests the
@@ -952,8 +959,9 @@ open the pull request from there.
 The check stays red after the owner's acknowledgement until the service
 publishes the read it would ask (`TRUST31_PROPOSED_READ_URL`, unset today), so
 for a root change the merge waits for the owner's word and not for a green
-check. It **gates nothing**: `main` has no required checks. Green means the pull
-request touches nothing in the set, and needs no acknowledgement.
+check. It **gates nothing**: `main` has no required checks. Green means nothing
+in the set changed, or only files outside the registry's `root`: read the
+summary, and apply the longer list above.
 
 `node tools/trust31-pr-check.mjs --base origin/main --head <branch>` gives the
 same answer on a desk, and `--at <commit>` prints the three values for any
