@@ -936,7 +936,9 @@ signing depends on the files:
   files): count any changed set file under `bot/` (except `bot/tests/`),
   `tools/` or `policy/` as root. Otherwise merge through a pull request from
   this repository once `suites` and `registry-selftest` are green; the service
-  acknowledges the change itself and tells the owner.
+  acknowledges the change itself and tells the owner, unless
+  `.github/workflows/build-index.yml` was edited since the last acknowledged
+  version: then it waits for the owner.
 - **One of them in that root** (the signing workflow and what its key job loads,
   the passkey pins and the key lists among them): the bot runs on, but the
   signer signs nothing at the new commit until the owner acknowledges it, so no
@@ -1128,9 +1130,10 @@ commit whose verdict is `root_acknowledged: true`. That is safe because the
 held run can never receive the key, and the next Signer run, at main, will be
 approved. If no other Signer run is on its way after the cancel, the job
 dispatches sign.yml on main itself. When a read fails or any condition is false, it only alarms, and the
-summary says why it did not cancel. Then the owner either acknowledges the
-held commit's root on the site, which lets the gate approve the run, or ends
-it with `gh run cancel <id>`, so the next Signer run takes main.
+summary says why it did not cancel. Then the owner acknowledges
+`main`'s root on the site. The gate then approves the waiting run; if it has
+already rejected it (after an hour) or never heard of it, the next Signer run or
+this watchdog gets signing going again. `gh run cancel <id>` ends a run at once.
 
 ### 7.14 The owner's quiet chat
 

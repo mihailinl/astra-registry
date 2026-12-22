@@ -10,17 +10,19 @@
 //
 // ── the failure this closes ─────────────────────────────────────────────────
 //
-// The plugins service runs the bot live only while the bot-code TREE at the
-// run's commit is the one the owner acknowledged (contract TRUST-31). The tree
-// is a fixed set of paths. A merge to `main` that changes any of them puts
-// every bot call in shadow — no author's release publishes — until the owner
-// acknowledges the new tree on the site.
+// The signer signs a commit's catalogue only while the bot-code TREE at that
+// commit is the one the plugins service holds as acknowledged (contract
+// TRUST-31). The tree is a fixed set of paths. After a merge to `main` that
+// changes any of them the bot runs on (since contract 7.0.0; until then every
+// bot call went to shadow), but no release is signed until the new tree is
+// acknowledged: by the service itself for a change outside the trust root, by
+// the owner on the site for the rest.
 //
 // On 2026-11-09 pull request #498, one line in `policy/spdx-allowlist.json`,
 // was merged with a note that said "no acknowledgement needed". The note was
 // written from memory. The file IS in the set, and three real releases sat
 // unpublished for a day. Since contract 6.8.0 the owner can acknowledge a
-// branch's tree BEFORE the merge, and then the merge causes no shadow at all;
+// branch's tree BEFORE the merge, and then signing never waits;
 // nothing told anyone that #498 needed it. This makes it a machine's answer on
 // every pull request, and prints the three values the owner compares.
 //
@@ -60,7 +62,7 @@
 // `git merge-tree` writes for the two. The head is read as well, because the
 // owner acknowledges the head: an acknowledgement binds a tree, so a head
 // whose tree is not the merge result's (`main` moved inside the set after the
-// branch left it) would be acknowledged and then shadow the bot anyway.
+// branch left it) would be acknowledged and the signer would wait anyway.
 //
 // Exit 0: nothing in the set or the tree moves, or the service answers that
 // exactly this tree is acknowledged. Exit 1: it moves. Exit 2: this check
@@ -86,14 +88,14 @@ export const OWN_FILES = ["tools/trust31-pr-check.mjs", ".github/workflows/trust
 export const NOT_TOUCHED =
   "TRUST-31: this PR does not touch the bot's acknowledged tree; no acknowledgement is needed";
 export const CHANGED =
-  "TRUST-31: this PR changes the bot's acknowledged tree. Merging it before the owner acknowledges the tree " +
-  "puts every bot call in shadow (no release publishes).";
+  "TRUST-31: this PR changes the bot's acknowledged tree. If it is merged before the owner acknowledges " +
+  "the tree, the bot runs on but no new release is signed until he does.";
 export const PRE_ACKNOWLEDGED =
   "TRUST-31: this PR changes the bot's acknowledged tree, and the owner has acknowledged exactly this tree " +
   "before the merge.";
 export const ROOT_NEEDS_OWNER =
-  "TRUST-31: this PR changes the trust root, so it needs the owner's pre-ack. Merging it before he acknowledges " +
-  "its tree puts every bot call in shadow and holds the signer (no release publishes).";
+  "TRUST-31: this PR changes the trust root, so it needs the owner's pre-ack. If it is merged before he " +
+  "acknowledges its tree, the signer signs nothing until he does, withdrawals included.";
 export const AUTO_ON_MERGE =
   "TRUST-31: this PR changes the bot's acknowledged tree outside the trust root; the service acknowledges it on " +
   "merge when checks pass.";
@@ -481,8 +483,8 @@ export function report({ base, merged, head, diff, refs, read = null, root = nul
     if (auto) {
       out.push(
         "Nothing from the owner. When `suites` and `registry-selftest` pass on the head, the service acknowledges the merge " +
-        "commit itself and sends the owner one notice with «Вернуть», which puts it back in shadow if he presses it. " +
-        "A pre-acknowledgement of this branch is still possible and still keeps the bot from pausing at all.",
+        "commit itself and sends the owner one notice, from which he can pause the bot. " +
+        "A pre-acknowledgement of this branch is still possible.",
         "");
     } else if (fork) {
       out.push(
@@ -494,7 +496,7 @@ export function report({ base, merged, head, diff, refs, read = null, root = nul
       out.push(
         "**Update the branch first.** `main` moved inside the tracked set after this branch left it, so the merge result's tree " +
         `(\`tree_sha256\` ${merged.tree}) is not the head's (${head.tree}). An acknowledgement binds a tree: one given for this ` +
-        "head would not cover the merge, and the bot would go to shadow anyway. Merge or rebase `main` into the branch, push, " +
+        "head would not cover the merge, and the signer would wait anyway. Merge or rebase `main` into the branch, push, " +
         "and take the new head's values from this check's next run.",
         "");
     } else {

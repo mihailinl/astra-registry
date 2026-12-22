@@ -258,8 +258,8 @@ test("untouched is exit 0 with the one line; changed is exit 1 with the branch, 
   const t = touched();
   const red = report({ ...t, refs: refs(), read: { ok: false, kind: "unset", reason: NO_READ_YET } });
   assert.equal(red.exit, 1);
-  assert.equal(red.verdict, "TRUST-31: this PR changes the bot's acknowledged tree. Merging it before the owner " +
-    "acknowledges the tree puts every bot call in shadow (no release publishes).");
+  assert.equal(red.verdict, "TRUST-31: this PR changes the bot's acknowledged tree. If it is merged before the owner " +
+    "acknowledges the tree, the bot runs on but no new release is signed until he does.");
   assert.match(red.text, /The owner acknowledges branch `policy\/spdx` at head `a{40}` on the site's operator page \(Workshop → operator → "pre-acknowledge"\)/);
   assert.match(red.text, /merge before the acknowledgement expires \(the operator page shows when\) and without pushing again: a new head needs a new acknowledgement/);
   assert.ok(red.text.includes(`job_workflow_sha (candidate: the head)  ${HEAD}`));
