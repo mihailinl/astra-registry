@@ -714,6 +714,7 @@ export async function run() {
       ["a self-hosted runner", src, bent("mirror", "    runs-on: self-hosted")],
       ["the signer's queue", src.replace("group: signed-mirror", "group: registry-signer"), jobs],
       ["an input", src.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n    inputs:\n"), jobs],
+      ["a schedule before step S5", src.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  schedule:\n    - cron: '53 * * * *'\n"), jobs],
       ["a pull request", src.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n"), jobs],
     ]) {
       if (!mirrorWorkflowProblems(text, over).problems.length) quiet.push(what);
@@ -1362,7 +1363,8 @@ function mirrorWorkflowProblems(text, jobs) {
   const on = code.slice(code.indexOf("on:") + 1);
   const events = on.slice(0, on.findIndex((l) => /^\S/.test(l))).filter((l) => l.trim());
   const starts = events.filter((l) => /^ {2}\S/.test(l)).map((l) => l.trim());
-  if (starts.sort().join(" ") !== "schedule: workflow_dispatch:") problems.push(`it starts on ${starts.join(" ")}, not its schedule and a dispatch`);
+  // Its schedule comes with rollout step S5; until then every run is red on purpose.
+  if (starts.join(" ") !== "workflow_dispatch:") problems.push(`it starts on ${starts.join(" ")}, not on a dispatch alone`);
   if (events.some((l) => /inputs:/.test(l))) problems.push("its dispatch takes inputs, so it can be aimed");
   const group = code.slice(0, code.indexOf("jobs:")).find((l) => /^ {2}group:/.test(l))?.trim();
   if (group !== "group: signed-mirror") problems.push(`its runs wait in ${group ?? "no group"}; in the signer's a waiting mirror run cancels a waiting signer run`);

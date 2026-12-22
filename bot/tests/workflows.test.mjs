@@ -1846,7 +1846,11 @@ test("the receipt mirror-signed.yml uploads, its path and its events are the one
   assert.deepEqual(names, [receiptName(sha), receiptName(sha)], "the receipt and its retry");
   const on = /^on:\n([\s\S]*?)\n\S/m.exec(src)[1];
   const events = [...on.matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]).sort();
-  assert.deepEqual(events, [...SIGNED_WRITERS[MIRROR_WORKFLOW]].sort(), "a run started any other way would read as a forgery");
+  assert.ok(events.length > 0, "the mirror's events were not read");
+  // SERVE-90 also accepts the schedule that comes with rollout step S5, so the
+  // two sides cannot be asked to be equal before then.
+  const accepted = SIGNED_WRITERS[MIRROR_WORKFLOW];
+  assert.deepEqual(events.filter((e) => !accepted.includes(e)), [], "a run started this way would read as a forgery");
 });
 
 // An alarm speaks for a list of jobs, and the list is written twice.

@@ -96,7 +96,6 @@ export default {
   // Scheduled, and deliberately not bounded.
   unwatched: [
     { file: "alarm-drill.yml", why: "weekly, and red by design until the alarm channel exists; its own subject is the channel" },
-    { file: "mirror-signed.yml", why: "a mirror that stops leaves `signed` behind the catalogue host, and served-set.yml's host-vs-signed job pages about exactly that; until the hosts name a whole set (contract SERVE-109 since 7.7.0) every run of it is red on purpose" },
     { file: "keepalive.yml", why: "first week of the month only; GitHub's 60-day idle rule is its subject, not a silence bound of hours" },
   ],
 };

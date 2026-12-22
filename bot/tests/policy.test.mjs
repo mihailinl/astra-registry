@@ -1610,7 +1610,7 @@ const INDEX_NOT_HEARD = new Map([
   ],
   [
     "Mirror signed",
-    "commits to the `signed` branch, never to `main` (contract ROLL-65), as `Signer` does, and every hour too: " +
+    "commits to the `signed` branch, never to `main` (contract ROLL-65), as `Signer` does: " +
     "nothing this file regenerates or checks is on that branch.",
   ],
   [

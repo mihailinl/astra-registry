@@ -23,20 +23,22 @@
 name: Mirror signed
 
 on:
-  # The backstop, for a dispatch that never came. Half an hour from sign.yml's
-  # minute, so that the two hourly runs do not meet.
-  schedule:
-    - cron: '53 * * * *'
-
   # What the service's waker sends after it has published. No inputs: there is
   # nothing to aim a mirror run at.
+  #
+  # No schedule before rollout step S5. Until the service signs the catalogue
+  # and its witness names a whole set (SERVE-109), every run is red on purpose,
+  # and an hourly red run teaches people to stop reading red. The change that
+  # turns on `HOST_MAY_BE_AHEAD` (tools/served-set/host-vs-signed.mjs) adds the
+  # hourly backstop, for a dispatch that never came, half an hour from
+  # sign.yml's minute, and a row in tools/run-watchdog-data.mjs with it.
   workflow_dispatch:
 
 # A group of its own and never sign.yml's `registry-signer`. GitHub keeps one
 # waiting run per group and cancels the one before it, so a mirror run that
 # joined that queue would cancel a signer run waiting there with a withdrawal.
-# What keeps the two apart is in `tools/served-set/mirror/run.mjs`: it waits for the
-# signer's publish job, and pushes fast-forward only.
+# What keeps the two apart is in `tools/served-set/mirror/run.mjs`: it waits for a
+# signer run that has started and not published yet, and pushes fast-forward only.
 concurrency:
   group: signed-mirror
   cancel-in-progress: false
@@ -49,7 +51,7 @@ jobs:
     permissions:
       # The `signed` branch.
       contents: write
-      # Whether sign.yml's publish job is running.
+      # Whether a run of sign.yml is between its prepare and its publish job.
       actions: read
     # Five reads a minute apart, and five minutes for the signer.
     timeout-minutes: 25
