@@ -93,10 +93,16 @@ export const MAX_NEW_EPISODES_PER_RUN = 3;
 /** How many versions of one listing a run walks down while each is gone. */
 export const MAX_WALK = 10;
 export const READ_TIMEOUT_MS = 15_000;
-/** The catalogue hosts whose mirror serves `registry/v1/archives/<sha256>` (SERVE-118). */
+/**
+ * The catalogue hosts whose mirror serves `registry/v1/archives/<sha256>`
+ * (SERVE-118). The order is on purpose: the first passes the question on as it
+ * is, with no cache in between, the second goes through a CDN, where the same
+ * question costs more. The second is asked only about an archive the first does
+ * not vouch for.
+ */
 export const MIRROR_BASES = Object.freeze([
-  "https://registry.minice.ai/registry/v1/archives/",
   "https://registry.knice.tech/registry/v1/archives/",
+  "https://registry.minice.ai/registry/v1/archives/",
 ]);
 export const VERDICTS = Object.freeze(["gone", "present", "unknown", "back"]);
 
