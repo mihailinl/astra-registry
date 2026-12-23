@@ -132,6 +132,20 @@ test("the host behind the CDN is asked only about an archive the other host cann
   assert.deepEqual(down.calls, [`HEAD ${direct}`, `HEAD ${cdn}`], "no answer from the first host is no verdict");
 });
 
+test("a run asks at most four questions at once", async () => {
+  const root = estate();
+  for (let i = 0; i < 12; i += 1) fs.cpSync(path.join(root, "plugins", GB), path.join(root, "plugins", `${GB}-${i}`), { recursive: true });
+  const { fetchImpl } = network({ sizes: sizesOf(root) });
+  let open = 0;
+  let most = 0;
+  await runProbe({ root, fetchImpl: async (...args) => {
+    most = Math.max(most, ++open);
+    await new Promise((done) => setTimeout(done, 1));
+    try { return await fetchImpl(...args); } finally { open -= 1; }
+  } });
+  assert.equal(most, 4);
+});
+
 test("a release is gone only when both mirrors and the GitHub download are 404 or other bytes", async () => {
   const root = estate();
   const bytes = Buffer.from("the bytes that were listed");

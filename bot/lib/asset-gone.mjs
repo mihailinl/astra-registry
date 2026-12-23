@@ -317,9 +317,13 @@ export function probePlan(root) {
 /**
  * The `assets` job: every observation this run makes, sorted. Each is
  * `{id, version, sha256, verdict, at}` and nothing else.
+ *
+ * Four at a time, no more: the mirror hosts bound how many archive requests one
+ * address may have open. A refusal would send the question on to the next host,
+ * or read a gone archive as `unknown`.
  */
 export async function runProbe({
-  root, fetchImpl = fetch, clock = () => new Date(), timeoutMs = READ_TIMEOUT_MS, concurrency = 8, budget = newBudget(),
+  root, fetchImpl = fetch, clock = () => new Date(), timeoutMs = READ_TIMEOUT_MS, concurrency = 4, budget = newBudget(),
 } = {}) {
   const { plan, problems } = probePlan(root);
   const out = [];
