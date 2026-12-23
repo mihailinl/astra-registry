@@ -9,7 +9,7 @@
 
 ---
 
-![icon](https://raw.githubusercontent.com/LilKALINOV/Astra-Google-STT/c16b36e831cc3cef6ab3733445cec456ca8cf432/icon.svg)
+![icon](https://raw.githubusercontent.com/LilKALINOV/Astra-Google-STT/ef5b1feab2109db3f6e8d74545e2ba26453b3072/icon.svg)
 
 ---
 

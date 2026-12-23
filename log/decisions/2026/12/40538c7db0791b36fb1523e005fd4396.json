@@ -1,0 +1,26 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:56fe9bc8e8a3e85e5190791d863544a504d2883b0fe931b1f557ca95cac1dceb",
+    "windows-x64:d3bd29b3f574df1a97821e5ae736d135d9620a4c04ed23d8416d4707428d98c8"
+  ],
+  "commit": "ef5b1feab2109db3f6e8d74545e2ba26453b3072",
+  "decided_at": "2026-12-23T01:21:42Z",
+  "decision_id": "40538c7db0791b36fb1523e005fd4396",
+  "fingerprint": "0e833b02c1e98a1f",
+  "plugin_id": "web-stt",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "LilKALINOV/Astra-Google-STT",
+  "repository_id": "1357861685",
+  "repository_owner_id": "150132236",
+  "run": "51217192635/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "f758c4b5-c685-429c-ad0b-eca247c950e3",
+  "tag": "v0.6.2",
+  "trigger": "poll",
+  "version": "0.6.2"
+}

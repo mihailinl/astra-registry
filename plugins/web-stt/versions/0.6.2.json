@@ -1,0 +1,38 @@
+{
+  "$comment": "Derived from LilKALINOV/Astra-Google-STT@v0.6.2. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "web-stt",
+  "version": "0.6.2",
+  "published_at": "2026-12-23T01:15:18Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "LilKALINOV/Astra-Google-STT",
+    "tag": "v0.6.2",
+    "commit": "ef5b1feab2109db3f6e8d74545e2ba26453b3072"
+  },
+  "artifacts": {
+    "linux-x64": {
+      "url": "https://github.com/LilKALINOV/Astra-Google-STT/releases/download/v0.6.2/web-stt-0.6.2-linux-x64.astraplugin",
+      "filename": "web-stt-0.6.2-linux-x64.astraplugin",
+      "sha256": "56fe9bc8e8a3e85e5190791d863544a504d2883b0fe931b1f557ca95cac1dceb",
+      "size": 3577545
+    },
+    "windows-x64": {
+      "url": "https://github.com/LilKALINOV/Astra-Google-STT/releases/download/v0.6.2/web-stt-0.6.2-windows-x64.astraplugin",
+      "filename": "web-stt-0.6.2-windows-x64.astraplugin",
+      "sha256": "d3bd29b3f574df1a97821e5ae736d135d9620a4c04ed23d8416d4707428d98c8",
+      "size": 3092480
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "stt"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "client": {
+      "reason": "Sends recognized speech into Astra chat as a message (dictation)."
+    }
+  }
+}
