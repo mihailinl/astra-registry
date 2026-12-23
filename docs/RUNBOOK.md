@@ -918,7 +918,12 @@ signing depends on the files:
   this repository once `suites` and `registry-selftest` are green; the service
   acknowledges the change itself and tells the owner, unless
   `.github/workflows/build-index.yml` was edited since the last acknowledged
-  version: then it waits for the owner.
+  version: then it waits for the owner. **Do not merge before both are green**:
+  the service waits 15 minutes after the merge for them and for GitHub's other
+  answers, then refuses that commit for good (`github_unanswered` in the
+  worker's log; pull request 573, 2026-12-23). Publishing goes on meanwhile,
+  and nobody has to click: the next commit on `main`, a bot commit included, is
+  judged afresh and takes the refused change with it.
 - **One of them in that root** (the signing workflow and what its key job loads,
   the passkey pins and the key lists among them): the bot runs on, but the
   signer signs nothing at the new commit until the owner acknowledges it, so no
