@@ -119,6 +119,19 @@ function synthetic(root, bytes) {
 
 // ── detection ───────────────────────────────────────────────────────────────
 
+test("the host behind the CDN is asked only about an archive the other host cannot vouch for", async () => {
+  const doc = synthetic(estate(), Buffer.from("the bytes that were listed"));
+  const { sha256: sha, size } = doc.artifacts.noarch;
+  const direct = `https://registry.knice.tech/registry/v1/archives/${sha}`;
+  const cdn = `https://registry.minice.ai/registry/v1/archives/${sha}`;
+  const held = network({ sizes: { [sha]: size } });
+  assert.equal(await probeGone(doc, { fetchImpl: held.fetchImpl }), "present");
+  assert.deepEqual(held.calls, [`HEAD ${direct}`], "one question is enough when the first host has it");
+  const down = network({ sizes: { [sha]: size }, status: { [direct]: null } });
+  assert.equal(await probeGone(doc, { fetchImpl: down.fetchImpl }), "present");
+  assert.deepEqual(down.calls, [`HEAD ${direct}`, `HEAD ${cdn}`], "no answer from the first host is no verdict");
+});
+
 test("a release is gone only when both mirrors and the GitHub download are 404 or other bytes", async () => {
   const root = estate();
   const bytes = Buffer.from("the bytes that were listed");
