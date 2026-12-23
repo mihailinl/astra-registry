@@ -95,9 +95,10 @@ export const MAX_WALK = 10;
 export const READ_TIMEOUT_MS = 15_000;
 /**
  * The catalogue hosts whose mirror serves `registry/v1/archives/<sha256>`
- * (SERVE-118). The order is on purpose: the first answers from its own disk,
- * the second through a CDN, where the same question costs more. The second is
- * asked only about an archive the first does not vouch for.
+ * (SERVE-118). The order is on purpose: the first passes the question on as it
+ * is, with no cache in between, the second goes through a CDN, where the same
+ * question costs more. The second is asked only about an archive the first does
+ * not vouch for.
  */
 export const MIRROR_BASES = Object.freeze([
   "https://registry.knice.tech/registry/v1/archives/",
