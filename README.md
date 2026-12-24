@@ -413,10 +413,14 @@ Named, so nobody assumes otherwise:
   to and the maintainer reading the diff is the control. `bot/run-checks.mjs`
   prints every such unchecked row on every run rather than reporting a clean
   bill of health.
-- **No download counts, no stars, no telemetry.** The index emits `0` for both
-  because the daemon's current reader requires the fields. This registry counts
-  nothing about anyone; "popular" sorting will need a source that is not a
-  privacy problem before it means anything.
+- **No download counts and no GitHub-style stars in the catalogue.** The index
+  emits `0` for both because the daemon's reader requires the fields, and this
+  repository receives nothing from an installed copy. *Amended 2026-12-24:* since
+  24 October 2026, Minice's plugins service records the installs and updates that
+  signed-in Astra owners make from the catalogue. It keeps them with the account,
+  to count them and to check who may rate a plugin, and publishes only totals for
+  each plugin, ratings included. The privacy policies describe it:
+  <https://astra.minice.ai/privacy> (11.7) and <https://knice.tech/privacy> (8.7).
 - **Not the desktop update manifest.** Its signer, its test-key helpers and
   their tests moved into Astra as `tools/update-manifest-signer/`, and the
   records of each signed release as `release-records/`, at
