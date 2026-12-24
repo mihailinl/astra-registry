@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"ewZ9iDB6X5BXLeZqOOFWxR9saFjkCUToUY9I4icCd16M+VIVui3tAJsHHYSyptj2WkLlkC1FoAXT2d6g6vFzDw=="
+"sig":"wOHqtlnxyVLM3L26E3UPC0p2sqqyzhzvI+qCPg94NMvKhGZ8wwpNhxhhh2RTb+/AcNjm6pxBsQFlRzfBgZlADg=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-23T16:49:24Z",
-"issued_at":"2026-12-24T16:49:24Z",
+"expires_at":"2027-01-23T17:00:31Z",
+"issued_at":"2026-12-24T17:00:31Z",
 "plugins":[
 {
 "added_at":"2026-10-25",
@@ -5816,7 +5816,7 @@
 "ui_contributions"
 ],
 "description":"Interactive map of any project: layers, nodes, links and nested levels. Compact semantic JSON, local source connector, multi-canvas workspace and AI-ready context exports.",
-"download_url":"https://github.com/with-h/project-map/releases/download/v0.9.1/project-map-0.9.1-noarch.astraplugin",
+"download_url":"https://github.com/with-h/project-map/releases/download/v0.9.2/project-map-0.9.2-noarch.astraplugin",
 "downloads":0,
 "icon_url":"",
 "id":"project-map",
@@ -5824,9 +5824,9 @@
 "name":"Карта проекта",
 "owner_id":306239827,
 "platform_downloads":{
-"linux-x64":"https://github.com/with-h/project-map/releases/download/v0.9.1/project-map-0.9.1-noarch.astraplugin",
-"noarch":"https://github.com/with-h/project-map/releases/download/v0.9.1/project-map-0.9.1-noarch.astraplugin",
-"windows-x64":"https://github.com/with-h/project-map/releases/download/v0.9.1/project-map-0.9.1-noarch.astraplugin"
+"linux-x64":"https://github.com/with-h/project-map/releases/download/v0.9.2/project-map-0.9.2-noarch.astraplugin",
+"noarch":"https://github.com/with-h/project-map/releases/download/v0.9.2/project-map-0.9.2-noarch.astraplugin",
+"windows-x64":"https://github.com/with-h/project-map/releases/download/v0.9.2/project-map-0.9.2-noarch.astraplugin"
 },
 "readme_file":{
 "path":"assets/e437b2fd940da69db1bd4a70d5fbcb24c023d234762cb000cd4d2b6c0c4736cf.md",
@@ -5834,6 +5834,36 @@
 "size":16055
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"project-map-0.9.2-noarch.astraplugin",
+"sha256":"ce5119b0b13c0b3bd27cf1e1c38ff384d29d0c1f02c62fb0b76a81bf780af0db",
+"size":2958330,
+"url":"https://github.com/with-h/project-map/releases/download/v0.9.2/project-map-0.9.2-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"send_chat_message":{
+"reason":"Отправка задачи про блок из карточки и ИИ-панели Project Map в чат Астры по явному нажатию пользователя."
+}
+},
+"protocol":1,
+"published_at":"2026-12-24T16:52:28Z",
+"release":{
+"commit":"1dfb72d3da8571454fc5a7207f2b4339c4be257e",
+"kind":"github_release",
+"repo":"with-h/project-map",
+"tag":"v0.9.2"
+},
+"review":"unreviewed",
+"version":"0.9.2"
+},
 {
 "artifacts":{
 "noarch":{
@@ -5897,8 +5927,8 @@
 "repo":"with-h/project-map"
 },
 "stars":0,
-"updated_at":"2026-12-24T16:45:15Z",
-"version":"0.9.1"
+"updated_at":"2026-12-24T16:52:28Z",
+"version":"0.9.2"
 },
 {
 "added_at":"2026-10-27",
@@ -8406,6 +8436,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":222
+"serial":223
 }
 }
