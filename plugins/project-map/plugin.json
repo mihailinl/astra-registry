@@ -1,0 +1,18 @@
+{
+  "$comment": "Derived from with-h/project-map@v0.5.0 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "project-map",
+  "name": "Карта проекта",
+  "summary": "Interactive map of any project: layers, nodes, links and nested levels. Astra builds the map as compact JSON and the canvas draws it.",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "with-h/project-map"
+  },
+  "added_at": "2026-12-24",
+  "description": "Interactive map of any project: layers, nodes, links and nested levels. Astra builds the map as compact JSON and the canvas draws it.",
+  "author": {
+    "name": "with-h"
+  },
+  "readme": "README.md"
+}
