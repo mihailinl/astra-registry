@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { stableStringify } from "./canonical.mjs";
 import { confusableSkeleton } from "./ids.mjs";
 import { isTime } from "./time.mjs";
 import { fileURLToPath } from "node:url";
@@ -169,19 +170,32 @@ export function availabilityProblems(doc, dir) {
 /**
  * The record of listing directory `dir` under `root`: `{doc: null}` when there
  * is none, `{doc}` when it reads and is well formed, `{error}` otherwise.
+ *
+ * Only a path that is not there means "none": a link that leads nowhere is an
+ * error. And the file has one written form, the bot's own (`stableStringify`),
+ * because `JSON.parse` takes the last of two equal keys: a file saying both
+ * `closed` and `open` would otherwise be signed as whichever came second.
  */
 export function readAvailability(root, dir) {
   const file = path.join(root, "plugins", dir, AVAILABILITY_BASENAME);
-  if (!fs.existsSync(file)) return { doc: null };
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return { doc: null };
+  let text;
   let doc;
   try {
-    doc = JSON.parse(fs.readFileSync(file, "utf8"));
+    text = fs.readFileSync(file, "utf8");
+    doc = JSON.parse(text);
   } catch (e) {
-    return { error: `not valid JSON — ${e.message}` };
+    return { error: `does not read as JSON — ${e.message}` };
   }
   const problems = availabilityProblems(doc, dir);
+  if (!problems.length && stableStringify(doc) !== text) {
+    problems.push("is not in the one written form (sorted keys, two spaces, no key twice; `stableStringify` in tools/lib/canonical.mjs)");
+  }
   return problems.length ? { error: problems.join("; ") } : { doc };
 }
+
+/** The JSON records a listing directory may hold beside `versions/`. */
+export const LISTING_RECORDS = Object.freeze(["plugin.json", "identity.json", "withheld.json", AVAILABILITY_BASENAME]);
 
 /**
  * The catalogue entry's `availability` member for a well-formed record, or

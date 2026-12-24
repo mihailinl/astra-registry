@@ -46,6 +46,7 @@ import {
   DECISIONS_DIR,
   DECISION_SCHEMA,
   IDENTITY_SCHEMA,
+  LISTING_RECORDS,
   QUEUE_SCHEMA,
   availabilityPath,
   loadBaseline,
@@ -760,10 +761,17 @@ export function checkWithheldRecords(plugins, ctx) {
 
 /**
  * `plugins/<id>/availability.json` (`tools/lib/sources.mjs`): well formed, on
- * an unlisted listing too, which the generator does not read.
+ * an unlisted listing too, which the generator does not read. And no JSON file
+ * beside it under a name no reader knows: a record misnamed by one letter
+ * would say `closed` and change nothing.
  */
 export function checkAvailabilityRecords(plugins, ctx) {
   for (const plugin of plugins) {
+    for (const name of fs.readdirSync(path.join(ctx.root, "plugins", plugin.dir))) {
+      if (/\.json$/i.test(name) && !LISTING_RECORDS.includes(name)) {
+        ctx.report.error(`plugins/${plugin.dir}/${name}`, `is no record this registry reads; a listing holds ${LISTING_RECORDS.join(", ")}`);
+      }
+    }
     const { error } = readAvailability(ctx.root, plugin.dir);
     if (error) ctx.report.error(availabilityPath(plugin.dir), error);
   }

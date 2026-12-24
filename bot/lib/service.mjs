@@ -179,6 +179,12 @@ export const OPERATIONS = Object.freeze({
       request: null, success: "astra.plugins.bot-moderation-work/1",
       also: Object.freeze(["astra.plugins.bot-moderation-work/2"]),
     }),
+    // Where moderators say each listing is offered (contract 7.10.0, BOT-115):
+    // the full overlay, laid over `plugins/<id>/availability.json`.
+    availability: Object.freeze({
+      name: "availability", method: "GET", path: "bot/availability",
+      request: null, success: "astra.plugins.availability/1",
+    }),
     result: Object.freeze({
       name: "submission result", method: "POST", path: "bot/results",
       request: "astra.plugins.bot-result/1", success: "astra.plugins.bot-ack/1",
@@ -310,6 +316,10 @@ export const BODIES = Object.freeze({
   "astra.plugins.bot-moderation-work/2": Object.freeze({
     role: "success",
     members: Object.freeze([["shadow", true], ["submissions", true], ["service_decisions", true], ["operator_acts", true]]),
+  }),
+  "astra.plugins.availability/1": Object.freeze({
+    role: "success",
+    members: Object.freeze([["shadow", true], ["revision", true], ["plugins", true]]),
   }),
   "astra.plugins.bot-operator-act-result/1": Object.freeze({
     role: "request",

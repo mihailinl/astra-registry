@@ -17,6 +17,7 @@ import { catalogueStringify, jcs, stableStringify } from "../lib/canonical.mjs";
 import { pluginsWithoutPublisher, readmeLossNote, withheldNote, withholdGainedMembers, withholdReadmeLoss } from "../signer/plan.mjs";
 import { validate as validateSchema } from "../lib/jsonschema.mjs";
 import { AVAILABILITY_BASENAME, MAX_AVAILABILITY_REASON_CHARS, REPO_ROOT, availabilityPath, loadSources, readAvailability } from "../lib/sources.mjs";
+import { ENFORCED_PLACES } from "../../bot/lib/availability.mjs";
 import { test, assert, assertEqual, assertCatalogueLayout, neverAsk, tmp, validateTree, errorsMatching } from "./harness.mjs";
 
 export async function run() {
@@ -183,7 +184,7 @@ export async function run() {
       ({ schema: "astra.registry.availability/1", plugin_id: "dice-roller", places, ...extra });
     const build = (doc) => {
       if (doc === null) fs.rmSync(file, { force: true });
-      else fs.writeFileSync(file, typeof doc === "string" ? doc : JSON.stringify(doc, null, 2));
+      else fs.writeFileSync(file, typeof doc === "string" ? doc : stableStringify(doc));
       return buildIndex({ root: dir, serial: 1 }).signed.plugins[0];
     };
     const problemsOf = async () => errorsMatching((await validateTree(dir, { allowStaging: true })).report, "availability.json").length;
@@ -212,6 +213,8 @@ export async function run() {
 
     for (const [what, bad] of [
       ["broken JSON", "{"],
+      ["one place twice", stableStringify(record({ steam: mark("closed") })).replace('"steam": {', '"steam": {}, "steam": {')],
+      ["another written form", JSON.stringify(record({ steam: mark("closed") }))],
       ["another plugin's id", record({ steam: mark("closed") }, { plugin_id: "dice-r0ller" })],
       ["another schema", record({ steam: mark("closed") }, { schema: "astra.registry.availability/2" })],
       ["an unknown member", record({ steam: mark("closed") }, { by: "somebody" })],
@@ -230,16 +233,34 @@ export async function run() {
       assert(thrown.includes(availabilityPath("dice-roller")), `the generator took ${what}, or did not name the file: ${thrown || "it generated"}`);
       assert(await problemsOf() > 0, `the validator took ${what}`);
     }
+
+    // A link that leads nowhere is a record that does not read, not "none".
+    fs.rmSync(file);
+    fs.symlinkSync("nowhere.json", file);
+    assertEqual(readAvailability(dir, "dice-roller").error === undefined, false, "a dangling link reads as no record");
+    fs.rmSync(file);
+
+    // A record misnamed by one letter would say `closed` and change nothing.
+    const misnamed = path.join(path.dirname(file), "avaliability.json");
+    fs.writeFileSync(misnamed, stableStringify(record({ steam: mark("closed") })));
+    assertEqual(errorsMatching((await validateTree(dir, { allowStaging: true })).report, "avaliability.json").length, 1,
+      "the validator took a record under a name no reader knows");
+    fs.rmSync(misnamed);
+
+    // The generator skips an unlisted listing; the validator does not.
+    const listing = path.join(path.dirname(file), "plugin.json");
+    fs.writeFileSync(listing, JSON.stringify({ ...JSON.parse(fs.readFileSync(listing, "utf8")), unlisted: true }, null, 2));
+    fs.writeFileSync(file, "{");
+    assert(await problemsOf() > 0, "the validator skipped the record of an unlisted listing");
   });
   await test("no committed availability record names a place no client obeys yet", () => {
     // `ru` and `intl` have a shape before anything enforces them (contract
-    // 7.10.0). A signed `closed` nobody obeys reads as a closed plugin and is
-    // an open one, so a place joins this list with the client that reads it.
-    const ENFORCED = ["steam"];
+    // 7.10.0). The bot writes no other place (ENFORCED_PLACES), and this holds
+    // a record that got here another way.
     for (const { dir } of loadSources(REPO_ROOT).plugins) {
       const { doc, error } = readAvailability(REPO_ROOT, dir);
       assertEqual(error, undefined, `${availabilityPath(dir)} does not read`);
-      const early = Object.keys(doc?.places ?? {}).filter((place) => !ENFORCED.includes(place));
+      const early = Object.keys(doc?.places ?? {}).filter((place) => !ENFORCED_PLACES.includes(place));
       assertEqual(early.join(", "), "", `${availabilityPath(dir)} names a place nothing enforces`);
     }
   });
