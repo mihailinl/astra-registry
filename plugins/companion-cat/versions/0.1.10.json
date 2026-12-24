@@ -1,0 +1,45 @@
+{
+  "$comment": "Derived from mihailinl/AstraPlugins@companion-cat-v0.1.10. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "companion-cat",
+  "version": "0.1.10",
+  "published_at": "2026-12-24T16:28:32Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "mihailinl/AstraPlugins",
+    "tag": "companion-cat-v0.1.10",
+    "commit": "7f2ac68d2860b6a51d099a3f3161be9b9821c818"
+  },
+  "artifacts": {
+    "linux-x64": {
+      "url": "https://github.com/mihailinl/AstraPlugins/releases/download/companion-cat-v0.1.10/companion-cat-0.1.10-linux-x64.astraplugin",
+      "filename": "companion-cat-0.1.10-linux-x64.astraplugin",
+      "sha256": "82bf9653a80afcf1edbf8efde8f6fd8ad1c2d9c937df19e810059ac5e728386c",
+      "size": 3146770
+    },
+    "macos-arm64": {
+      "url": "https://github.com/mihailinl/AstraPlugins/releases/download/companion-cat-v0.1.10/companion-cat-0.1.10-macos-arm64.astraplugin",
+      "filename": "companion-cat-0.1.10-macos-arm64.astraplugin",
+      "sha256": "09ab1181712374f5bdfd3dd92e6d4dc621d43c9c572519a899ade70aa6aaadf4",
+      "size": 2906734
+    },
+    "windows-x64": {
+      "url": "https://github.com/mihailinl/AstraPlugins/releases/download/companion-cat-v0.1.10/companion-cat-0.1.10-windows-x64.astraplugin",
+      "filename": "companion-cat-0.1.10-windows-x64.astraplugin",
+      "sha256": "ead782971cbb7351fda29f0cae22eb72d723c3bbaeb1e2d8deb173c19d61d343",
+      "size": 2757495
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "dom_access",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "dom_access": {
+      "reason": "Flies the cat around the Astra interface, which means running its own JavaScript inside the Astra window"
+    }
+  }
+}
