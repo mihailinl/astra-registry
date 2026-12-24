@@ -705,43 +705,16 @@ await test("E_ASSET_URL_FOREIGN — an asset served from another repository's re
   assertBlockedWith(r, "E_ASSET_URL_FOREIGN");
 });
 
-const askStart = (command, args, files, cwd = ".") =>
-  startFileFindings({ entry_command: command, entry_args: args, entry_cwd: cwd }, files.map((name) => ({ name })));
-
-await test("a start file that is in the bundle, and what is no file of the bundle's, pass", () => {
-  for (const [command, args, files, cwd] of [
-    ["python", ["-u", "main.py"], ["main.py"]],
-    ["python3", ["-m", "src.plugin"], ["src/plugin.py"]],
-    ["python", ["-m", "pkg"], ["pkg/__main__.py"]],
-    ["python", ["plugin.py"], ["src/plugin.py"], "src"],
-    ["python", ["../main.py"], ["main.py", "app/x"], "app"],
-    ["python", [".\\src\\main.pyw"], ["src/main.pyw"]],
-    ["python", ["-m", "uvicorn", "src.app:app"], ["src/app.py"]],
-    ["node", ["dist/index.js"], ["dist/index.js"]],
-    ["./dist/runtime/node.exe", ["dist/index.js"], ["dist/index.js", "dist/runtime/node.exe"]],
-    ["bun", ["run", "./index.ts"], ["index.ts"]],
-    ["./bin/dice", [], ["bin/dice"]],
-    ["python", ["-c", "print(1)"], []],
-  ]) {
-    assertEqual(JSON.stringify(askStart(command, args, files, cwd)), "[]", `${command} ${args.join(" ")}`);
-  }
-});
-
-await test("a start file that is not in the bundle is named, with what to do", () => {
-  for (const [command, args, files, missing, cwd] of [
-    // drinking-buddy 0.9.1, project-map 0.9.2 and vrm-workshop 1.1.1, as they were listed.
-    ["python", ["-u", "main.py"], ["plugin.toml", "ui/index.html"], "main.py"],
-    ["python", ["-m", "src.plugin"], ["plugin.toml"], "src/plugin.py"],
-    ["python", ["-m", "pkg.run"], ["pkg/other.py"], "pkg/run.py"],
-    ["python", ["plugin.py"], ["plugin.py"], "src/plugin.py", "src"],
-    ["node", ["dist/index.js"], ["src/index.ts"], "dist/index.js"],
-    ["node", ["dist/index.js"], ["dist/Index.js"], "dist/index.js"],
-  ]) {
-    const [finding, ...more] = askStart(command, args, files, cwd);
-    assertEqual(more.length, 0, "one finding");
-    assertEqual(finding.level, "error", missing);
-    assertEqual(finding.code, "E_ENTRY_NOT_IN_BUNDLE", missing);
-    assert(finding.message.includes(`starts "${missing}" with`), finding.message);
+await test("the start file: every case astra-plugin is held to as well", () => {
+  const { cases } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "bot", "fixtures", "start-file.json"), "utf8"));
+  assert(cases.length >= 32, `only ${cases.length} cases`);
+  for (const c of cases) {
+    const found = startFileFindings(
+      { entry_command: c.command, entry_args: c.args, entry_cwd: c.cwd ?? "." }, c.files.map((name) => ({ name })));
+    assertEqual(found.length, c.missing === null ? 0 : 1, JSON.stringify(c));
+    if (c.missing === null) continue;
+    assertEqual(found[0].code, "E_ENTRY_NOT_IN_BUNDLE", JSON.stringify(c));
+    assert(found[0].message.includes(`starts ${JSON.stringify(c.missing)} with`), found[0].message);
   }
 });
 
