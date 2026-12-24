@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:2e10d8802c02f4ee2cdaf8a101dc8a4f7edf13cd0128ce92b588ac82454b6edf"
+  ],
+  "commit": "cc0f2b2e325ab87ab66df934b759845880463fbe",
+  "decided_at": "2026-12-24T17:59:41Z",
+  "decision_id": "1ec3ddbd9a63402afcc8a0c38f9f57c6",
+  "fingerprint": "33d6bca14b4c5205",
+  "plugin_id": "project-map",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "with-h/project-map",
+  "repository_id": "1509825603",
+  "repository_owner_id": "306239827",
+  "run": "51639122140/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "14935d18-7366-4992-8063-6531f3a072b8",
+  "tag": "v0.9.4",
+  "trigger": "poll",
+  "version": "0.9.4"
+}
