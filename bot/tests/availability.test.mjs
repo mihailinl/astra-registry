@@ -83,7 +83,7 @@ test("what the answer does not name stays, and a bad mark is left out without st
   assert.deepEqual(applyMarks({ root, marks: [], now: NOW }), { paths: [], set: [], problems: [] });
   const r = applyMarks({ root, marks: [
     mark({ id: "no-such-plugin" }), mark({ id: "../../etc" }), mark({ id: undefined }), null,
-    mark({ place: "ru" }), mark({ place: "moon" }), mark({ place: "__proto__" }),
+    mark({ place: "Steam" }), mark({ place: undefined }), mark({ place: "__proto__" }),
     mark({ state: "rule" }), mark({ at: "2026-12-30" }), mark({ decision: undefined }), mark({ decision: "a b" }),
     mark({ state: "open" }),
   ], now: NOW });
@@ -92,6 +92,17 @@ test("what the answer does not name stays, and a bad mark is left out without st
   const { places } = readAvailability(root, ID).doc;
   assert.deepEqual(places.intl, reason, "a place the answer does not name changed");
   assert.equal(places.steam.state, "open");
+});
+
+test("a place nobody listed in the code is written like any other, up to sixteen", () => {
+  const root = estate();
+  const r = applyMarks({ root, marks: [mark({ place: "another-store" }), mark({ place: "constructor", state: "open" })], now: NOW });
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(buildIndex({ root, serial: 1 }).signed.plugins[0].availability, { "another-store": "closed", constructor: "open" });
+  const more = applyMarks({ root, marks: Array.from({ length: 15 }, (_x, i) => mark({ place: `store-${i}` })), now: NOW });
+  assert.equal(more.set.length, 14);
+  assert.match(more.problems.join(), /more than 16 places/);
+  assert.equal(readAvailability(root, ID).error, undefined, "the run wrote a record the generator refuses");
 });
 
 test("a mark dated ahead of this run's clock is left out, by both jobs", () => {
@@ -132,6 +143,11 @@ test("nothing the service wrote reaches the log unchecked", async () => {
     assert.match(r.logs, /availability_mark/);
     assert.ok(!r.logs.includes("from-the-answer"), r.logs);
   }
+  // A refusal is quoted, by the client every door shares, so it is one plain line.
+  const refused = await read(() => Response.json({ schema: "astra.plugins.error/1", error: evil, message: evil }, { status: 400 }));
+  assert.equal(refused.text, "[]");
+  assert.match(refused.logs, /from-the-answer/);
+  assert.ok(!/^::add-mask::from/m.test(refused.logs) && !refused.logs.includes("##["), refused.logs);
 });
 
 test("the workflow reads the door last in its job, behind the variable, for a minute at most, and may fail", () => {
@@ -158,8 +174,8 @@ test("a record that does not read is named and left as it is", () => {
 test("the answer becomes a sorted list, and a hand-over that is no list changes nothing", () => {
   const cell = (state) => ({ state, at: "2026-12-30T10:00:00Z", decision: "d" });
   const got = marksOf({ revision: 7, plugins: { bb: { steam: cell("open") }, aa: { steam: cell("closed"), ru: cell("open") }, cc: 7 } }, { now: NOW });
-  assert.deepEqual(got.marks, [{ id: "aa", place: "steam", ...cell("closed") }, { id: "bb", place: "steam", ...cell("open") }]);
-  assert.equal(got.problems.length, 2, got.problems.join("\n"));
+  assert.deepEqual(got.marks, [{ id: "aa", place: "ru", ...cell("open") }, { id: "aa", place: "steam", ...cell("closed") }, { id: "bb", place: "steam", ...cell("open") }]);
+  assert.equal(got.problems.length, 1, got.problems.join("\n"));
   assert.equal(marksOf({ revision: 7, plugins: [] }).problems.length, 1);
   assert.equal(marksOf({ revision: "7", plugins: {} }).problems.length, 1);
   for (const text of [undefined, "", " "]) assert.deepEqual(parseMarks(text), { list: [], problems: [] });

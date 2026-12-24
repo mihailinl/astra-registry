@@ -284,14 +284,11 @@
         },
         "availability": {
           "type": "object",
-          "additionalProperties": false,
           "minProperties": 1,
-          "properties": {
-            "intl": { "enum": ["open", "closed"] },
-            "ru": { "enum": ["open", "closed"] },
-            "steam": { "enum": ["open", "closed"] }
-          },
-          "description": "In which editions of Astra the listing is offered, where somebody decided it (`plugins/<id>/availability.json`, for every version of the listing). `closed` means that edition does not offer it from the catalogue; an installed or hand-added copy is untouched. ABSENT, or absent for one place, means the client's built-in rule, and an explicit `open` overrides that rule. A client MUST ignore a place or a value it does not know. Optional: a client that predates it ignores the member."
+          "maxProperties": 16,
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]{1,31}$" },
+          "additionalProperties": { "enum": ["open", "closed"] },
+          "description": "In which places, an edition of Astra or a store (`steam`, `ru`), the listing is offered, where somebody decided it (`plugins/<id>/availability.json`, for every version of the listing). `closed` means that edition does not offer it from the catalogue; an installed or hand-added copy is untouched. ABSENT, or absent for one place, means the client's built-in rule, and an explicit `open` overrides that rule. A client MUST ignore a place or a value it does not know. Optional: a client that predates it ignores the member."
         },
         "staging": {
           "type": "boolean",

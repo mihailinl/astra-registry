@@ -14,15 +14,8 @@ import path from "node:path";
 import { stableStringify } from "../../tools/lib/canonical.mjs";
 import { invalidId } from "../../tools/lib/ids.mjs";
 import {
-  AVAILABILITY_PLACES, AVAILABILITY_SCHEMA, availabilityPath, availabilityProblems, loadSources, readAvailability,
+  AVAILABILITY_PLACE_RE, AVAILABILITY_SCHEMA, availabilityPath, availabilityProblems, loadSources, readAvailability,
 } from "../../tools/lib/sources.mjs";
-
-/**
- * The places a client obeys. A mark for any other is not written: signed, it
- * would read as a closed plugin and be an open one. A place joins this list
- * with the client that reads it (CLIENT-108).
- */
-export const ENFORCED_PLACES = Object.freeze(["steam"]);
 
 /**
  * How far ahead of this run's clock a mark's time may be. The later decision
@@ -49,8 +42,7 @@ const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 export function markProblem(m, now) {
   if (!isObj(m)) return "is not an object";
   if (typeof m.id !== "string" || invalidId(m.id)) return "names no plugin id";
-  if (!AVAILABILITY_PLACES.includes(m.place)) return `for ${m.id} names a place that does not exist`;
-  if (!ENFORCED_PLACES.includes(m.place)) return `for ${m.id} names ${m.place}, which no client obeys yet`;
+  if (typeof m.place !== "string" || !AVAILABILITY_PLACE_RE.test(m.place)) return `for ${m.id} names no place id`;
   if (m.decision === undefined) return `for ${m.id} names no decision`;
   const mark = { state: m.state, at: m.at, decision: m.decision };
   const problems = availabilityProblems({ schema: AVAILABILITY_SCHEMA, plugin_id: m.id, places: { [m.place]: mark } }, m.id);
@@ -113,7 +105,10 @@ export function applyMarks({ root, marks, now = new Date() }) {
     const next = {
       schema: AVAILABILITY_SCHEMA, plugin_id: m.id, places: { ...(held.doc?.places ?? {}), [m.place]: mark },
     };
-    const have = held.doc?.places?.[m.place];
+    const problems = availabilityProblems(next, m.id);
+    if (problems.length) { report.problems.push(`${at}: ${problems.join("; ")}`); continue; }
+    // By own key: a place may be called `constructor`.
+    const have = held.doc && Object.hasOwn(held.doc.places, m.place) ? held.doc.places[m.place] : null;
     if (have && stableStringify(have) === stableStringify(mark)) continue;
     if (have && Date.parse(have.at) > Date.parse(m.at)) {
       report.problems.push(`${at}: the record was decided later (${have.at}) than this mark (${m.at}) and stays`);

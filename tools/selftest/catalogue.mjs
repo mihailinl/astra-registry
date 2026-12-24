@@ -16,8 +16,7 @@ import { isShallow } from "../coverage/git.mjs";
 import { catalogueStringify, jcs, stableStringify } from "../lib/canonical.mjs";
 import { pluginsWithoutPublisher, readmeLossNote, withheldNote, withholdGainedMembers, withholdReadmeLoss } from "../signer/plan.mjs";
 import { validate as validateSchema } from "../lib/jsonschema.mjs";
-import { AVAILABILITY_BASENAME, MAX_AVAILABILITY_REASON_CHARS, REPO_ROOT, availabilityPath, loadSources, readAvailability } from "../lib/sources.mjs";
-import { ENFORCED_PLACES } from "../../bot/lib/availability.mjs";
+import { AVAILABILITY_BASENAME, MAX_AVAILABILITY_REASON_CHARS, REPO_ROOT, MAX_AVAILABILITY_PLACES, availabilityPath, readAvailability } from "../lib/sources.mjs";
 import { test, assert, assertEqual, assertCatalogueLayout, neverAsk, tmp, validateTree, errorsMatching } from "./harness.mjs";
 
 export async function run() {
@@ -196,8 +195,12 @@ export async function run() {
     const { availability: _, ...rest } = closed;
     assertEqual(jcs(rest), jcs(bare), "the record changed another member of the entry");
     assertEqual(await problemsOf(), 0, "the validator refused a well-formed record");
-    assertEqual(jcs(build(record({ steam: mark("open"), ru: mark("closed", { reason: undefined, decision: "d-1" }), intl: mark("open") })).availability),
-      '{"intl":"open","ru":"closed","steam":"open"}', "the three places do not reach the entry");
+    assertEqual(jcs(build(record({ steam: mark("open"), ru: mark("closed", { reason: undefined, decision: "d-1" }), "another-store": mark("open") })).availability),
+      '{"another-store":"open","ru":"closed","steam":"open"}', "a place nobody listed in the code does not reach the entry");
+    assertEqual(await problemsOf(), 0, "the validator refused a place nobody listed in the code");
+    const many = (n) => Object.fromEntries(Array.from({ length: n }, (_x, i) => [`store-${i}`, i]));
+    const badIds = ["", "s", "Steam", "an_other", "-store", "1store", "a store", "store\n", "x".repeat(33), "__proto__"];
+    const withKey = (key, value) => JSON.parse(`{${JSON.stringify(key)}: ${JSON.stringify(value)}}`);
 
     const schema = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "schema", "index-v1.json"), "utf8"));
     const doc = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "registry", "v1", "index.json"), "utf8"));
@@ -206,8 +209,10 @@ export async function run() {
       copy.signed.plugins[0].availability = availability;
       return validateSchema(schema, copy).length;
     };
-    assertEqual(problemsWith({ steam: "closed", ru: "open", intl: "open" }), 0, "the schema refuses the member");
-    for (const bad of [{}, { steam: "rule" }, { moon: "open" }, "closed"]) {
+    const states = (places) => Object.fromEntries(Object.keys(places).map((k) => [k, "open"]));
+    assertEqual(problemsWith({ steam: "closed", ru: "open", "another-store": "open", constructor: "open" }), 0, "the schema refuses the member");
+    assertEqual(problemsWith(states(many(MAX_AVAILABILITY_PLACES))), 0, "the schema refuses as many places as the reader takes");
+    for (const bad of [{}, { steam: "rule" }, "closed", states(many(MAX_AVAILABILITY_PLACES + 1)), ...badIds.map((id) => withKey(id, "open"))]) {
       assert(problemsWith(bad) > 0, `the schema accepted ${JSON.stringify(bad)}`);
     }
 
@@ -219,7 +224,8 @@ export async function run() {
       ["another schema", record({ steam: mark("closed") }, { schema: "astra.registry.availability/2" })],
       ["an unknown member", record({ steam: mark("closed") }, { by: "somebody" })],
       ["no place", record({})],
-      ["an unknown place", record({ moon: mark("closed") })],
+      ...badIds.map((id) => [`the place id ${JSON.stringify(id)}`, record(withKey(id, mark("closed")))]),
+      ["too many places", record(Object.fromEntries(Object.keys(many(MAX_AVAILABILITY_PLACES + 1)).map((k) => [k, mark("closed")])))],
       ["a mark that is no object", record({ steam: "closed" })],
       ["an unknown state", record({ steam: mark("rule") })],
       ["an unknown member of a mark", record({ steam: mark("closed", { by: "somebody" }) })],
@@ -254,17 +260,6 @@ export async function run() {
     fs.writeFileSync(listing, JSON.stringify({ ...JSON.parse(fs.readFileSync(listing, "utf8")), unlisted: true }, null, 2));
     fs.writeFileSync(file, "{");
     assert(await problemsOf() > 0, "the validator skipped the record of an unlisted listing");
-  });
-  await test("no committed availability record names a place no client obeys yet", () => {
-    // `ru` and `intl` have a shape before anything enforces them (contract
-    // 7.10.0). The bot writes no other place (ENFORCED_PLACES), and this holds
-    // a record that got here another way.
-    for (const { dir } of loadSources(REPO_ROOT).plugins) {
-      const { doc, error } = readAvailability(REPO_ROOT, dir);
-      assertEqual(error, undefined, `${availabilityPath(dir)} does not read`);
-      const early = Object.keys(doc?.places ?? {}).filter((place) => !ENFORCED_PLACES.includes(place));
-      assertEqual(early.join(", "), "", `${availabilityPath(dir)} names a place nothing enforces`);
-    }
   });
   await test("an https icon_url is refused by the validator, the generator and the schema (BOT-79)", async () => {
     const dir = path.join(tmp, "bot79-icon-url");

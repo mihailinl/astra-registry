@@ -123,8 +123,13 @@ export function loadSources(root = REPO_ROOT) {
  */
 export const AVAILABILITY_BASENAME = "availability.json";
 export const AVAILABILITY_SCHEMA = "astra.registry.availability/1";
-/** The editions a mark can name, in the order the catalogue writes them. */
-export const AVAILABILITY_PLACES = Object.freeze(["intl", "ru", "steam"]);
+/**
+ * The id of a place a mark can name: an edition or a store, `steam` or `ru`
+ * today. A pattern and not a list, so that a new store needs no change here.
+ * Which places a moderator can set is the plugins service's to say (BOT-115).
+ */
+export const AVAILABILITY_PLACE_RE = /^[a-z][a-z0-9-]{1,31}$/;
+export const MAX_AVAILABILITY_PLACES = 16;
 export const AVAILABILITY_STATES = Object.freeze(["open", "closed"]);
 export const MAX_AVAILABILITY_REASON_CHARS = 200;
 
@@ -146,9 +151,10 @@ export function availabilityProblems(doc, dir) {
     p.push("`places` is not a non-empty object: a record that decides nothing is deleted, not kept");
     return p;
   }
-  extra(doc.places, AVAILABILITY_PLACES, "`places` ");
-  for (const place of AVAILABILITY_PLACES) {
-    if (!Object.hasOwn(doc.places, place)) continue;
+  const places = Object.keys(doc.places);
+  if (places.length > MAX_AVAILABILITY_PLACES) p.push(`\`places\` names more than ${MAX_AVAILABILITY_PLACES} places`);
+  for (const place of places) {
+    if (!AVAILABILITY_PLACE_RE.test(place)) { p.push("`places` has a key that is no place id"); continue; }
     const mark = doc.places[place];
     const at = `places.${place}`;
     if (!isObj(mark)) { p.push(`${at} is not an object`); continue; }
@@ -204,9 +210,7 @@ export const LISTING_RECORDS = Object.freeze(["plugin.json", "identity.json", "w
  */
 export function availabilityEntry(doc) {
   if (!doc) return null;
-  return Object.fromEntries(AVAILABILITY_PLACES
-    .filter((place) => Object.hasOwn(doc.places, place))
-    .map((place) => [place, doc.places[place].state]));
+  return Object.fromEntries(Object.keys(doc.places).sort().map((place) => [place, doc.places[place].state]));
 }
 
 /**

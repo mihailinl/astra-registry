@@ -478,6 +478,13 @@ export const UNREACHABLE_TOKENS = Object.freeze(["unavailable", "rate_limited"])
  */
 export const RETURNED_TOKENS = Object.freeze(["invalid", "lease_not_held", "conflict"]);
 
+/**
+ * The service's own words as one plain line for a log. A line break followed
+ * by `::`, or `##[` anywhere, is a workflow command to the runner, and
+ * `::add-mask::false` would hide this run's own `shadow=false`.
+ */
+export const loggable = (text, max) => String(text).replace(/[^\x20-\x7e\u0400-\u04ff]+/g, " ").replaceAll("##[", "## [").slice(0, max);
+
 /** B.7's code for a service that could not answer (ID-9). */
 export const W_SERVICE_UNREACHABLE = "W_SERVICE_UNREACHABLE";
 
@@ -747,7 +754,7 @@ export function createClient({
         cause: `the service answered HTTP ${res.status} with no \`astra.plugins.error/1\` body`,
       };
     }
-    return { kind: "refusal", token: refusal.error, body: refusal, retryAfter: statedRetryAfter(res, refusal) };
+    return { kind: "refusal", token: loggable(refusal.error, 64), body: refusal, retryAfter: statedRetryAfter(res, refusal) };
   }
 
   /** Turn a success body into an answer, withholding whatever it cannot read. */
@@ -824,7 +831,7 @@ export function createClient({
         }
         if (RETURNED_TOKENS.includes(t)) {
           return {
-            ok: false, refused: t, message: String(outcome.body.message ?? ""),
+            ok: false, refused: t, message: loggable(outcome.body.message ?? "", 500),
             schema: op.success, attempts: n, bytes,
           };
         }
