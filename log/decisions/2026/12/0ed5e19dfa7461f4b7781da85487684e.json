@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:ce1654dc315c800f462a58b21327b907cee8c8f0b113db4ebbbee302d2b87dbd"
+  ],
+  "commit": "7f2ac68d2860b6a51d099a3f3161be9b9821c818",
+  "decided_at": "2026-12-24T15:45:43Z",
+  "decision_id": "0ed5e19dfa7461f4b7781da85487684e",
+  "fingerprint": "cdaa917f6ee3db94",
+  "plugin_id": "json-tools",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "mihailinl/AstraPlugins",
+  "repository_id": "1203676452",
+  "repository_owner_id": "193032699",
+  "run": "51615867466/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "4d960d4f-35c4-4729-8237-3b9e9fb92ad6",
+  "tag": "json-tools-v0.1.3",
+  "trigger": "ci",
+  "version": "0.1.3"
+}
