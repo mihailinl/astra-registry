@@ -703,7 +703,7 @@ function pythonStart(args) {
  * @returns {{level: string, code: string, message: string}[]} one finding, or none
  */
 export function startFileFindings(facts, files) {
-  const names = files.map((f) => f.name);
+  const names = new Set(files.map((f) => f.name));
   const args = facts.entry_args ?? [];
   const program = facts.entry_command.split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
   const isAbsolute = (path) => /^([\\/]|.:)/s.test(path);
@@ -729,7 +729,7 @@ export function startFileFindings(facts, files) {
       const path = module.replaceAll(".", "/");
       const first = path.split("/")[0];
       const top = inBundle(first);
-      if (first === "src" || names.some((n) => n === `${top}.py` || (n.startsWith(`${top}/`) && isPython(n)))) {
+      if (first === "src" || names.has(`${top}.py`) || [...names].some((n) => n.startsWith(`${top}/`) && isPython(n))) {
         wanted = [inBundle(`${path}.py`), inBundle(`${path}/__main__.py`)];
       }
     } else if (script && isPython(script) && !isAbsolute(script)) {
@@ -738,13 +738,17 @@ export function startFileFindings(facts, files) {
   } else if (["node", "bun", "deno"].includes(program)) {
     // `--cwd app` moves the start, and `npm:foo` or `https://` is no file of the bundle's. Which
     // option takes a value differs by program and version, so every script among the arguments
-    // counts, and one that is there is enough.
-    if (!args.some((a) => /^(--cwd(=|$)|[A-Za-z0-9]{2,}:)/.test(a))) {
-      wanted = args.filter((a) => !a.startsWith("-") && !isAbsolute(a) && /\.([cm]?js|m?ts)$/.test(a)).map(inBundle);
+    // counts, and one that is there is enough. An argument that is none may be what starts:
+    // `node . settings.js`.
+    const words = args.filter((a) => !a.startsWith("-") && a !== "run");
+    if (!args.some((a) => /^(--cwd(=|$)|[A-Za-z0-9]{2,}:)/.test(a))
+      && words.every((a) => !isAbsolute(a) && /\.([cm]?js|m?ts)$/.test(a))) {
+      wanted = words.map(inBundle);
     }
   }
-  if (!wanted.length || wanted.some((w) => names.includes(w))) return [];
-  const near = names.find((n) => wanted.some((w) => w.toLowerCase() === n.toLowerCase()));
+  if (!wanted.length || wanted.some((w) => names.has(w))) return [];
+  const lower = new Set(wanted.map((w) => w.toLowerCase()));
+  const near = [...names].find((n) => lower.has(n.toLowerCase()));
   return [{
     level: "error",
     code: "E_ENTRY_NOT_IN_BUNDLE",
