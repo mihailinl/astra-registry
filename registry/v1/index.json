@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"ny9Eso7D8a4/OrYk1INc56C5EB08QpoHDag3PFLjFF6Ov3zlRnfWhPzwH6ZwU/m0ZXvl/pnUv+IBzII+EeztDg=="
+"sig":"EcHECY5BLnT+YdQP5DCM4s747YBSAna7c5YxKSyKgzyjVv46OiA9C/NL2TcYTGYwgBnhpFGnZHfmwrTBA9vOBQ=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-23T15:21:53Z",
-"issued_at":"2026-12-24T15:21:53Z",
+"expires_at":"2027-01-23T15:48:45Z",
+"issued_at":"2026-12-24T15:48:45Z",
 "plugins":[
 {
 "added_at":"2026-10-25",
@@ -3827,7 +3827,7 @@
 },
 {
 "added_at":"2026-08-10",
-"author":"Astra Team",
+"author":"Mihailin",
 "capabilities":[
 "actions",
 "tools",
@@ -3838,7 +3838,7 @@
 "utilities"
 ],
 "description":"Format, query, and diff JSON — with actions and triggers",
-"download_url":"https://github.com/mihailinl/AstraPlugins/releases/download/json-tools-v0.1.2/json-tools-0.1.2-noarch.astraplugin",
+"download_url":"https://github.com/mihailinl/AstraPlugins/releases/download/json-tools-v0.1.3/json-tools-0.1.3-noarch.astraplugin",
 "downloads":0,
 "homepage":"https://github.com/mihailinl/AstraPlugins/tree/master/examples/json-tools",
 "icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNTYgMjU2IiB3aWR0aD0iMjU2IiBoZWlnaHQ9IjI1NiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsPSJKU09OIFRvb2xzIj4KICA8dGl0bGU+SlNPTiBUb29sczwvdGl0bGU+CiAgPCEtLSBGbGF0IGdlb21ldHJ5OiBhIHBhaXIgb2YgYnJhY2VzIGhvbGRpbmcgYSB0aHJlZS1saW5lIGRpZmYuIFBsYWluIHN0YXRpYwogICAgICAgbWFya3VwOiBubyBzY3JpcHQsIG5vIGV4dGVybmFsIHJlZmVyZW5jZXMsIG5vIGVtYmVkZGVkIGZvbnRzLiAtLT4KCiAgPHJlY3QgeD0iNiIgeT0iNiIgd2lkdGg9IjI0NCIgaGVpZ2h0PSIyNDQiIHJ4PSI1OCIgZmlsbD0iIzBmNzY2ZSIvPgogIDxyZWN0IHg9IjYiIHk9IjYiIHdpZHRoPSIyNDQiIGhlaWdodD0iMjQ0IiByeD0iNTgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzVlZWFkNCIgc3Ryb2tlLXdpZHRoPSI2IiBvcGFjaXR5PSIwLjU1Ii8+CgogIDxnIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2VjZmRmNSIgc3Ryb2tlLXdpZHRoPSIxNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj4KICAgIDxwYXRoIGQ9Ik05OSA1NSBDNzkgNTUgNzkgNzAgNzkgODggQzc5IDEwOCA2OCAxMTggNTggMTI4IEM2OCAxMzggNzkgMTQ4IDc5IDE2OCBDNzkgMTg2IDc5IDIwMSA5OSAyMDEiLz4KICAgIDxwYXRoIGQ9Ik0xNTcgNTUgQzE3NyA1NSAxNzcgNzAgMTc3IDg4IEMxNzcgMTA4IDE4OCAxMTggMTk4IDEyOCBDMTg4IDEzOCAxNzcgMTQ4IDE3NyAxNjggQzE3NyAxODYgMTc3IDIwMSAxNTcgMjAxIi8+CiAgPC9nPgoKICA8Zz4KICAgIDxyZWN0IHg9Ijk2IiB5PSI4NiIgd2lkdGg9IjY0IiBoZWlnaHQ9IjE3IiByeD0iOC41IiBmaWxsPSIjODZlZmFjIi8+CiAgICA8cmVjdCB4PSI5NiIgeT0iMTE5IiB3aWR0aD0iNDYiIGhlaWdodD0iMTciIHJ4PSI4LjUiIGZpbGw9IiNmY2E1YTUiLz4KICAgIDxyZWN0IHg9Ijk2IiB5PSIxNTIiIHdpZHRoPSI1OCIgaGVpZ2h0PSIxNyIgcng9IjguNSIgZmlsbD0iI2VjZmRmNSIvPgogIDwvZz4KPC9zdmc+Cg==",
@@ -3853,17 +3853,54 @@
 "name":"JSON Tools",
 "owner_id":193032699,
 "platform_downloads":{
-"linux-x64":"https://github.com/mihailinl/AstraPlugins/releases/download/json-tools-v0.1.2/json-tools-0.1.2-noarch.astraplugin",
-"noarch":"https://github.com/mihailinl/AstraPlugins/releases/download/json-tools-v0.1.2/json-tools-0.1.2-noarch.astraplugin",
-"windows-x64":"https://github.com/mihailinl/AstraPlugins/releases/download/json-tools-v0.1.2/json-tools-0.1.2-noarch.astraplugin"
+"linux-x64":"https://github.com/mihailinl/AstraPlugins/releases/download/json-tools-v0.1.3/json-tools-0.1.3-noarch.astraplugin",
+"noarch":"https://github.com/mihailinl/AstraPlugins/releases/download/json-tools-v0.1.3/json-tools-0.1.3-noarch.astraplugin",
+"windows-x64":"https://github.com/mihailinl/AstraPlugins/releases/download/json-tools-v0.1.3/json-tools-0.1.3-noarch.astraplugin"
 },
 "publisher":"mihailinl",
 "readme_file":{
-"path":"assets/2e8c2ea8f37a137d81b1f835c159f8200086d2c9ca5b31512916ca260d774750.md",
-"sha256":"2e8c2ea8f37a137d81b1f835c159f8200086d2c9ca5b31512916ca260d774750",
-"size":5009
+"path":"assets/49ef4ce40f2b21ae742197f9c4a0b8a951536e1141fa76f0befcb51dc1900869.md",
+"sha256":"49ef4ce40f2b21ae742197f9c4a0b8a951536e1141fa76f0befcb51dc1900869",
+"size":4929
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"json-tools-0.1.3-noarch.astraplugin",
+"sha256":"ce1654dc315c800f462a58b21327b907cee8c8f0b113db4ebbbee302d2b87dbd",
+"size":208167,
+"url":"https://github.com/mihailinl/AstraPlugins/releases/download/json-tools-v0.1.3/json-tools-0.1.3-noarch.astraplugin"
+}
+},
+"capabilities":[
+"actions",
+"tools",
+"triggers"
+],
+"low_tools":[],
+"permissions":{
+"fire_trigger":{
+"reason":"Fires the on_invalid_json trigger so your commands can react to a document that does not parse"
+},
+"set_variable":{
+"reason":"Publishes the transformed JSON as the variable your command names in 'Store Result In'",
+"scopes":[
+"session"
+]
+}
+},
+"protocol":1,
+"published_at":"2026-12-24T15:30:27Z",
+"release":{
+"commit":"7f2ac68d2860b6a51d099a3f3161be9b9821c818",
+"kind":"github_release",
+"repo":"mihailinl/AstraPlugins",
+"tag":"json-tools-v0.1.3"
+},
+"review":"unreviewed",
+"version":"0.1.3"
+},
 {
 "artifacts":{
 "noarch":{
@@ -3926,8 +3963,8 @@
 "repo":"mihailinl/AstraPlugins"
 },
 "stars":0,
-"updated_at":"2026-08-19T11:14:45Z",
-"version":"0.1.2"
+"updated_at":"2026-12-24T15:30:27Z",
+"version":"0.1.3"
 },
 {
 "added_at":"2026-09-09",
@@ -8297,6 +8334,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":219
+"serial":220
 }
 }
