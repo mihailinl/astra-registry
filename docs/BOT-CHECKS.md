@@ -317,7 +317,7 @@ Decided from the bytes alone, without extracting anything.
 | `E_ENTRY_ABSOLUTE` | error | `entry.command` is an absolute path | It must be relative to the install directory, or the name of a declared runtime. |
 | `E_ENTRY_TRAVERSAL` | error | `entry.command` escapes the install directory | Point it at a file inside the bundle. |
 | `E_ENTRY_SHELL` | error | `entry.command` is a shell | Run your program directly. A shell as the entry point means the daemon executes whatever `args` say, which is arbitrary code with none of the review the rest of this list applies. |
-| `E_ENTRY_NOT_IN_BUNDLE` | error | The bundle does not contain the file the plugin starts | Rebuild with the newest `astra-plugin`, and check `[entry]` in `plugin.toml`: `command` is a file in the bundle or `python` / `node` / `deno` / `bun`, and the script in `args` is a file in the bundle too. |
+| `E_ENTRY_NOT_IN_BUNDLE` | error | `entry.command` is neither a bundled file nor a declared runtime | Ship the binary in the bundle, or name `python` / `node` / `deno` / `bun`. |
 | `E_LOCALE_BUNDLE_MISMATCH` | error | This release's bundles carry different translations | Build every platform from the same tree. The store card is derived from one bundle and each platform installs its own, so bundles whose `locales/` differ describe different plugins to different halves of the users. |
 
 ### `plugin.toml`, parsed by the daemon's own crate
