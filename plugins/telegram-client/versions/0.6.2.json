@@ -1,0 +1,47 @@
+{
+  "$comment": "Derived from mihailinl/AstraPlugins@telegram-client-v0.6.2. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "telegram-client",
+  "version": "0.6.2",
+  "published_at": "2026-12-24T07:25:32Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "mihailinl/AstraPlugins",
+    "tag": "telegram-client-v0.6.2",
+    "commit": "09ea0e6f5ea4bf38100be31ef20a2206c727e558"
+  },
+  "artifacts": {
+    "linux-x64": {
+      "url": "https://github.com/mihailinl/AstraPlugins/releases/download/telegram-client-v0.6.2/telegram-client-0.6.2-linux-x64.astraplugin",
+      "filename": "telegram-client-0.6.2-linux-x64.astraplugin",
+      "sha256": "25abc431589aef79a331406fb003789371b4ba669074583e6c6940e3f4c2b1ec",
+      "size": 7053963
+    },
+    "macos-arm64": {
+      "url": "https://github.com/mihailinl/AstraPlugins/releases/download/telegram-client-v0.6.2/telegram-client-0.6.2-macos-arm64.astraplugin",
+      "filename": "telegram-client-0.6.2-macos-arm64.astraplugin",
+      "sha256": "dccaf444313f6c09352f8104c5461427281bb1cc1318d89637bc5bfe26df5b5b",
+      "size": 6583106
+    },
+    "windows-x64": {
+      "url": "https://github.com/mihailinl/AstraPlugins/releases/download/telegram-client-v0.6.2/telegram-client-0.6.2-windows-x64.astraplugin",
+      "filename": "telegram-client-0.6.2-windows-x64.astraplugin",
+      "sha256": "e037322de2ab6d2b4ff110be1b252e817fddb672e31ca6189422640fabffa3ba",
+      "size": 6376346
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "client"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "client": {
+      "reason": "Acts as a chat front-end: what you write in Telegram is sent to Astra as if you had typed it"
+    },
+    "send_chat_message": {
+      "reason": "Sends your Telegram messages to Astra and streams the reply back into the chat"
+    }
+  }
+}

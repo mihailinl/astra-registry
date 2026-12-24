@@ -1,0 +1,27 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:25abc431589aef79a331406fb003789371b4ba669074583e6c6940e3f4c2b1ec",
+    "macos-arm64:dccaf444313f6c09352f8104c5461427281bb1cc1318d89637bc5bfe26df5b5b",
+    "windows-x64:e037322de2ab6d2b4ff110be1b252e817fddb672e31ca6189422640fabffa3ba"
+  ],
+  "commit": "09ea0e6f5ea4bf38100be31ef20a2206c727e558",
+  "decided_at": "2026-12-24T07:27:53Z",
+  "decision_id": "93bd1efc5e156956fa26ce7fbd672dfa",
+  "fingerprint": "e3b904ae63a89cdd",
+  "plugin_id": "telegram-client",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "mihailinl/AstraPlugins",
+  "repository_id": "1203676452",
+  "repository_owner_id": "193032699",
+  "run": "51535739978/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "a69d5670-77b8-4c17-8ea9-8c1295420620",
+  "tag": "telegram-client-v0.6.2",
+  "trigger": "ci",
+  "version": "0.6.2"
+}
