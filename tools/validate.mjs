@@ -47,6 +47,7 @@ import {
   DECISION_SCHEMA,
   IDENTITY_SCHEMA,
   QUEUE_SCHEMA,
+  availabilityPath,
   loadBaseline,
   loadPolicy,
   loadPublishers,
@@ -56,6 +57,7 @@ import {
   nonStagingVersions,
   publisherNameCollisions,
   publisherRecords,
+  readAvailability,
   readJson,
   REPO_ROOT,
 } from "./lib/sources.mjs";
@@ -753,6 +755,17 @@ export function checkWithheldRecords(plugins, ctx) {
     }
     if (!held.doc) continue;
     for (const p of withheldTreeProblems(held.doc, plugin)) ctx.report.error(withheldPath(plugin.dir), p);
+  }
+}
+
+/**
+ * `plugins/<id>/availability.json` (`tools/lib/sources.mjs`): well formed, on
+ * an unlisted listing too, which the generator does not read.
+ */
+export function checkAvailabilityRecords(plugins, ctx) {
+  for (const plugin of plugins) {
+    const { error } = readAvailability(ctx.root, plugin.dir);
+    if (error) ctx.report.error(availabilityPath(plugin.dir), error);
   }
 }
 
@@ -3399,6 +3412,7 @@ export async function runValidation(opts) {
   }
   checkReviewedLowTools(usable, ctx);
   checkWithheldRecords(usable, ctx);
+  checkAvailabilityRecords(usable, ctx);
   checkSquatting(usable, ctx);
   checkListingLanguage(usable, ctx);
   checkBaselineMarker(usable, ctx);

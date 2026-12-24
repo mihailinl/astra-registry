@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { confusableSkeleton } from "./ids.mjs";
+import { isTime } from "./time.mjs";
 import { fileURLToPath } from "node:url";
 
 export const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -107,6 +108,91 @@ export function loadSources(root = REPO_ROOT) {
   }
 
   return { errors, plugins };
+}
+
+/**
+ * `plugins/<id>/availability.json`: in which editions of Astra a listing is
+ * offered, where somebody decided it. One file per listing and under
+ * `plugins/`, because the catalogue's serial counts the commits there
+ * (DEC-9): a value kept in `policy/` would change the catalogue at an equal
+ * serial, and the signer refuses that (TRUST-28).
+ *
+ * No file, or a place the file does not name, means the client's built-in
+ * rule. The mark is the listing's, for every version of it.
+ */
+export const AVAILABILITY_BASENAME = "availability.json";
+export const AVAILABILITY_SCHEMA = "astra.registry.availability/1";
+/** The editions a mark can name, in the order the catalogue writes them. */
+export const AVAILABILITY_PLACES = Object.freeze(["intl", "ru", "steam"]);
+export const AVAILABILITY_STATES = Object.freeze(["open", "closed"]);
+export const MAX_AVAILABILITY_REASON_CHARS = 200;
+
+/** The record's path, repository-relative and `/`-separated. */
+export const availabilityPath = (dir) => `plugins/${dir}/${AVAILABILITY_BASENAME}`;
+
+/** What is wrong with the availability record of listing directory `dir`, as sentences. */
+export function availabilityProblems(doc, dir) {
+  const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  if (!isObj(doc)) return ["is not a JSON object"];
+  const p = [];
+  const extra = (obj, allowed, at) => {
+    for (const k of Object.keys(obj)) if (!allowed.includes(k)) p.push(`${at}has a member \`${k}\` this record does not carry`);
+  };
+  extra(doc, ["schema", "plugin_id", "places"], "");
+  if (doc.schema !== AVAILABILITY_SCHEMA) p.push(`\`schema\` is not ${JSON.stringify(AVAILABILITY_SCHEMA)}`);
+  if (doc.plugin_id !== dir) p.push(`\`plugin_id\` is not the directory's own id ${JSON.stringify(dir)}`);
+  if (!isObj(doc.places) || Object.keys(doc.places).length === 0) {
+    p.push("`places` is not a non-empty object: a record that decides nothing is deleted, not kept");
+    return p;
+  }
+  extra(doc.places, AVAILABILITY_PLACES, "`places` ");
+  for (const place of AVAILABILITY_PLACES) {
+    if (!Object.hasOwn(doc.places, place)) continue;
+    const mark = doc.places[place];
+    const at = `places.${place}`;
+    if (!isObj(mark)) { p.push(`${at} is not an object`); continue; }
+    extra(mark, ["state", "at", "reason", "decision"], `${at} `);
+    if (!AVAILABILITY_STATES.includes(mark.state)) p.push(`${at}.state is not one of ${AVAILABILITY_STATES.join(", ")}`);
+    if (!isTime(mark.at)) p.push(`${at}.at is not a §0.7 time`);
+    if (mark.reason === undefined && mark.decision === undefined) p.push(`${at} names neither a \`reason\` nor a \`decision\``);
+    if (mark.reason !== undefined && (typeof mark.reason !== "string" || mark.reason.trim() === "" ||
+        [...mark.reason].length > MAX_AVAILABILITY_REASON_CHARS)) {
+      p.push(`${at}.reason is not a text of 1 to ${MAX_AVAILABILITY_REASON_CHARS} characters`);
+    }
+    if (mark.decision !== undefined && (typeof mark.decision !== "string" || !/^[0-9A-Za-z_-]{1,64}$/.test(mark.decision))) {
+      p.push(`${at}.decision is not a decision id`);
+    }
+  }
+  return p;
+}
+
+/**
+ * The record of listing directory `dir` under `root`: `{doc: null}` when there
+ * is none, `{doc}` when it reads and is well formed, `{error}` otherwise.
+ */
+export function readAvailability(root, dir) {
+  const file = path.join(root, "plugins", dir, AVAILABILITY_BASENAME);
+  if (!fs.existsSync(file)) return { doc: null };
+  let doc;
+  try {
+    doc = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    return { error: `not valid JSON — ${e.message}` };
+  }
+  const problems = availabilityProblems(doc, dir);
+  return problems.length ? { error: problems.join("; ") } : { doc };
+}
+
+/**
+ * The catalogue entry's `availability` member for a well-formed record, or
+ * null without one: the states alone. The reason, the time and the decision
+ * stay in the repository.
+ */
+export function availabilityEntry(doc) {
+  if (!doc) return null;
+  return Object.fromEntries(AVAILABILITY_PLACES
+    .filter((place) => Object.hasOwn(doc.places, place))
+    .map((place) => [place, doc.places[place].state]));
 }
 
 /**

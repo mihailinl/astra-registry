@@ -20,6 +20,7 @@ one-line diff in a public git history.
 ```
 plugins/<id>/plugin.json              what the plugin is        hand-written
 plugins/<id>/versions/<semver>.json   one release               hand-written
+plugins/<id>/availability.json        where it is offered       hand-written, optional
 registry/v1/index.json                what Astra fetches        GENERATED
 schema/                               the shapes, as JSON Schema
 policy/                               limits, SPDX allowlist, reserved ids

@@ -16,7 +16,7 @@ import { isShallow } from "../coverage/git.mjs";
 import { catalogueStringify, jcs, stableStringify } from "../lib/canonical.mjs";
 import { pluginsWithoutPublisher, readmeLossNote, withheldNote, withholdGainedMembers, withholdReadmeLoss } from "../signer/plan.mjs";
 import { validate as validateSchema } from "../lib/jsonschema.mjs";
-import { REPO_ROOT } from "../lib/sources.mjs";
+import { AVAILABILITY_BASENAME, MAX_AVAILABILITY_REASON_CHARS, REPO_ROOT, availabilityPath, loadSources, readAvailability } from "../lib/sources.mjs";
 import { test, assert, assertEqual, assertCatalogueLayout, neverAsk, tmp, validateTree, errorsMatching } from "./harness.mjs";
 
 export async function run() {
@@ -172,6 +172,77 @@ export async function run() {
   // the generator, and a hand-edited `registry/v1/index.json` meets only the
   // schema. Watched by restoring the generator's pass-through and the schema's
   // unpatterned string.
+  await test("a listing's availability record reaches its catalogue entry as states alone, and one that does not read stops the build", async () => {
+    const dir = path.join(tmp, "catalogue-availability");
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.cpSync(path.join(REPO_ROOT, "tests/fixtures/id-collision/plugins/dice-roller"),
+      path.join(dir, "plugins", "dice-roller"), { recursive: true });
+    const file = path.join(dir, "plugins", "dice-roller", AVAILABILITY_BASENAME);
+    const mark = (state, extra = {}) => ({ state, at: "2026-12-24T00:00:00Z", reason: "Sells outside Steam", ...extra });
+    const record = (places, extra = {}) =>
+      ({ schema: "astra.registry.availability/1", plugin_id: "dice-roller", places, ...extra });
+    const build = (doc) => {
+      if (doc === null) fs.rmSync(file, { force: true });
+      else fs.writeFileSync(file, typeof doc === "string" ? doc : JSON.stringify(doc, null, 2));
+      return buildIndex({ root: dir, serial: 1 }).signed.plugins[0];
+    };
+    const problemsOf = async () => errorsMatching((await validateTree(dir, { allowStaging: true })).report, "availability.json").length;
+
+    const bare = build(null);
+    assert(!Object.hasOwn(bare, "availability"), "a listing nobody decided about carries the member");
+    const closed = build(record({ steam: mark("closed") }));
+    assertEqual(jcs(closed.availability), '{"steam":"closed"}', "the entry carries something other than the state");
+    const { availability: _, ...rest } = closed;
+    assertEqual(jcs(rest), jcs(bare), "the record changed another member of the entry");
+    assertEqual(await problemsOf(), 0, "the validator refused a well-formed record");
+    assertEqual(jcs(build(record({ steam: mark("open"), ru: mark("closed", { reason: undefined, decision: "d-1" }), intl: mark("open") })).availability),
+      '{"intl":"open","ru":"closed","steam":"open"}', "the three places do not reach the entry");
+
+    const schema = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "schema", "index-v1.json"), "utf8"));
+    const doc = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "registry", "v1", "index.json"), "utf8"));
+    const problemsWith = (availability) => {
+      const copy = JSON.parse(JSON.stringify(doc));
+      copy.signed.plugins[0].availability = availability;
+      return validateSchema(schema, copy).length;
+    };
+    assertEqual(problemsWith({ steam: "closed", ru: "open", intl: "open" }), 0, "the schema refuses the member");
+    for (const bad of [{}, { steam: "rule" }, { moon: "open" }, "closed"]) {
+      assert(problemsWith(bad) > 0, `the schema accepted ${JSON.stringify(bad)}`);
+    }
+
+    for (const [what, bad] of [
+      ["broken JSON", "{"],
+      ["another plugin's id", record({ steam: mark("closed") }, { plugin_id: "dice-r0ller" })],
+      ["another schema", record({ steam: mark("closed") }, { schema: "astra.registry.availability/2" })],
+      ["an unknown member", record({ steam: mark("closed") }, { by: "somebody" })],
+      ["no place", record({})],
+      ["an unknown place", record({ moon: mark("closed") })],
+      ["a mark that is no object", record({ steam: "closed" })],
+      ["an unknown state", record({ steam: mark("rule") })],
+      ["an unknown member of a mark", record({ steam: mark("closed", { by: "somebody" }) })],
+      ["a time that is none", record({ steam: mark("closed", { at: "2026-12-24" }) })],
+      ["neither a reason nor a decision", record({ steam: mark("closed", { reason: undefined }) })],
+      ["a reason that is too long", record({ steam: mark("closed", { reason: "x".repeat(MAX_AVAILABILITY_REASON_CHARS + 1) }) })],
+      ["a decision that is no id", record({ steam: mark("closed", { decision: "a b" }) })],
+    ]) {
+      let thrown = "";
+      try { build(bad); } catch (e) { thrown = String(e.message); }
+      assert(thrown.includes(availabilityPath("dice-roller")), `the generator took ${what}, or did not name the file: ${thrown || "it generated"}`);
+      assert(await problemsOf() > 0, `the validator took ${what}`);
+    }
+  });
+  await test("no committed availability record names a place no client obeys yet", () => {
+    // `ru` and `intl` have a shape before anything enforces them (contract
+    // 7.10.0). A signed `closed` nobody obeys reads as a closed plugin and is
+    // an open one, so a place joins this list with the client that reads it.
+    const ENFORCED = ["steam"];
+    for (const { dir } of loadSources(REPO_ROOT).plugins) {
+      const { doc, error } = readAvailability(REPO_ROOT, dir);
+      assertEqual(error, undefined, `${availabilityPath(dir)} does not read`);
+      const early = Object.keys(doc?.places ?? {}).filter((place) => !ENFORCED.includes(place));
+      assertEqual(early.join(", "), "", `${availabilityPath(dir)} names a place nothing enforces`);
+    }
+  });
   await test("an https icon_url is refused by the validator, the generator and the schema (BOT-79)", async () => {
     const dir = path.join(tmp, "bot79-icon-url");
     const mk = (id, extra) => {
