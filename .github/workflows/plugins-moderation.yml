@@ -291,6 +291,9 @@ jobs:
         id: availability
         if: ${{ vars.ASTRA_AVAILABILITY_READ == 'true' }}
         continue-on-error: true
+        # `continue-on-error` does not cover the job's own ten minutes: a door
+        # that hangs through every attempt must not use them up.
+        timeout-minutes: 1
         run: |
           set -euo pipefail
           node bot/moderation-run.mjs --job availability --out moderation

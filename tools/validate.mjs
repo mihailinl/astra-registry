@@ -74,7 +74,7 @@ import {
 import { SOURCE_DIR as MODERATION_DIR, loadEntries as loadModerationEntries } from "../bot/lib/moderation.mjs";
 import { fixedReason } from "../bot/lib/compile-decision.mjs";
 import {
-  ALLOWED_IMAGE_HOSTS, ICON_NAMES, MAX_README_BYTES, checkIcon, grandfatheredIcons, iconCapFor, rawHtmlOutsideCode, sha256Hex,
+  ALLOWED_IMAGE_HOSTS, ICON_NAMES, MAX_README_BYTES, README_NAME, checkIcon, grandfatheredIcons, iconCapFor, rawHtmlOutsideCode, sha256Hex,
 } from "../bot/lib/assets.mjs";
 import { CUTOVER_FILE, CUTOVER_SCHEMA, cutoverSchema, parseTime } from "../bot/lib/listing-state.mjs";
 import { checkMetadata, summarise } from "../bot/lib/derive.mjs";
@@ -761,15 +761,16 @@ export function checkWithheldRecords(plugins, ctx) {
 
 /**
  * `plugins/<id>/availability.json` (`tools/lib/sources.mjs`): well formed, on
- * an unlisted listing too, which the generator does not read. And no JSON file
+ * an unlisted listing too, which the generator does not read. And nothing
  * beside it under a name no reader knows: a record misnamed by one letter
  * would say `closed` and change nothing.
  */
 export function checkAvailabilityRecords(plugins, ctx) {
+  const known = [...LISTING_RECORDS, "versions", README_NAME, ...ICON_NAMES];
   for (const plugin of plugins) {
     for (const name of fs.readdirSync(path.join(ctx.root, "plugins", plugin.dir))) {
-      if (/\.json$/i.test(name) && !LISTING_RECORDS.includes(name)) {
-        ctx.report.error(`plugins/${plugin.dir}/${name}`, `is no record this registry reads; a listing holds ${LISTING_RECORDS.join(", ")}`);
+      if (!known.includes(name)) {
+        ctx.report.error(`plugins/${plugin.dir}/${name}`, `is nothing this registry reads; a listing holds ${known.join(", ")}`);
       }
     }
     const { error } = readAvailability(ctx.root, plugin.dir);

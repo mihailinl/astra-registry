@@ -241,11 +241,13 @@ export async function run() {
     fs.rmSync(file);
 
     // A record misnamed by one letter would say `closed` and change nothing.
-    const misnamed = path.join(path.dirname(file), "avaliability.json");
-    fs.writeFileSync(misnamed, stableStringify(record({ steam: mark("closed") })));
-    assertEqual(errorsMatching((await validateTree(dir, { allowStaging: true })).report, "avaliability.json").length, 1,
-      "the validator took a record under a name no reader knows");
-    fs.rmSync(misnamed);
+    for (const name of ["avaliability.json", "Availability.json", "availability.jsonc", "availability"]) {
+      const misnamed = path.join(path.dirname(file), name);
+      fs.writeFileSync(misnamed, stableStringify(record({ steam: mark("closed") })));
+      assert(errorsMatching((await validateTree(dir, { allowStaging: true })).report, "is nothing this registry reads").length === 1,
+        `the validator took a record under the name ${name}, which no reader knows`);
+      fs.rmSync(misnamed);
+    }
 
     // The generator skips an unlisted listing; the validator does not.
     const listing = path.join(path.dirname(file), "plugin.json");

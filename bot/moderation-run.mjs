@@ -242,7 +242,7 @@ import {
   parseObservations as parseAssetObservations,
   runProbe as runAssetProbe,
 } from "./lib/asset-gone.mjs";
-import { MAX_HANDED_CHARS, applyMarks, marksOf, parseMarks } from "./lib/availability.mjs";
+import { MAX_HANDED_BYTES, applyMarks, marksOf, parseMarks } from "./lib/availability.mjs";
 import { buildIndex } from "../tools/build-index.mjs";
 import { catalogueStringify, stableStringify } from "../tools/lib/canonical.mjs";
 import { validate } from "../tools/lib/jsonschema.mjs";
@@ -2582,15 +2582,16 @@ export async function main(argv = [], {
       log.error("::warning::availability_unread: no good answer, so every availability record stays as it is");
       return 0;
     }
-    const { marks, problems } = marksOf(answer.body);
+    const { marks, problems } = marksOf(answer.body, { now });
     for (const p of problems) log.error(`::warning::availability_mark: ${p}`);
     const text = JSON.stringify(marks);
-    if (text.length > MAX_HANDED_CHARS) {
-      log.error(`::error::availability_too_large: ${marks.length} marks are ${text.length} characters and the hand-over takes ${MAX_HANDED_CHARS}; none is applied`);
+    const bytes = Buffer.byteLength(text);
+    if (bytes > MAX_HANDED_BYTES) {
+      log.error(`::error::availability_too_large: ${marks.length} marks are ${bytes} bytes and the hand-over takes ${MAX_HANDED_BYTES}; none is applied`);
       return 0;
     }
     fs.writeFileSync(file, `${text}\n`);
-    log.log(`ok    ${marks.length} availability mark(s) read, revision ${answer.body.revision}`);
+    log.log(`ok    ${marks.length} availability mark(s) read`);
     return 0;
   }
 
@@ -2918,7 +2919,7 @@ export async function main(argv = [], {
     // Where moderators say a listing is offered (`bot/lib/availability.mjs`),
     // applied only live and never fatal, like the reads above.
     const marksInput = parseMarks(env.ASTRA_AVAILABILITY);
-    const availability = live ? applyMarks({ root, marks: marksInput.list }) : { paths: [], set: [], problems: [] };
+    const availability = live ? applyMarks({ root, marks: marksInput.list, now }) : { paths: [], set: [], problems: [] };
     for (const p of [...marksInput.problems, ...availability.problems]) log.error(`::warning::availability_mark: ${p}`);
     for (const s of availability.set) log.log(`mark  ${s.id} ${s.place} ${s.state}`);
     written.push(...availability.paths);
