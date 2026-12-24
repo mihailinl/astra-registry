@@ -1,0 +1,45 @@
+{
+  "$comment": "Derived from mihailinl/AstraPlugins@doom-v0.1.4. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "doom",
+  "version": "0.1.4",
+  "published_at": "2026-12-24T22:02:10Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "mihailinl/AstraPlugins",
+    "tag": "doom-v0.1.4",
+    "commit": "01fb8f8f97c465a8c839a94455c882acf613814e"
+  },
+  "artifacts": {
+    "linux-x64": {
+      "url": "https://github.com/mihailinl/AstraPlugins/releases/download/doom-v0.1.4/doom-0.1.4-linux-x64.astraplugin",
+      "filename": "doom-0.1.4-linux-x64.astraplugin",
+      "sha256": "08de8c48ed3b283faca6269ed215905554ba4c4a93c15cd62baacc53cef97c13",
+      "size": 16557768
+    },
+    "macos-arm64": {
+      "url": "https://github.com/mihailinl/AstraPlugins/releases/download/doom-v0.1.4/doom-0.1.4-macos-arm64.astraplugin",
+      "filename": "doom-0.1.4-macos-arm64.astraplugin",
+      "sha256": "109b95ae85a5cbb42a739624fc19882f50aea73d1ecc5e757da2299e4983e60d",
+      "size": 16317058
+    },
+    "windows-x64": {
+      "url": "https://github.com/mihailinl/AstraPlugins/releases/download/doom-v0.1.4/doom-0.1.4-windows-x64.astraplugin",
+      "filename": "doom-0.1.4-windows-x64.astraplugin",
+      "sha256": "efdbfd2235741814c6d790b86ed275732fb99bfa90a5f401a335e5a51d02700d",
+      "size": 16162326
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "dom_access",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "dom_access": {
+      "reason": "Runs the Chocolate Doom engine inside the Astra window, which playing in a panel requires"
+    }
+  }
+}

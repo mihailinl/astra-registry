@@ -1,0 +1,27 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:08de8c48ed3b283faca6269ed215905554ba4c4a93c15cd62baacc53cef97c13",
+    "macos-arm64:109b95ae85a5cbb42a739624fc19882f50aea73d1ecc5e757da2299e4983e60d",
+    "windows-x64:efdbfd2235741814c6d790b86ed275732fb99bfa90a5f401a335e5a51d02700d"
+  ],
+  "commit": "01fb8f8f97c465a8c839a94455c882acf613814e",
+  "decided_at": "2026-12-24T22:13:55Z",
+  "decision_id": "790e61c4ac07c743f6544dd9c9a9a55b",
+  "fingerprint": "c1e7f75ba6b8094c",
+  "plugin_id": "doom",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "mihailinl/AstraPlugins",
+  "repository_id": "1203676452",
+  "repository_owner_id": "193032699",
+  "run": "51675077119/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "227bacb9-e21d-4643-b035-f786b28c2ed8",
+  "tag": "doom-v0.1.4",
+  "trigger": "ci",
+  "version": "0.1.4"
+}
