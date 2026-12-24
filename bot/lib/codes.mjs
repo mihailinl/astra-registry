@@ -317,7 +317,7 @@ export const CODES = {
       "Run your program directly. A shell as the entry point means the daemon executes whatever " +
       "`args` say, which is arbitrary code with none of the review the rest of this list applies.",
   },
-  E_ENTRY_NOT_IN_BUNDLE: { level: "error", stage: "bundle", fix: "new_tag", title: "`entry.command` is neither a bundled file nor a declared runtime", remedy: "Ship the binary in the bundle, or name `python` / `node` / `deno` / `bun`." },
+  E_ENTRY_NOT_IN_BUNDLE: { level: "error", stage: "bundle", fix: "new_tag", title: "The bundle does not contain the file the plugin starts", remedy: "Rebuild with the newest `astra-plugin`, and check `[entry]` in `plugin.toml`: `command` is a file in the bundle or `python` / `node` / `deno` / `bun`, and the script in `args` is a file in the bundle too." },
 
   // ── the manifest, parsed by the daemon's own crate ─────────────────────────
   E_ID_CHARSET: { level: "error", stage: "manifest", fix: "new_tag", title: "`plugin.id` is not a safe directory name", remedy: "Lowercase letters, digits and single hyphens. The id becomes `<plugins_dir>/<id>/` on every user's disk." },

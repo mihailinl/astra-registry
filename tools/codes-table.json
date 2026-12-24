@@ -545,8 +545,8 @@
       "stage": "bundle",
       "fix": "new_tag",
       "panel_only": false,
-      "title": "`entry.command` is neither a bundled file nor a declared runtime",
-      "remedy": "Ship the binary in the bundle, or name `python` / `node` / `deno` / `bun`."
+      "title": "The bundle does not contain the file the plugin starts",
+      "remedy": "Rebuild with the newest `astra-plugin`, and check `[entry]` in `plugin.toml`: `command` is a file in the bundle or `python` / `node` / `deno` / `bun`, and the script in `args` is a file in the bundle too."
     },
     {
       "code": "E_ENTRY_SHELL",

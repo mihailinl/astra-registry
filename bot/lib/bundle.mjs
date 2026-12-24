@@ -667,6 +667,66 @@ export function inspectBundle(buf, expected, limits) {
   return { findings, manifest, manifestBytes: centralBytes, files: contents, platformKey: key };
 }
 
+const SCRIPTS = { python: [".py", ".pyw"], node: [".js", ".cjs", ".mjs", ".ts", ".mts"] };
+
+/**
+ * The file `[entry]` starts through an interpreter, when the bundle does not hold it: a plugin
+ * that installs everywhere and starts nowhere. `inspectBundle` asks this of `command` alone, and
+ * `command = "python"` with `args = ["main.py"]` passed it: three listed plugins contained no code,
+ * because `astra-plugin build` before 0.6.2 packed only `src/`.
+ *
+ * @param {{entry_command: string, entry_args?: string[], entry_cwd?: string}} facts the probe's
+ *   reading of the bundle's own `plugin.toml`, which is what Astra starts the plugin by
+ * @param {{name: string}[]} files the bundle's files
+ * @returns {{level: string, code: string, message: string}[]} one finding, or none
+ */
+export function startFileFindings(facts, files) {
+  const names = files.map((f) => f.name);
+  const args = facts.entry_args ?? [];
+  const program = facts.entry_command.split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
+  const kind = /^(python[\d.]*|py)$/.test(program) ? "python"
+    : ["node", "bun", "deno"].includes(program) ? "node" : null;
+  if (!kind) return [];
+
+  // Astra starts it in `[entry] cwd`, relative to the plugin's folder.
+  const inBundle = (file) => {
+    const parts = [];
+    for (const part of `${facts.entry_cwd || "."}/${file}`.split(/[\\/]/)) {
+      if (part === "..") parts.pop();
+      else if (part !== "" && part !== ".") parts.push(part);
+    }
+    return parts.join("/");
+  };
+
+  let wanted;
+  const module = kind === "python" ? args.indexOf("-m") : -1;
+  const script = args.find((a) => !a.startsWith("-") && SCRIPTS[kind].some((end) => a.endsWith(end)));
+  if (module >= 0) {
+    const path = (args[module + 1] ?? "").replaceAll(".", "/");
+    // `-m uvicorn` starts an installed package, which is no file of the bundle's. It is one
+    // unless its first name is a folder or file here, or `src`, which is nobody's package.
+    const top = path.split("/")[0];
+    const at = inBundle(top);
+    const ours = top === "src" || names.some((n) => n === `${at}.py` || n.startsWith(`${at}/`));
+    if (!ours) return [];
+    wanted = [inBundle(`${path}.py`), inBundle(`${path}/__main__.py`)];
+  } else if (script && !/^([A-Za-z]:|[\\/])/.test(script)) {
+    wanted = [inBundle(script)];
+  } else {
+    return [];
+  }
+  if (wanted.some((w) => names.includes(w))) return [];
+  return [{
+    level: "error",
+    code: "E_ENTRY_NOT_IN_BUNDLE",
+    message: `\`[entry]\` starts ${JSON.stringify(wanted[0])} with ${program}, and the bundle has no such file: ` +
+      "the plugin would install and never start. " +
+      (kind === "python"
+        ? "Build it with astra-plugin 0.6.2 or newer, which packs the script, the modules beside it and the folders they read."
+        : "Check the path in `[entry] args`, and that your build writes that file."),
+  }];
+}
+
 /**
  * The findings alone. `bot/run-checks.mjs` and its tests read this shape; the
  * ingest path wants the contents too and calls [`inspectBundle`].
