@@ -1,6 +1,6 @@
 # Music Control for Astra
 
-![Music Control for Astra: just say what to play](https://raw.githubusercontent.com/HaruhakuGIT/astra-spotify-plugin/d54987a285a9c0bac928f024281b4f94af33f8cb/docs/images/banner.png)
+![Music Control for Astra: just say what to play](https://raw.githubusercontent.com/HaruhakuGIT/astra-spotify-plugin/e7c4047842b43c100e4077e27e10c149fd0288d7/docs/images/banner.png)
 
 **English below · Русская версия — во второй половине страницы**
 
