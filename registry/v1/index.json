@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"rA/70lf7+D1SiNtNBr4L9G7Re5dJQjoo2xxLc6OPn+5gILx0rksJ0w6fL8PoUeEFV02iw07Llt19ZaB4ySL/Ag=="
+"sig":"2lXE8Nmo/PUFt19MjqJs+g3slQlUDsU9pZfr0oyyFTPOUIZqVlvbOtdE8gHSNxQoxYLzhwNM4+j4p9H1/XzSCA=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-24T11:44:27Z",
-"issued_at":"2026-12-25T11:44:27Z",
+"expires_at":"2027-01-24T16:11:57Z",
+"issued_at":"2026-12-25T16:11:57Z",
 "plugins":[
 {
 "added_at":"2026-10-25",
@@ -4565,7 +4565,7 @@
 "ui_contributions"
 ],
 "description":"Search Yandex Music, VK and Spotify; play tracks and playlists inside Astra with voice controls.",
-"download_url":"https://github.com/Voltur792/astra-music/releases/download/v2.5.3/music-controller-2.5.3-noarch.astraplugin",
+"download_url":"https://github.com/Voltur792/astra-music/releases/download/v2.5.4/music-controller-2.5.4-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -4585,9 +4585,9 @@
 "name":"Music Controller",
 "owner_id":232130437,
 "platform_downloads":{
-"linux-x64":"https://github.com/Voltur792/astra-music/releases/download/v2.5.3/music-controller-2.5.3-noarch.astraplugin",
-"noarch":"https://github.com/Voltur792/astra-music/releases/download/v2.5.3/music-controller-2.5.3-noarch.astraplugin",
-"windows-x64":"https://github.com/Voltur792/astra-music/releases/download/v2.5.3/music-controller-2.5.3-noarch.astraplugin"
+"linux-x64":"https://github.com/Voltur792/astra-music/releases/download/v2.5.4/music-controller-2.5.4-noarch.astraplugin",
+"noarch":"https://github.com/Voltur792/astra-music/releases/download/v2.5.4/music-controller-2.5.4-noarch.astraplugin",
+"windows-x64":"https://github.com/Voltur792/astra-music/releases/download/v2.5.4/music-controller-2.5.4-noarch.astraplugin"
 },
 "readme_file":{
 "path":"assets/31b1c679102d628cf6c97946aff597c9a7f248a42110445408cc7e1051587857.md",
@@ -4595,6 +4595,47 @@
 "size":16210
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"music-controller-2.5.4-noarch.astraplugin",
+"sha256":"9ac1c24b72f681e3c3f0b19f6a158454a77ab319f208d2d640011eda66f97db1",
+"size":484294,
+"url":"https://github.com/Voltur792/astra-music/releases/download/v2.5.4/music-controller-2.5.4-noarch.astraplugin"
+}
+},
+"capabilities":[
+"actions",
+"event_handlers",
+"tools",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"send_chat_message":{
+"reason":"Optional radio presenter: announces songs using Astra's configured personality, model and voice only when enabled by the user"
+},
+"subscribe_events":{
+"reason":"Temporarily lower the music player's volume while Astra listens or speaks, including optional radio announcements, then restore it",
+"types":[
+"state_changed",
+"tts_started",
+"tts_completed",
+"tts_interrupted"
+]
+}
+},
+"protocol":1,
+"published_at":"2026-12-25T16:07:49Z",
+"release":{
+"commit":"2c089738876f3deb83a1b844752757b6e95fa6b2",
+"kind":"github_release",
+"repo":"Voltur792/astra-music",
+"tag":"v2.5.4"
+},
+"review":"unreviewed",
+"version":"2.5.4"
+},
 {
 "artifacts":{
 "noarch":{
@@ -5103,8 +5144,8 @@
 "repo":"Voltur792/astra-music"
 },
 "stars":0,
-"updated_at":"2026-12-05T14:11:17Z",
-"version":"2.5.3"
+"updated_at":"2026-12-25T16:07:49Z",
+"version":"2.5.4"
 },
 {
 "added_at":"2026-12-05",
@@ -8579,6 +8620,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":227
+"serial":228
 }
 }
