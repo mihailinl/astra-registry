@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:932bef5bf0dec850b2f60756cdfc6f8186b81866b54e7f2fe9506afca1174d70"
+  ],
+  "commit": "7861137b6e6e7a5f2259087d826832e65aa593b5",
+  "decided_at": "2026-12-26T05:09:04Z",
+  "decision_id": "30d370f9167eadbf2d3298adbc82b5d0",
+  "fingerprint": "7971156636a58475",
+  "plugin_id": "office-files",
+  "reasons": [
+    "P_PUBLISHED"
+  ],
+  "repo": "KnlCE/office-files",
+  "repository_id": "1454409322",
+  "repository_owner_id": "114572819",
+  "run": "51900785031/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "e0a89096-31de-477e-b1fa-7d82675c7d39",
+  "tag": "v0.2.1",
+  "trigger": "ci",
+  "version": "0.2.1"
+}
