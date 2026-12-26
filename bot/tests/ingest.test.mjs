@@ -4253,6 +4253,28 @@ await test("the back-fill's rows are what its own survey limits, and applying th
   assertEqual(fs.readFileSync(file, "utf8"), after);
 });
 
+await test("a plugin whose author was asked keeps its systems, in the reading job and in the writing one", async () => {
+  const { survey, rowsText, applyRows, askedAuthors } = await import("../../tools/source-systems.mjs");
+  const { root } = backfillTree();
+  fs.mkdirSync(path.join(root, "tools"), { recursive: true });
+  const list = path.join(root, "tools", "systems-asked.json");
+  fs.writeFileSync(list, '{"asked":{"dice-roller":"ran on Linux"}}');
+  const repo = sourceRepo({ "plugin.toml": sourceToml(['os = ["windows"]'], { command: "node" }) });
+  const ask = () => survey({ root, fetchImpl: async (url, init) => (url === `${API}/repos/${REPO}`
+    ? new Response(JSON.stringify({ id: 7, full_name: REPO, owner: { id: 8 } })) : repo(url, init)) });
+  const rows = await ask();
+  assertEqual(JSON.stringify(rows[0].asked), '["windows"]', "nobody is told what waits");
+  assertEqual(JSON.stringify(JSON.parse(rowsText(rows))), '[{"id":"dice-roller","version":"0.1.0","starts_with":"node"}]');
+  const said = refusedWith(() => applyRows(root, [{ id: "dice-roller", version: "0.1.0", systems: ["windows"] }]));
+  assert(said.includes("has not answered"), said);
+  // A list that cannot be read must not read as "nobody was asked".
+  for (const text of ["{", '{"asked":["dice-roller"]}', '{"asked":{"../x":""}}', "{}"]) {
+    fs.writeFileSync(list, text);
+    assert(refusedWith(() => askedAuthors(root)).includes("cannot be told"), text);
+  }
+  assertEqual([...askedAuthors(REPO_ROOT)].join(), "denchik-vroid-manager,stream-companion");
+});
+
 await test("the back-fill tells what a listed release is started with, built per system or not, and moves nothing else", async () => {
   const { survey, rowsText, parseRows, applyRows, withAdded } = await import("../../tools/source-systems.mjs");
   const node = (platform) => sourceToml(platform, { command: "node" });

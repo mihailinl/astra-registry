@@ -1,0 +1,7 @@
+{
+  "$comment": "Plugins whose author named fewer systems than the plugin was seen to run on, and who has been asked. tools/source-systems.mjs leaves their `systems` alone, because a system once taken off a signed release never comes back to it (TRUST-51). The author's next release settles it at publication, whatever it says; then the line goes, and the back-fill may run again.",
+  "asked": {
+    "denchik-vroid-manager": "ran on Linux on 2026-12-24, its source says windows",
+    "stream-companion": "ran on Linux on 2026-12-24, its source says windows"
+  }
+}

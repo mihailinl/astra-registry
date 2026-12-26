@@ -1190,6 +1190,10 @@ author's `entry.command` is that program, so the catalogue can say before the
 install what the computer needs. `languages` it cannot add: no author wrote
 them down before the member existed.
 
+Two plugins named only Windows and were seen running on Linux; their authors
+have been asked, and until they answer the run leaves their systems alone
+(`tools/systems-asked.json`, which says when a line goes).
+
 To take `systems` off a record again, the author publishes a new release whose
 `plugin.toml` names the system. An edit by hand is what detector A11 pages for,
 and TRUST-51 serves the old record regardless.

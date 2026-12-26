@@ -15,6 +15,9 @@
 // `--gh` reads GitHub with the login `gh` holds, for a run by hand; without it
 // GITHUB_TOKEN is used, or nothing.
 //
+// A plugin in tools/systems-asked.json keeps its systems: its author was asked
+// whether the short list is meant, and there is no way back from it.
+//
 // The run is .github/workflows/systems-backfill.yml, in two jobs, and the modes
 // are cut where it is:
 //
@@ -75,15 +78,29 @@ export function newestListed(plugins, root) {
     .filter(Boolean);
 }
 
+/** The ids of tools/systems-asked.json. Not there: nobody was asked. There and not readable: no answer at all, never "nobody". */
+export function askedAuthors(root) {
+  const file = path.join(root, "tools", "systems-asked.json");
+  if (!fs.existsSync(file)) return new Set();
+  let asked;
+  try { asked = JSON.parse(fs.readFileSync(file, "utf8")).asked; } catch { asked = null; }
+  if (asked === null || typeof asked !== "object" || Array.isArray(asked) || Object.keys(asked).some(invalidId)) {
+    throw new Error("tools/systems-asked.json is not a list of plugin ids, so whose answer is awaited cannot be told");
+  }
+  return new Set(Object.keys(asked));
+}
+
 const isOneNoarch = (doc) => Object.keys(doc.artifacts ?? {}).join() === "noarch";
 
 /**
  * One row per newest release: `adds` (with the `systems` and the `starts_with`
- * its record lacks), `none` (nothing to add) or `unread` (with why). Systems are
+ * its record lacks), `none` (nothing to add) or `unread` (with why). `asked`
+ * holds the systems left out because the author has not answered yet. Systems are
  * asked of one `noarch` bundle alone: any other says its own.
  */
 export async function survey({ root = REPO_ROOT, fetchImpl = fetch } = {}) {
   const rows = [];
+  const awaited = askedAuthors(root);
   for (const { doc } of newestListed(loadSources(root).plugins, root)) {
     const row = { id: doc.id, version: doc.version, repo: doc.release?.repo ?? null, commit: doc.release?.commit ?? null };
     const limits = isOneNoarch(doc) && doc.systems === undefined;
@@ -95,7 +112,9 @@ export async function survey({ root = REPO_ROOT, fetchImpl = fetch } = {}) {
     const source = ids.status === "found"
       ? await sourceManifests({ repositoryId: ids.id, commit: row.commit, pluginId: doc.id, fetchImpl })
       : { texts: [], reason: `the repository: ${ids.reason}` };
-    const { systems, program, why } = await systemsFromSource({ texts: source.texts, pluginId: doc.id });
+    const { systems: named, program, why } = await systemsFromSource({ texts: source.texts, pluginId: doc.id });
+    const systems = awaited.has(doc.id) ? null : named;
+    if (limits && named && !systems) row.asked = named;
     const adds = {
       ...(limits && systems ? { systems } : {}),
       ...(doc.starts_with === undefined && program ? { starts_with: program } : {}),
@@ -213,12 +232,14 @@ const lineOf = ({ id, version, systems, starts_with: program }) =>
  */
 export function applyRows(root, rows) {
   const newest = new Map(newestListed(loadSources(root).plugins, root).map((v) => [v.doc.id, v]));
+  const awaited = askedAuthors(root);
   const edits = rows.map((row) => {
     const refuse = (why) => { throw new Refused(`${rowName(row)}: ${why}; nothing was written`); };
     const record = newest.get(row.id);
     if (!record) return refuse("it is not a listed plugin");
     if (record.doc.version !== row.version) return refuse(`the newest listed release is ${record.doc.version}`);
     if (row.systems && !isOneNoarch(record.doc)) return refuse("it is not one noarch bundle");
+    if (row.systems && awaited.has(row.id)) return refuse("its author was asked about its systems and has not answered (tools/systems-asked.json)");
     const file = path.join(root, record.file);
     try {
       return { file, text: withAdded(fs.readFileSync(file, "utf8"), row), line: lineOf(row) };
@@ -308,6 +329,7 @@ async function readSources({ mode, file, gh }) {
   console.log(`${rows.length} listed plugin(s): ${of("adds").length} would name more (${of("adds").filter((r) => r.systems).length} systems, ` +
     `${of("adds").filter((r) => r.starts_with).length} a program), ${of("none").length} have nothing to add, ${of("unread").length} could not be read. No record was written.`);
   for (const r of of("adds")) console.log(`  adds    ${r.id} ${r.version}  ${[r.systems?.join(", "), r.starts_with].filter(Boolean).join("; ")}`);
+  for (const r of rows.filter((x) => x.asked)) console.log(`  asked   ${r.id} ${r.version}  ${r.asked.join(", ")}: left as it is until its author answers`);
   // `why` can hold a path out of the author's repository.
   for (const r of of("unread")) console.log(`  unread  ${r.id} ${r.version}  ${inertLine(r.why)}`);
   if (mode !== "rows-out") return;
