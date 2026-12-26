@@ -16,7 +16,7 @@ import { isShallow } from "../coverage/git.mjs";
 import { catalogueStringify, jcs, stableStringify } from "../lib/canonical.mjs";
 import { pluginsWithoutPublisher, readmeLossNote, withheldNote, withholdGainedMembers, withholdReadmeLoss } from "../signer/plan.mjs";
 import { validate as validateSchema } from "../lib/jsonschema.mjs";
-import { REPO_ROOT } from "../lib/sources.mjs";
+import { AVAILABILITY_BASENAME, MAX_AVAILABILITY_REASON_CHARS, REPO_ROOT, MAX_AVAILABILITY_PLACES, availabilityPath, readAvailability } from "../lib/sources.mjs";
 import { test, assert, assertEqual, assertCatalogueLayout, neverAsk, tmp, validateTree, errorsMatching } from "./harness.mjs";
 
 export async function run() {
@@ -172,6 +172,95 @@ export async function run() {
   // the generator, and a hand-edited `registry/v1/index.json` meets only the
   // schema. Watched by restoring the generator's pass-through and the schema's
   // unpatterned string.
+  await test("a listing's availability record reaches its catalogue entry as states alone, and one that does not read stops the build", async () => {
+    const dir = path.join(tmp, "catalogue-availability");
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.cpSync(path.join(REPO_ROOT, "tests/fixtures/id-collision/plugins/dice-roller"),
+      path.join(dir, "plugins", "dice-roller"), { recursive: true });
+    const file = path.join(dir, "plugins", "dice-roller", AVAILABILITY_BASENAME);
+    const mark = (state, extra = {}) => ({ state, at: "2026-12-24T00:00:00Z", reason: "Sells outside Steam", ...extra });
+    const record = (places, extra = {}) =>
+      ({ schema: "astra.registry.availability/1", plugin_id: "dice-roller", places, ...extra });
+    const build = (doc) => {
+      if (doc === null) fs.rmSync(file, { force: true });
+      else fs.writeFileSync(file, typeof doc === "string" ? doc : stableStringify(doc));
+      return buildIndex({ root: dir, serial: 1 }).signed.plugins[0];
+    };
+    const problemsOf = async () => errorsMatching((await validateTree(dir, { allowStaging: true })).report, "availability.json").length;
+
+    const bare = build(null);
+    assert(!Object.hasOwn(bare, "availability"), "a listing nobody decided about carries the member");
+    const closed = build(record({ steam: mark("closed") }));
+    assertEqual(jcs(closed.availability), '{"steam":"closed"}', "the entry carries something other than the state");
+    const { availability: _, ...rest } = closed;
+    assertEqual(jcs(rest), jcs(bare), "the record changed another member of the entry");
+    assertEqual(await problemsOf(), 0, "the validator refused a well-formed record");
+    assertEqual(jcs(build(record({ steam: mark("open"), ru: mark("closed", { reason: undefined, decision: "d-1" }), "another-store": mark("open") })).availability),
+      '{"another-store":"open","ru":"closed","steam":"open"}', "a place nobody listed in the code does not reach the entry");
+    assertEqual(await problemsOf(), 0, "the validator refused a place nobody listed in the code");
+    const many = (n) => Object.fromEntries(Array.from({ length: n }, (_x, i) => [`store-${i}`, i]));
+    const badIds = ["", "s", "Steam", "an_other", "-store", "1store", "a store", "store\n", "x".repeat(33), "__proto__"];
+    const withKey = (key, value) => JSON.parse(`{${JSON.stringify(key)}: ${JSON.stringify(value)}}`);
+
+    const schema = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "schema", "index-v1.json"), "utf8"));
+    const doc = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "registry", "v1", "index.json"), "utf8"));
+    const problemsWith = (availability) => {
+      const copy = JSON.parse(JSON.stringify(doc));
+      copy.signed.plugins[0].availability = availability;
+      return validateSchema(schema, copy).length;
+    };
+    const states = (places) => Object.fromEntries(Object.keys(places).map((k) => [k, "open"]));
+    assertEqual(problemsWith({ steam: "closed", ru: "open", "another-store": "open", constructor: "open" }), 0, "the schema refuses the member");
+    assertEqual(problemsWith(states(many(MAX_AVAILABILITY_PLACES))), 0, "the schema refuses as many places as the reader takes");
+    for (const bad of [{}, { steam: "rule" }, "closed", states(many(MAX_AVAILABILITY_PLACES + 1)), ...badIds.map((id) => withKey(id, "open"))]) {
+      assert(problemsWith(bad) > 0, `the schema accepted ${JSON.stringify(bad)}`);
+    }
+
+    for (const [what, bad] of [
+      ["broken JSON", "{"],
+      ["one place twice", stableStringify(record({ steam: mark("closed") })).replace('"steam": {', '"steam": {}, "steam": {')],
+      ["another written form", JSON.stringify(record({ steam: mark("closed") }))],
+      ["another plugin's id", record({ steam: mark("closed") }, { plugin_id: "dice-r0ller" })],
+      ["another schema", record({ steam: mark("closed") }, { schema: "astra.registry.availability/2" })],
+      ["an unknown member", record({ steam: mark("closed") }, { by: "somebody" })],
+      ["no place", record({})],
+      ...badIds.map((id) => [`the place id ${JSON.stringify(id)}`, record(withKey(id, mark("closed")))]),
+      ["too many places", record(Object.fromEntries(Object.keys(many(MAX_AVAILABILITY_PLACES + 1)).map((k) => [k, mark("closed")])))],
+      ["a mark that is no object", record({ steam: "closed" })],
+      ["an unknown state", record({ steam: mark("rule") })],
+      ["an unknown member of a mark", record({ steam: mark("closed", { by: "somebody" }) })],
+      ["a time that is none", record({ steam: mark("closed", { at: "2026-12-24" }) })],
+      ["neither a reason nor a decision", record({ steam: mark("closed", { reason: undefined }) })],
+      ["a reason that is too long", record({ steam: mark("closed", { reason: "x".repeat(MAX_AVAILABILITY_REASON_CHARS + 1) }) })],
+      ["a decision that is no id", record({ steam: mark("closed", { decision: "a b" }) })],
+    ]) {
+      let thrown = "";
+      try { build(bad); } catch (e) { thrown = String(e.message); }
+      assert(thrown.includes(availabilityPath("dice-roller")), `the generator took ${what}, or did not name the file: ${thrown || "it generated"}`);
+      assert(await problemsOf() > 0, `the validator took ${what}`);
+    }
+
+    // A link that leads nowhere is a record that does not read, not "none".
+    fs.rmSync(file);
+    fs.symlinkSync("nowhere.json", file);
+    assertEqual(readAvailability(dir, "dice-roller").error === undefined, false, "a dangling link reads as no record");
+    fs.rmSync(file);
+
+    // A record misnamed by one letter would say `closed` and change nothing.
+    for (const name of ["avaliability.json", "Availability.json", "availability.jsonc", "availability"]) {
+      const misnamed = path.join(path.dirname(file), name);
+      fs.writeFileSync(misnamed, stableStringify(record({ steam: mark("closed") })));
+      assert(errorsMatching((await validateTree(dir, { allowStaging: true })).report, "is nothing this registry reads").length === 1,
+        `the validator took a record under the name ${name}, which no reader knows`);
+      fs.rmSync(misnamed);
+    }
+
+    // The generator skips an unlisted listing; the validator does not.
+    const listing = path.join(path.dirname(file), "plugin.json");
+    fs.writeFileSync(listing, JSON.stringify({ ...JSON.parse(fs.readFileSync(listing, "utf8")), unlisted: true }, null, 2));
+    fs.writeFileSync(file, "{");
+    assert(await problemsOf() > 0, "the validator skipped the record of an unlisted listing");
+  });
   await test("an https icon_url is refused by the validator, the generator and the schema (BOT-79)", async () => {
     const dir = path.join(tmp, "bot79-icon-url");
     const mk = (id, extra) => {

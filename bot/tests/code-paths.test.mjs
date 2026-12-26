@@ -942,6 +942,7 @@ export const DATA_OUTSIDE = [
   // Not a file: the service's API path for an operator act's result
   // (bot/lib/service.mjs's OPERATIONS), relative to API_BASE, which this
   // scan reads as a repository path because it starts with `bot/`.
+  { path: "bot/availability", why: "an API path under https://api.minice.ai/plugins/v1/, not a file in this repository" },
   { path: "bot/operator-act-results", why: "an API path under https://api.minice.ai/plugins/v1/, not a file in this repository" },
   { path: "publishers/", why: "publisher records, hand-reviewed and withdrawn by the daily re-check; TRUST-31 lists them outside" },
   { path: "log/", why: "decision records, the baseline marker, the cutover marker and migration notices: records, not rules" },

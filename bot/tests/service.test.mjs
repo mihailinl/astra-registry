@@ -203,6 +203,25 @@ const refusal = (error, message = "no", extra = {}, status = 503, headers = unde
 
 const tokenFile = JSON.parse(fs.readFileSync(TOKEN_FILE, "utf8"));
 
+/**
+ * What this client compiles before the committed token file records it: the
+ * one read of contract 7.10.0, while the file is generated from an older
+ * version. The comparisons below leave exactly these out, and the first test
+ * is red as soon as the file has them, so the list cannot outlive its reason.
+ */
+const AHEAD_OF_FILE = Object.freeze({ contract: "7.10.0", operation: "availability", schema: "astra.plugins.availability/1" });
+const rowsInFile = () => compiledRows().filter((r) => r.name !== AHEAD_OF_FILE.operation);
+const bodiesInFile = Object.fromEntries(Object.entries(BODIES).filter(([name]) => name !== AHEAD_OF_FILE.schema));
+
+test("what the client compiles ahead of the token file is compiled, and the file does not have it yet", () => {
+  assert.equal(compiledRows().length, rowsInFile().length + 1);
+  assert.equal(Object.keys(BODIES).length, Object.keys(bodiesInFile).length + 1);
+  assert.equal(
+    tokenFile.entries.some((e) => e.name === AHEAD_OF_FILE.operation || e.name === AHEAD_OF_FILE.schema), false,
+    `the token file (${tokenFile.contract_version}) records contract ${AHEAD_OF_FILE.contract}'s read now: delete AHEAD_OF_FILE`,
+  );
+});
+
 test("the compiled tables are internally consistent before anything compares them", () => {
   assert.deepEqual(operationProblems(), []);
   assert.equal(API_BASE, "https://api.minice.ai/plugins/v1/");
@@ -243,8 +262,7 @@ test("the ten workflow-keyed operations are the token file's, with a floor of 10
     "the thing it counts are two claims; if this ever fails, one of them is wrong and it is not automatically " +
     "the floor",
   );
-  assert.deepEqual(compiledRows(), expected);
-  assert.equal(compiledRows().length, expected.length);
+  assert.deepEqual(rowsInFile(), expected);
 });
 
 test("the wake hint is the signer's and is in no bot workflow's table", () => {
@@ -285,7 +303,7 @@ test("every body's members and required flags are the token file's", () => {
 
   let compared = 0;
   let conditionals = 0;
-  for (const [name, def] of Object.entries(BODIES)) {
+  for (const [name, def] of Object.entries(bodiesInFile)) {
     const entry = recorded.get(name);
     assert.ok(entry, `${name} is compiled into bot/lib/service.mjs and the token file does not record it`);
     assert.equal(entry.members_recorded, true, `${name}: the token file records no members`);
@@ -814,7 +832,7 @@ test("the file's membered entries are four buckets, none of which may empty", ()
   // Each bucket floored on its own, because each is the population of an
   // assertion further down and every one of those passes over nothing.
   assert.equal(
-    compiledEntries.length, Object.keys(BODIES).length,
+    compiledEntries.length, Object.keys(bodiesInFile).length,
     "a body this client compiles resolved to no `schema` entry, so the comparison above skipped it",
   );
   assert.ok(compiledEntries.length >= 16, `only ${compiledEntries.length} bodies compiled; the client compiles 16`);
@@ -2045,7 +2063,7 @@ test("the moderation workflow's three operations answer, and `claim` is not amon
     assert.equal(s.calls[0].raw, "");
     assert.equal(s.calls[0].contentType, null, "a GET with no body sends no Content-Type");
     assert.deepEqual(c.alerts, []);
-    assert.deepEqual(Object.keys(OPERATIONS.moderation).sort(), ["moderationWork", "operatorActResult", "result", "serviceDecisionResult"]);
+    assert.deepEqual(Object.keys(OPERATIONS.moderation).sort(), ["availability", "moderationWork", "operatorActResult", "result", "serviceDecisionResult"]);
   } finally {
     await s.close();
   }
