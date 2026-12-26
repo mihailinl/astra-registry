@@ -12,8 +12,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { buildIndex } from "../../tools/build-index.mjs";
 import { fixtureEnv } from "../../tools/lib/git-env.mjs";
 import { LIMITS, SIGNED_INDEX_PATH, readSignedHistory, signedHistoryFrom, versionStanding } from "../../tools/lib/signed-versions.mjs";
+import { applyRows, heldAsServed, unsignedPaths } from "../../tools/source-systems.mjs";
 
 const scratch = [];
 process.on("exit", () => {
@@ -280,4 +282,87 @@ test("the restore's digest spelling is the bot's: served-restore's artifactDiges
     { artifacts: { noarch: { url: "staging, no digest" } } },
     {},
   ]) assert.deepEqual(lib(doc), bot(doc), JSON.stringify(doc));
+});
+
+// ── what the systems back-fill asks of `signed` before it pushes (BOT-116) ──
+
+/** A listed noarch release under real history, the head that served it, and what each question answers. */
+function backfillEstate() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "astra-backfill-"));
+  scratch.push(root);
+  git(root, "init", "--quiet", "--initial-branch=main");
+  git(root, "config", "user.email", "t@example.invalid");
+  git(root, "config", "user.name", "t");
+  const file = "plugins/dice-roller/versions/1.0.0.json";
+  const write = (rel, doc) => {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), `${JSON.stringify(doc, null, 2)}\n`);
+  };
+  const commit = (message) => {
+    git(root, "add", "-A");
+    git(root, "commit", "--quiet", "-m", message);
+    return git(root, "rev-parse", "HEAD");
+  };
+  const name = "dice-roller-1.0.0-noarch.astraplugin";
+  const noarch = { url: `https://github.com/someone/dice-roller/releases/download/v1.0.0/${name}`, filename: name, sha256: sha("a"), size: 1234 };
+  const release = (over = {}) => write(file, {
+    schema: "astra.registry.version/1", id: "dice-roller", version: "1.0.0", published_at: "2026-08-10T00:00:00Z",
+    release: { kind: "github_release", repo: "someone/dice-roller", tag: "v1.0.0" }, protocol: 1, capabilities: ["tools"],
+    review: "unreviewed", artifacts: { noarch }, ...over,
+  });
+  write("plugins/dice-roller/plugin.json", {
+    schema: "astra.registry.plugin/1", id: "dice-roller", name: "dice roller", summary: "A listing that exists so the catalogue is not empty.",
+    license: "MIT", source: { kind: "github", repo: "someone/dice-roller" }, added_at: "2026-08-10",
+  });
+  fs.cpSync(path.join(import.meta.dirname, "..", "..", "policy", "limits.json"), path.join(root, "policy", "limits.json"));
+  release();
+  const first = commit("a listing offered on every system");
+  const index = buildIndex({ root, serial: 1 });
+  /** `signed`'s head as `fetchSignedHead` returns a verified one, over a commit whose trailers are `lines`. */
+  const headOver = (...lines) => ({
+    present: true, reason: null, verified: true, verify_problems: [], ref: "refs/astra-signer/signed", bytes: {}, documents: { index },
+    sha: git(root, "commit-tree", `${first}^{tree}`, "-m", `signed\n\n${lines.join("\n")}`),
+  });
+  return { root, file, noarch, write, release, commit, first, headOver };
+}
+
+const refusal = async (ask) => { try { await ask(); } catch (e) { return `${e.constructor.name}: ${e.message}`; } return "none"; };
+const ROWS = [{ id: "dice-roller", version: "1.0.0", systems: ["windows"] }];
+
+test("BOT-116: a change under plugins/ that no signed catalogue carries is named, and nothing else is", async () => {
+  const { root, file, write, release, commit, first, headOver } = backfillEstate();
+  const head = headOver(`Source-Commit: ${first}`, `Index-Source-Commit: ${first}`);
+  write("docs/x.json", {});
+  assert.deepEqual(unsignedPaths({ root, sourceCommit: commit("outside plugins/"), head }), []);
+  release({ review: "reviewed" });
+  const marked = commit("a review mark the signer has not served");
+  assert.deepEqual(unsignedPaths({ root, sourceCommit: marked, head }), [file]);
+  // A run that carried the catalogue names the new commit as its Source-Commit alone.
+  const carried = headOver(`Source-Commit: ${marked}`, `Index-Source-Commit: ${first}`);
+  assert.deepEqual(unsignedPaths({ root, sourceCommit: marked, head: carried }), [file], "a carried catalogue read as level");
+  assert.match(await refusal(() => unsignedPaths({ root, sourceCommit: first, head: headOver(`Source-Commit: ${first}`) })), /^Refused: .*names no Index-Source-Commit/);
+});
+
+test("BOT-116: neither question is answered against a `signed` that is absent or does not verify", async () => {
+  const { root, first, headOver } = backfillEstate();
+  const head = headOver(`Index-Source-Commit: ${first}`);
+  for (const bad of [{ present: false, reason: "no branch" }, { ...head, verified: false, verify_problems: ["forged"] }]) {
+    assert.match(await refusal(() => unsignedPaths({ root, sourceCommit: first, head: bad })), /^Refused: `signed` cannot be compared with/);
+    assert.match(await refusal(() => heldAsServed({ root, sourceCommit: first, rows: ROWS, head: bad })), /^Refused: `signed` cannot be compared with/);
+  }
+});
+
+test("BOT-116: a record the signer would not serve as written is refused before the push", async () => {
+  const { root, noarch, release, commit, first, headOver } = backfillEstate();
+  const head = headOver(`Index-Source-Commit: ${first}`);
+  const ask = (sourceCommit) => refusal(() => heldAsServed({ root, sourceCommit, rows: ROWS, head }));
+  applyRows(root, ROWS);
+  assert.equal(await ask(commit("systems alone")), "none");
+  // The mark and the systems at once: TRUST-51 puts the served record back.
+  release({ review: "reviewed" });
+  applyRows(root, ROWS);
+  assert.equal(await ask(commit("systems on top of an unserved mark")),
+    "Refused: dice-roller 1.0.0: the signer would offer it on noarch, not on windows-x64 (TRUST-51)");
+  release({ systems: ["windows"], artifacts: { noarch: { ...noarch, size: -1 } } });
+  assert.match(await ask(commit("a record the validator refuses")), /^Refused: the signer would not sign this catalogue: /);
 });

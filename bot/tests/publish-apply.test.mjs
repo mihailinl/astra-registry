@@ -1162,7 +1162,7 @@ const WRITERS = {
     name: "the systems back-fill",
     workflow: "systems-backfill.yml",
     // Between the two stands the signer's question of a whole registry, which
-    // tools/selftest/signer-run.mjs asks.
+    // bot/tests/signed-versions.test.mjs asks.
     steps: ["One commit, holding the records and the index alone", "Pushed onto the main it was made from, and read back"],
     base: { "plugins/alpha/versions/1.0.0.json": '{"id":"alpha"}\n', "registry/v1/index.json": "{}\n", "publishers/pub.json": '{"login":"pub"}\n' },
     link: "plugins/alpha/versions/1.0.0.json",
