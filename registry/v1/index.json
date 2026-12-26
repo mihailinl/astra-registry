@@ -11,7 +11,7 @@
 "ui_contributions"
 ],
 "description":"Библиотека Animation — A catalogue of movements and emotions for your desktop avatar. Comes with a ready-made set of standard animations (gestures, dances, idle movements) that work right after…",
-"download_url":"https://github.com/MioHoshiyama67/anim-library/releases/download/v0.4.1/anim-library-0.4.1-noarch.astraplugin",
+"download_url":"https://github.com/MioHoshiyama67/anim-library/releases/download/v0.4.2/anim-library-0.4.2-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -31,9 +31,9 @@
 "name":"Библиотека Animation",
 "owner_id":373954753,
 "platform_downloads":{
-"linux-x64":"https://github.com/MioHoshiyama67/anim-library/releases/download/v0.4.1/anim-library-0.4.1-noarch.astraplugin",
-"noarch":"https://github.com/MioHoshiyama67/anim-library/releases/download/v0.4.1/anim-library-0.4.1-noarch.astraplugin",
-"windows-x64":"https://github.com/MioHoshiyama67/anim-library/releases/download/v0.4.1/anim-library-0.4.1-noarch.astraplugin"
+"linux-x64":"https://github.com/MioHoshiyama67/anim-library/releases/download/v0.4.2/anim-library-0.4.2-noarch.astraplugin",
+"noarch":"https://github.com/MioHoshiyama67/anim-library/releases/download/v0.4.2/anim-library-0.4.2-noarch.astraplugin",
+"windows-x64":"https://github.com/MioHoshiyama67/anim-library/releases/download/v0.4.2/anim-library-0.4.2-noarch.astraplugin"
 },
 "readme_file":{
 "path":"assets/6bc82ba4559b57745c7109f56b5403bca1c9192280681b183762e7d9c967f6cd.md",
@@ -41,6 +41,32 @@
 "size":15042
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"anim-library-0.4.2-noarch.astraplugin",
+"sha256":"ad7ca28cc149cd99e2efb1a9d4b6e03418f7b5e690234cda2a483fda1d6743c2",
+"size":147015,
+"url":"https://github.com/MioHoshiyama67/anim-library/releases/download/v0.4.2/anim-library-0.4.2-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{},
+"protocol":1,
+"published_at":"2026-12-26T17:50:21Z",
+"release":{
+"commit":"451adf63abd3049cd1e285b8ecaac5f3141470ba",
+"kind":"github_release",
+"repo":"MioHoshiyama67/anim-library",
+"tag":"v0.4.2"
+},
+"review":"unreviewed",
+"version":"0.4.2"
+},
 {
 "artifacts":{
 "noarch":{
@@ -74,8 +100,8 @@
 "repo":"MioHoshiyama67/anim-library"
 },
 "stars":0,
-"updated_at":"2026-12-26T17:41:53Z",
-"version":"0.4.1"
+"updated_at":"2026-12-26T17:50:21Z",
+"version":"0.4.2"
 },
 {
 "added_at":"2026-10-25",
@@ -8792,6 +8818,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":231
+"serial":232
 }
 }
