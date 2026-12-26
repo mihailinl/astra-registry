@@ -4205,6 +4205,42 @@ await test("the survey of listed releases asks the publishing path's question, o
   assertEqual(await asked(registryWith({ sha256: "a".repeat(64) }), { "plugin.toml": sourceToml(['os = ["windows"]']) }), "dice-roller 0.1.0 native");
 });
 
+await test("the back-fill adds `systems` to the records its own survey limits, and changes nothing else of them", async () => {
+  const { survey, writeSystems, withSystems } = await import("../../tools/source-systems.mjs");
+  const release = { kind: "github_release", repo: REPO, tag: "v0.1.0", commit: FIXTURE_SHA };
+  const root = registryWith({ sha256: "a".repeat(64), extra: { release, artifacts: { noarch: { sha256: "a".repeat(64), size: 1 } }, low_tools: [], permissions: {} } });
+  const file = path.join(root, "plugins", "dice-roller", "versions", "0.1.0.json");
+  fs.writeFileSync(file, `${fs.readFileSync(file, "utf8")}\n`);
+  const before = fs.readFileSync(file, "utf8");
+  const repo = sourceRepo({ "plugin.toml": sourceToml(['os = ["windows"]']) });
+  const ask = () => survey({ root, fetchImpl: async (url, init) => (url === `${API}/repos/${REPO}`
+    ? new Response(JSON.stringify({ id: 7, full_name: REPO, owner: { id: 8 } })) : repo(url, init)) });
+  assertEqual(writeSystems(root, await ask()).join(), "Systems-Named: dice-roller@0.1.0 windows");
+  const after = fs.readFileSync(file, "utf8");
+  assertEqual(after.replace('  "systems": [\n    "windows"\n  ],\n', ""), before, "more than the member changed");
+  assert(after.indexOf('"low_tools"') < after.indexOf('"systems"') && after.indexOf('"systems"') < after.indexOf('"permissions"'), "not where derive.mjs writes it");
+  // Again: the record names its systems, so there is nothing left to write.
+  assertEqual(writeSystems(root, await ask()).join(), "");
+  assertEqual(fs.readFileSync(file, "utf8"), after);
+  // A record in another form would change by more than the member.
+  for (const [what, text] of [["compact", JSON.stringify(JSON.parse(before))], ["named already", after]]) {
+    let threw = null;
+    try { withSystems(text, ["linux"]); } catch (e) { threw = e.message; }
+    assert(threw !== null, `${what}: rewritten`);
+  }
+});
+
+await test("the survey tool takes no plugin, version or list from its caller", async () => {
+  const { execFileSync } = await import("node:child_process");
+  for (const args of [["--write", "dice-roller"], ["--write", "--systems", "windows"], ["--write", "--from", "x.json"]]) {
+    let stderr = "";
+    try {
+      execFileSync(process.execPath, [path.join(REPO_ROOT, "tools", "source-systems.mjs"), ...args], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+    } catch (e) { stderr = e.stderr; }
+    assert(stderr.includes("unknown argument"), `${args.join(" ")}: ${stderr}`);
+  }
+});
+
 // ── result ──────────────────────────────────────────────────────────────────
 
 console.log();

@@ -5,6 +5,8 @@
 //   node tools/source-systems.mjs --gh          read it with the login `gh` holds
 //   node tools/source-systems.mjs --json        the same rows as JSON
 //
+//   node tools/source-systems.mjs --write       also set `systems` in those records
+//
 // A release published before the bot read an author's source has no `systems`,
 // so a plugin that says `os = ["windows"]` in its source and was packed as one
 // `noarch` bundle is still offered everywhere. This asks today's rule of the
@@ -12,19 +14,27 @@
 // bot/lib/probe.mjs `systemsFromSource`, the two functions the publishing path
 // calls) and prints the records it would change.
 //
-// **It writes nothing, and there is no flag that makes it.** A record whose
-// version `signed` already lists cannot gain the member: its catalogue entry
-// would move from `noarch` to the named systems, and TRUST-51 puts the served
-// record back at every signer run and pages an operator for each
-// (tools/lib/served-restore.mjs). Changing that rule is a contract decision.
+// **`--write` adds that one member and can do nothing else.** It reads every
+// source itself, in the same run, and takes no plugin, version or list from
+// its caller: there is no argument to hand one in. A record that names systems
+// already is left alone, and one whose text would change by more than the
+// member is refused. TRUST-51 takes such a record in place of the served one
+// because it offers the same file on fewer systems (tools/lib/signed-shape.mjs
+// `mayServeInPlace`).
 //
-// Exit 0 with the answer, 2 when it could not be asked.
+// It prints a `Systems-Named:` line for every record it wrote. The commit that
+// carries them carries those lines, or detector A11 pages for each record.
+//
+// Exit 0 with the answer, 2 when it could not be asked. A source that could not
+// be read leaves its record as it is and is named on stderr; run it again.
 
 import { execFile } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 
 import { fetchRepositoryIds, sourceManifests } from "../bot/lib/github.mjs";
 import { findProbe, systemsFromSource } from "../bot/lib/probe.mjs";
+import { systemsTrailer } from "./lib/platform.mjs";
 import { compareSemver } from "./lib/semver.mjs";
 import { REPO_ROOT, loadSources } from "./lib/sources.mjs";
 import { readWithheld, withheldVersions } from "./lib/withheld.mjs";
@@ -42,9 +52,9 @@ export function newestListed(plugins, root) {
 }
 
 /**
- * One row per newest release: `limit` (it would name `systems`), `none` (the
- * source sets no limit), `unread` (with why), or `native` (not one `noarch`
- * bundle, so its source is never read).
+ * One row per newest release: `limit` (it would name `systems`), `named` (it
+ * names some already), `none` (the source sets no limit), `unread` (with why),
+ * or `native` (not one `noarch` bundle, so its source is never read).
  */
 export async function survey({ root = REPO_ROOT, fetchImpl = fetch } = {}) {
   const rows = [];
@@ -52,6 +62,10 @@ export async function survey({ root = REPO_ROOT, fetchImpl = fetch } = {}) {
     const row = { id: doc.id, version: doc.version, repo: doc.release?.repo ?? null, commit: doc.release?.commit ?? null };
     if (Object.keys(doc.artifacts ?? {}).join() !== "noarch") {
       rows.push({ ...row, verdict: "native" });
+      continue;
+    }
+    if (doc.systems !== undefined) {
+      rows.push({ ...row, verdict: "named" });
       continue;
     }
     const ids = await fetchRepositoryIds(row.repo, { fetchImpl });
@@ -63,6 +77,37 @@ export async function survey({ root = REPO_ROOT, fetchImpl = fetch } = {}) {
     else rows.push({ ...row, verdict: systems ? "limit" : "none", ...(systems ? { systems } : {}) });
   }
   return rows;
+}
+
+/**
+ * One record's text with `systems` added where bot/lib/derive.mjs writes it,
+ * before `permissions`. Throws rather than return a text that differs from the
+ * committed one by anything else, so a record another hand formatted is left
+ * for that hand.
+ */
+export function withSystems(text, systems) {
+  const doc = JSON.parse(text);
+  if (doc.systems !== undefined) throw new Error("it names its systems already");
+  const spelt = (o) => `${JSON.stringify(o, null, 2)}\n`;
+  if (spelt(doc) !== text) throw new Error("it is not in the form the bot writes, so more than `systems` would change");
+  const members = Object.entries(doc);
+  const at = members.findIndex(([k]) => k === "permissions");
+  members.splice(at < 0 ? members.length : at, 0, ["systems", systems]);
+  return spelt(Object.fromEntries(members));
+}
+
+/** Set `systems` in every `limit` row's record: all the texts are made before the first is written. */
+export function writeSystems(root, rows) {
+  const edits = rows.filter((r) => r.verdict === "limit").map((r) => {
+    const file = path.join(root, "plugins", r.id, "versions", `${r.version}.json`);
+    try {
+      return { file, text: withSystems(fs.readFileSync(file, "utf8"), r.systems), line: systemsTrailer(r.id, r.version, r.systems) };
+    } catch (e) {
+      throw new Error(`plugins/${r.id}/versions/${r.version}.json: ${e.message}; nothing was written`);
+    }
+  });
+  for (const e of edits) fs.writeFileSync(e.file, e.text);
+  return edits.map((e) => e.line);
 }
 
 /** `fetch`, answered by `gh api`, so a local run needs no token in its environment. */
@@ -83,17 +128,22 @@ export function ghFetch(url) {
 }
 
 async function main(argv) {
-  const unknown = argv.filter((a) => a !== "--gh" && a !== "--json");
+  const unknown = argv.filter((a) => !["--gh", "--json", "--write"].includes(a));
   if (unknown.length) throw new Error(`unknown argument: ${unknown[0]}`);
   if (!findProbe()) throw new Error("the manifest probe is not built (bot/manifest-probe/README.md), so no source could be read");
   const rows = await survey(argv.includes("--gh") ? { fetchImpl: ghFetch } : {});
+  if (argv.includes("--write")) {
+    for (const line of writeSystems(REPO_ROOT, rows)) console.log(line);
+    for (const r of rows.filter((x) => x.verdict === "unread")) console.error(`unread  ${r.id} ${r.version}: ${r.why}`);
+    return;
+  }
   if (argv.includes("--json")) {
     console.log(JSON.stringify(rows, null, 2));
     return;
   }
   const of = (verdict) => rows.filter((r) => r.verdict === verdict);
   console.log(`${rows.length} listed plugin(s): ${of("limit").length} would name systems, ${of("none").length} set no limit, ` +
-    `${of("native").length} are built per system, ${of("unread").length} could not be read. Nothing was written.`);
+    `${of("named").length} name some already, ${of("native").length} are built per system, ${of("unread").length} could not be read. Nothing was written.`);
   for (const r of of("limit")) console.log(`  limit   plugins/${r.id}/versions/${r.version}.json  systems: ${r.systems.join(", ")}`);
   for (const r of of("unread")) console.log(`  unread  plugins/${r.id}/versions/${r.version}.json  ${r.why}`);
 }
