@@ -107,6 +107,9 @@ struct ManifestFacts {
     /// signed review mark is `reviewed`, so a review has to cover exactly this
     /// list; the bot records it on the version record for that reason.
     low_tools: Vec<String>,
+    /// `[plugin] languages`: the languages the author says its interface speaks, two-letter
+    /// codes, sorted and unique. Empty when the author said nothing readable.
+    languages: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -374,6 +377,7 @@ fn probe(request: &Request) -> Response {
             .unwrap_or_default(),
         has_config_schema: manifest.config.is_some(),
         low_tools: manifest.tool_danger().low.into_iter().collect(),
+        languages: declared_languages(&request.plugin_toml),
     };
 
     Response {
@@ -383,6 +387,24 @@ fn probe(request: &Request) -> Response {
         manifest: Some(facts),
         known_capabilities: CAPABILITY_NAMES,
     }
+}
+
+/// `[plugin] languages`, read here because the crate at the pin does not know the key.
+///
+/// It is what a card tells a person before installing, so a list with one entry that is no
+/// language code says nothing at all: half a list would claim a language is missing. Never a
+/// refusal: `astra-plugin check` is where the author hears about it.
+fn declared_languages(plugin_toml: &str) -> Vec<String> {
+    let Ok(top) = plugin_toml.parse::<toml::Table>() else { return Vec::new() };
+    let Some(list) = top.get("plugin").and_then(|p| p.get("languages")).and_then(|l| l.as_array())
+    else {
+        return Vec::new();
+    };
+    let code = |v: &toml::Value| {
+        v.as_str().filter(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_lowercase())).map(String::from)
+    };
+    let read: Option<std::collections::BTreeSet<String>> = list.iter().map(code).collect();
+    read.filter(|r| r.len() <= 32).unwrap_or_default().into_iter().collect()
 }
 
 /// `kind` and `requires`, reserved and failing closed (contract 3.14.0).
@@ -2165,6 +2187,20 @@ id = "sink-panel"
     /// then run without asking, so the list the bot records must be exactly the
     /// list Astra reads. The probe holds no copy of the rule: this test pins the
     /// wire (sorted, unique, only `"low"`) and the crate's own tests pin the rule.
+    #[test]
+    fn the_authors_languages_are_read_whole_or_not_at_all() {
+        let read = |line: &str| {
+            let toml = GOOD.replace("license = \"MIT\"\n", &format!("license = \"MIT\"\n{line}\n"));
+            let r = probe(&req(&toml));
+            assert!(r.ok, "{line}: {:?}", codes(&r));
+            r.manifest.expect("facts").languages
+        };
+        assert_eq!(read(r#"languages = ["ru", "en", "ru"]"#), ["en", "ru"]);
+        for nothing in ["", "languages = []", r#"languages = "ru""#, r#"languages = ["ru", "English"]"#, r#"languages = ["ru", 7]"#] {
+            assert!(read(nothing).is_empty(), "{nothing}");
+        }
+    }
+
     #[test]
     fn low_tools_are_read_by_astras_rule() {
         let low = |extra: &str| -> Vec<String> {
