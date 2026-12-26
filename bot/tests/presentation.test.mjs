@@ -447,6 +447,16 @@ await test("a delisting survives the next release, and the author cannot lift it
   assertEqual(ordinary.plugin.unlisted, undefined, "an ordinary listing was marked");
 });
 
+await test("runtimes beside the command are not a need, and the author's languages are carried", () => {
+  // Music Astra: `command = "python"`, `runtimes = ["python", "node"]`, where Node.js serves one feature.
+  const record = (extra) => deriveListing({ ...baseInput, facts: { ...baseInput.facts, ...extra } }).version;
+  const it = record({ entry_command: "python", entry_runtimes: ["python", "node"], languages: ["en", "ru"] });
+  assertEqual(it.starts_with, "python");
+  assertEqual(JSON.stringify(it.languages), '["en","ru"]');
+  const own = record({ entry_command: "./bin/dice_roller", entry_runtimes: ["node"], languages: [] });
+  for (const k of ["starts_with", "languages"]) assert(!Object.hasOwn(own, k), `${k} on a release that says nothing of it`);
+});
+
 await test("the author's own homepage beats the curator's", () => {
   const derived = deriveListing({
     ...baseInput,

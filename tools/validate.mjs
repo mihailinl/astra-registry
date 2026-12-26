@@ -521,6 +521,9 @@ function checkVersionDoc(plugin, version, ctx) {
       report.error(where, "systems is not sorted", "bot/lib/derive.mjs writes it sorted; a hand edit did not.");
     }
   }
+  if (Array.isArray(doc.languages) && [...doc.languages].map(String).sort().join("\u0000") !== doc.languages.map(String).join("\u0000")) {
+    report.error(where, "languages is not sorted", "bot/lib/derive.mjs writes it sorted; a hand edit did not.");
+  }
   // The permission words, which are the version record's display strings: the
   // consent sheet shows them before the user has agreed to anything.
   for (const [field, value] of displayStrings(doc)) {

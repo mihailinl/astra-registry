@@ -358,6 +358,12 @@ test("BOT-116: a record the signer would not serve as written is refused before 
   const ask = (sourceCommit) => refusal(() => heldAsServed({ root, sourceCommit, rows: ROWS, head }));
   applyRows(root, ROWS);
   assert.equal(await ask(commit("systems alone")), "none");
+  const node = [{ id: "dice-roller", version: "1.0.0", starts_with: "node" }];
+  applyRows(root, node);
+  const named = commit("the program");
+  assert.equal(await refusal(() => heldAsServed({ root, sourceCommit: named, rows: node, head })), "none");
+  assert.equal(await refusal(() => heldAsServed({ root, sourceCommit: named, rows: [{ ...node[0], starts_with: "python" }], head })),
+    "Refused: dice-roller 1.0.0: the signer would name node, not python");
   // The mark and the systems at once: TRUST-51 puts the served record back.
   release({ review: "reviewed" });
   applyRows(root, ROWS);

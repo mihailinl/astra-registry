@@ -128,7 +128,7 @@ export {
  *   - `icon` and `readme_file` (contract 6.28.0): the content-addressed pair
  *     beside the unchanged inline `icon_url` and `readme`.
  */
-export const WITHHELD_ON_GAIN = Object.freeze(["owner_id", "icon", "readme_file"]);
+export const WITHHELD_ON_GAIN = Object.freeze(["owner_id", "icon", "readme_file", "starts_with", "languages"]);
 
 /**
  * A member's introduction at an equal serial: `candidate` with each of

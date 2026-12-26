@@ -220,6 +220,18 @@
           },
           "uniqueItems": true
         },
+        "starts_with": {
+          "enum": ["bun", "deno", "node", "python"],
+          "description": "The program the newest listed release needs on the computer to start (schema/version-v1.json `starts_with`). Absent: it brings its own, or its record is older than the member."
+        },
+        "languages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z]{2}$" },
+          "description": "The languages the author of the newest listed release says its interface speaks (schema/version-v1.json `languages`). Absent: the author did not say."
+        },
         "categories": {
           "type": "array",
           "items": {

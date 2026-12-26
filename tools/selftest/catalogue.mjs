@@ -588,6 +588,35 @@ export async function run() {
     assertEqual(errorsMatching((await validateTree(dir)).report, "beside no `noarch` artifact").length, 1, "systems beside a native artifact is accepted");
   });
 
+  await test("the entry names what the newest listed version starts with and speaks, and a signed release record does not move a byte", async () => {
+    const dir = path.join(tmp, "tells");
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.cpSync(path.join(REPO_ROOT, "tests/fixtures/id-collision/plugins/dice-roller"),
+      path.join(dir, "plugins", "dice-roller"), { recursive: true });
+    const versions = path.join(dir, "plugins", "dice-roller", "versions");
+    const base = JSON.parse(fs.readFileSync(path.join(versions, "1.0.0.json"), "utf8"));
+    const write = (version, extra) => fs.writeFileSync(path.join(versions, `${version}.json`), stableStringify({ ...base, version, ...extra }));
+    const entry = () => buildIndex({ root: dir, serial: 1 }).signed.plugins.find((p) => p.id === "dice-roller");
+    const before = entry();
+    assert(!Object.hasOwn(before, "starts_with") && !Object.hasOwn(before, "languages"), "a silent record says something");
+    write("1.0.0", { starts_with: "node", languages: ["en", "ru"] });
+    const after = entry();
+    assertEqual(after.starts_with, "node");
+    assertEqual(JSON.stringify(after.languages), '["en","ru"]');
+    assertEqual(stableStringify(after.releases), stableStringify(before.releases), "a release record moved (TRUST-51)");
+    const errs = validateSchema(JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "schema/index-v1.json"), "utf8")), buildIndex({ root: dir, serial: 1 }));
+    assertEqual(errs.map((e) => `${e.path} ${e.message}`).join(), "");
+    write("1.1.0", {});
+    assert(!Object.hasOwn(entry(), "starts_with"), "an older version speaks for the newest one");
+    write("1.1.0", { yanked: true });
+    assertEqual(entry().starts_with, "node", "a withdrawn version still speaks");
+    fs.rmSync(path.join(versions, "1.1.0.json"));
+    for (const [odd, field] of [[{ starts_with: "powershell" }, "starts_with"], [{ languages: [] }, "languages"], [{ languages: ["English"] }, "languages"], [{ languages: ["ru", "en"] }, "languages is not sorted"]]) {
+      write("1.0.0", odd);
+      assert(errorsMatching((await validateTree(dir)).report, field).length > 0, `the validator accepts ${JSON.stringify(odd)}`);
+    }
+  });
+
   // ID-77 (contract 6.34.0): Astra installs an update without asking only
   // when the entry's `owner_id` equals the repository owner's numeric id it
   // recorded at install. So the member is the identity record's
