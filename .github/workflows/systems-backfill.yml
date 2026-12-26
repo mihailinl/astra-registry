@@ -1,11 +1,12 @@
-# BOT-116: the author's systems, for releases published before the bot read an
-# author's source.
+# BOT-116: the author's systems, and the program a plugin is started with, for
+# releases published before the bot recorded them.
 #
 # A plugin whose source says `os = ["windows"]` and whose bundle was packed as
 # `noarch` is offered on every system. The publishing path has written `systems`
 # into each new version record since contract 7.13.0; this run adds the member
-# to the newest record of the plugins listed before that, and changes no other
-# member of any record. tools/source-systems.mjs has the rules.
+# to the newest record of the plugins listed before that, and `starts_with` (what
+# a person needs on the computer: Node.js, Python) beside it, and changes no
+# other member of any record. tools/source-systems.mjs has the rules.
 #
 # ── running it ─────────────────────────────────────────────────────────────
 #
@@ -26,7 +27,7 @@
 #
 # `read` opens files strangers wrote and compiles the manifest probe, so it can
 # write nothing. `write` can push to main, so it reads nothing a stranger wrote:
-# what crosses is plugin id, version and system words, in a grammar
+# what crosses is plugin id, version, system words and a program's name, in a grammar
 # (`parseRows`) that has no room for anything else, and every row is asked of
 # the tree again. A row that lied could take a listed plugin off a system and do
 # nothing more.
@@ -125,12 +126,12 @@ jobs:
           count=$(wc -l < "$RUNNER_TEMP/named.txt")
           echo "count=$count" >> "$GITHUB_OUTPUT"
           if [ "$count" = 0 ]; then
-            echo "ok    every listed release names its author's systems already, or its source sets no limit"
+            echo "ok    no listed release has anything to add"
             exit 0
           fi
           cat "$RUNNER_TEMP/named.txt"
           {
-            printf 'registry: the systems their authors named, on %s listed release(s) (BOT-116)\n\n' "$count"
+            printf 'registry: the systems and programs their authors named, on %s listed release(s) (BOT-116)\n\n' "$count"
             printf 'Run: %s\n' "$RUN_URL"
             cat "$RUNNER_TEMP/named.txt"
           } > "$RUNNER_TEMP/message.txt"

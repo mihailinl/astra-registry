@@ -1285,6 +1285,7 @@ test("A11 clause 6: a committed record's systems change only by the back-fill, w
   const ALARM = ["A11_SYSTEMS_CHANGED"];
   assert.deepEqual(run(null, ["windows"], line("windows")), [], "the back-fill");
   assert.deepEqual(run(["linux", "windows"], ["linux"], line("linux")), [], "a smaller list");
+  assert.deepEqual(run(null, ["windows"], line("windows"), { starts_with: "node" }), [], "the program beside them");
   assert.deepEqual(run(null, ["windows"], "a hand edit"), ALARM, "no line");
   assert.deepEqual(run(null, ["windows"], line("linux")), ALARM, "a line naming another list");
   assert.deepEqual(run(["windows"], null, line("windows")), ALARM, "the member removed");

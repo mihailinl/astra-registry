@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// The author's systems, for releases published before the bot read an author's
-// source (contract BOT-116).
+// The author's systems, and the program a plugin is started with, for releases
+// published before the bot recorded them (contract BOT-116).
 //
 // Such a release has no `systems`, so a plugin that says `os = ["windows"]` in
-// its source and was packed as one `noarch` bundle is still offered everywhere.
+// its source and was packed as one `noarch` bundle is still offered everywhere;
+// and no `starts_with`, so nobody is told before installing that it needs Node.js.
 //
 //   node tools/source-systems.mjs [--gh] [--json]           print what would change
 //   node tools/source-systems.mjs [--gh] --rows-out <file>  the same answer as rows for --apply
-//   node tools/source-systems.mjs --apply <file>            set `systems` in the records the rows name
+//   node tools/source-systems.mjs --apply <file>            set the members the rows name in their records
 //   node tools/source-systems.mjs --level                   does `signed` carry everything under plugins/?
 //   node tools/source-systems.mjs --served <file>           would the signer serve those records as written?
 //
@@ -22,14 +23,15 @@
 //     `systemsFromSource`, the two functions the publishing path calls. It opens
 //     files strangers wrote, so its job can write nothing. It takes no plugin,
 //     version or list: there is no argument to hand one in.
-//   * **Writing** (the last three) sees rows of plugin id, version and system
-//     words, and nothing an author wrote. `--apply` runs no probe, asks no
+//   * **Writing** (the last three) sees rows of plugin id, version, system words
+//     and one of four program names, and nothing an author wrote. `--apply` runs no probe, asks no
 //     network, checks every row again against the tree, and writes all the
-//     records or none. It adds that one member and can do nothing else: a record
+//     records or none. It adds those two members and can do nothing else: a record
 //     whose text would change by more is refused.
 //
-// `--apply` prints a `Systems-Named:` line for every record it wrote. The commit
-// that carries them carries those lines, or detector A11 pages for each record.
+// `--apply` prints one line for every record it wrote: `Systems-Named:` where it
+// named systems, else `Starts-With:`. The commit carries those lines, or
+// detector A11 pages for each record whose systems moved.
 // TRUST-51 takes such a record in place of the served one because it offers the
 // same file on fewer systems (tools/lib/signed-shape.mjs `mayServeInPlace`), and
 // `--served` asks that of the commit, before it is pushed.
@@ -42,6 +44,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { STARTS_WITH } from "../bot/lib/bundle.mjs";
 import { fetchRepositoryIds, sourceManifests } from "../bot/lib/github.mjs";
 import { findProbe, systemsFromSource } from "../bot/lib/probe.mjs";
 import { compiledRootKeys } from "../bot/lib/roots.mjs";
@@ -75,29 +78,32 @@ export function newestListed(plugins, root) {
 const isOneNoarch = (doc) => Object.keys(doc.artifacts ?? {}).join() === "noarch";
 
 /**
- * One row per newest release: `limit` (it would name `systems`), `named` (it
- * names some already), `none` (the source sets no limit), `unread` (with why),
- * or `native` (not one `noarch` bundle, so its source is never read).
+ * One row per newest release: `adds` (with the `systems` and the `starts_with`
+ * its record lacks), `none` (nothing to add) or `unread` (with why). Systems are
+ * asked of one `noarch` bundle alone: any other says its own.
  */
 export async function survey({ root = REPO_ROOT, fetchImpl = fetch } = {}) {
   const rows = [];
   for (const { doc } of newestListed(loadSources(root).plugins, root)) {
     const row = { id: doc.id, version: doc.version, repo: doc.release?.repo ?? null, commit: doc.release?.commit ?? null };
-    if (!isOneNoarch(doc)) {
-      rows.push({ ...row, verdict: "native" });
-      continue;
-    }
-    if (doc.systems !== undefined) {
-      rows.push({ ...row, verdict: "named" });
+    const limits = isOneNoarch(doc) && doc.systems === undefined;
+    if (!limits && doc.starts_with !== undefined) {
+      rows.push({ ...row, verdict: "none" });
       continue;
     }
     const ids = await fetchRepositoryIds(row.repo, { fetchImpl });
     const source = ids.status === "found"
       ? await sourceManifests({ repositoryId: ids.id, commit: row.commit, pluginId: doc.id, fetchImpl })
       : { texts: [], reason: `the repository: ${ids.reason}` };
-    const { systems, why } = await systemsFromSource({ texts: source.texts, pluginId: doc.id });
-    if (why) rows.push({ ...row, verdict: "unread", why: source.reason ?? why });
-    else rows.push({ ...row, verdict: systems ? "limit" : "none", ...(systems ? { systems } : {}) });
+    const { systems, program, why } = await systemsFromSource({ texts: source.texts, pluginId: doc.id });
+    const adds = {
+      ...(limits && systems ? { systems } : {}),
+      ...(doc.starts_with === undefined && program ? { starts_with: program } : {}),
+    };
+    // `program` is undefined only where no source was read at all.
+    if (Object.keys(adds).length) rows.push({ ...row, verdict: "adds", ...adds });
+    else if (why && (limits || program === undefined)) rows.push({ ...row, verdict: "unread", why: source.reason ?? why });
+    else rows.push({ ...row, verdict: "none" });
   }
   return rows;
 }
@@ -125,9 +131,14 @@ export function ghFetch(url) {
 export const ROWS_MAX = 500;
 export const ROWS_MAX_BYTES = 64 * 1024;
 
+/** What a row may add to its record, beside its id and version. */
+const ADDED = ["starts_with", "systems"];
+const addedBy = (row) => Object.fromEntries(ADDED.filter((k) => Object.hasOwn(row, k)).map((k) => [k, row[k]]));
+
 /**
- * The rows of one file: a JSON list of `{id, version, systems}`, one a plugin.
- * Whatever is not exactly that refuses the whole file.
+ * The rows of one file: a JSON list of `{id, version}` with `systems`,
+ * `starts_with` or both, one a plugin. Whatever is not exactly that refuses the
+ * whole file.
  */
 export function parseRows(text) {
   if (Buffer.byteLength(text, "utf8") > ROWS_MAX_BYTES) throw new Refused(`the rows are over ${ROWS_MAX_BYTES} bytes`);
@@ -138,11 +149,15 @@ export function parseRows(text) {
   const seen = new Set();
   for (const [i, row] of rows.entries()) {
     const bad = (why) => { throw new Refused(`row ${i + 1} (${rowName(row)}): ${why}`); };
-    if (row === null || typeof row !== "object" || Object.keys(row).sort().join() !== "id,systems,version") bad("its members are not id, version and systems");
+    if (row === null || typeof row !== "object" || !ADDED.some((k) => Object.hasOwn(row, k)) ||
+      Object.keys(row).sort().join() !== ["id", ...Object.keys(addedBy(row)), "version"].join()) {
+      bad("its members are not id, version and systems, starts_with or both");
+    }
     if (typeof row.id !== "string" || invalidId(row.id)) bad("its id is no plugin id");
     if (!parseSemver(row.version)) bad("its version is no version");
     const systems = limitingSystems(row.systems);
-    if (!systems || systems.join() !== row.systems.join()) bad("its systems are not a sorted list of linux, macos and windows that leaves one out");
+    if (Object.hasOwn(row, "starts_with") && !STARTS_WITH.includes(row.starts_with)) bad(`its starts_with is none of ${STARTS_WITH.join(", ")}`);
+    if (Object.hasOwn(row, "systems") && (!systems || systems.join() !== row.systems.join())) bad("its systems are not a sorted list of linux, macos and windows that leaves one out");
     if (seen.has(row.id)) bad("its plugin has a row already");
     seen.add(row.id);
   }
@@ -158,9 +173,9 @@ const readRows = (file) => {
   return parseRows(fs.readFileSync(file, "utf8"));
 };
 
-/** A survey's `limit` rows as that file, held to its own reader. */
+/** A survey's `adds` rows as that file, held to its own reader. */
 export function rowsText(surveyed) {
-  const text = `${JSON.stringify(surveyed.filter((r) => r.verdict === "limit").map(({ id, version, systems }) => ({ id, version, systems })), null, 2)}\n`;
+  const text = `${JSON.stringify(surveyed.filter((r) => r.verdict === "adds").map((r) => ({ id: r.id, version: r.version, ...addedBy(r) })), null, 2)}\n`;
   parseRows(text);
   return text;
 }
@@ -168,24 +183,31 @@ export function rowsText(surveyed) {
 // ── writing ─────────────────────────────────────────────────────────────────
 
 /**
- * One record's text with `systems` added where bot/lib/derive.mjs writes it,
- * before `permissions`. Throws rather than return a text that differs from the
- * committed one by anything else, so a record another hand formatted is left
- * for that hand.
+ * One record's text with a row's members added where bot/lib/derive.mjs writes
+ * them. Throws rather than return a text that differs from the committed one by
+ * anything else, so a record another hand formatted is left for that hand.
  */
-export function withSystems(text, systems) {
+export function withAdded(text, row) {
   const doc = JSON.parse(text);
-  if (doc.systems !== undefined) throw new Refused("it names its systems already");
   const spelt = (o) => `${JSON.stringify(o, null, 2)}\n`;
-  if (spelt(doc) !== text) throw new Refused("it is not in the form the bot writes, so more than `systems` would change");
+  if (spelt(doc) !== text) throw new Refused("it is not in the form the bot writes, so more than the row's members would change");
   const members = Object.entries(doc);
-  const at = members.findIndex(([k]) => k === "permissions");
-  members.splice(at < 0 ? members.length : at, 0, ["systems", systems]);
+  const order = ["systems", "starts_with", "languages", "permissions"];
+  for (const [name, value] of Object.entries(addedBy(row))) {
+    if (doc[name] !== undefined) throw new Refused(name === "systems" ? "it names its systems already" : "it names its program already");
+    const after = order.slice(order.indexOf(name) + 1);
+    const at = members.findIndex(([k]) => after.includes(k));
+    members.splice(at < 0 ? members.length : at, 0, [name, value]);
+  }
   return spelt(Object.fromEntries(members));
 }
 
+/** One line a record, which the workflow counts records by. */
+const lineOf = ({ id, version, systems, starts_with: program }) =>
+  (systems ? systemsTrailer(id, version, systems) : `Starts-With: ${id}@${version} ${program}`);
+
 /**
- * Set `systems` in the record of every row, having asked each row of the tree
+ * Set its members in the record of every row, having asked each row of the tree
  * again, and return the commit's lines. Every text is made before the first is
  * written, so a refusal writes nothing.
  */
@@ -196,10 +218,10 @@ export function applyRows(root, rows) {
     const record = newest.get(row.id);
     if (!record) return refuse("it is not a listed plugin");
     if (record.doc.version !== row.version) return refuse(`the newest listed release is ${record.doc.version}`);
-    if (!isOneNoarch(record.doc)) return refuse("it is not one noarch bundle");
+    if (row.systems && !isOneNoarch(record.doc)) return refuse("it is not one noarch bundle");
     const file = path.join(root, record.file);
     try {
-      return { file, text: withSystems(fs.readFileSync(file, "utf8"), row.systems), line: systemsTrailer(row.id, row.version, row.systems) };
+      return { file, text: withAdded(fs.readFileSync(file, "utf8"), row), line: lineOf(row) };
     } catch (e) {
       return refuse(e.message);
     }
@@ -235,8 +257,8 @@ export function unsignedPaths({ root, sourceCommit, head = signedHead(root) }) {
 
 /**
  * Refuses unless the catalogue the signer's prepare job would build at
- * `sourceCommit` passes its gates and offers every row on the row's systems and
- * no other. TRUST-51 puts a served record back where a new one may not stand in
+ * `sourceCommit` passes its gates, offers every row on the row's systems and no
+ * other, and names the row's program. TRUST-51 puts a served record back where a new one may not stand in
  * its place, without failing, so the answer is read from the catalogue.
  */
 export async function heldAsServed({ root, sourceCommit, rows, head = signedHead(root) }) {
@@ -244,7 +266,12 @@ export async function heldAsServed({ root, sourceCommit, rows, head = signedHead
   if (!gate.ok) throw new Refused(`the signer would not sign this catalogue: ${inertLine(gate.failures.join("; "))}`);
   const entries = new Map(gate.candidate.signed.plugins.map((p) => [p.id, p]));
   for (const row of rows) {
-    const release = entries.get(row.id)?.releases.find((r) => r.version === row.version);
+    const entry = entries.get(row.id);
+    if (row.starts_with && entry?.starts_with !== row.starts_with) {
+      throw new Refused(`${rowName(row)}: the signer would name ${entry?.starts_with ?? "no program"}, not ${row.starts_with}`);
+    }
+    if (!row.systems) continue;
+    const release = entry?.releases.find((r) => r.version === row.version);
     const want = Object.keys(offeredArtifacts({ artifacts: { noarch: {} }, systems: row.systems })).sort().join(", ");
     const got = Object.keys(release?.artifacts ?? {}).sort().join(", ");
     if (got !== want) throw new Refused(`${rowName(row)}: the signer would offer it on ${got || "nothing"}, not on ${want} (TRUST-51)`);
@@ -278,14 +305,14 @@ async function readSources({ mode, file, gh }) {
     return;
   }
   const of = (verdict) => rows.filter((r) => r.verdict === verdict);
-  console.log(`${rows.length} listed plugin(s): ${of("limit").length} would name systems, ${of("none").length} set no limit, ` +
-    `${of("named").length} name some already, ${of("native").length} are built per system, ${of("unread").length} could not be read. No record was written.`);
-  for (const r of of("limit")) console.log(`  limit   ${r.id} ${r.version}  ${r.systems.join(", ")}`);
+  console.log(`${rows.length} listed plugin(s): ${of("adds").length} would name more (${of("adds").filter((r) => r.systems).length} systems, ` +
+    `${of("adds").filter((r) => r.starts_with).length} a program), ${of("none").length} have nothing to add, ${of("unread").length} could not be read. No record was written.`);
+  for (const r of of("adds")) console.log(`  adds    ${r.id} ${r.version}  ${[r.systems?.join(", "), r.starts_with].filter(Boolean).join("; ")}`);
   // `why` can hold a path out of the author's repository.
   for (const r of of("unread")) console.log(`  unread  ${r.id} ${r.version}  ${inertLine(r.why)}`);
   if (mode !== "rows-out") return;
   // Rows are what a green run with nothing to do hands on too, so an outage must not look like one.
-  if (of("unread").length && !of("limit").length && !of("none").length) throw new Error("no source could be read");
+  if (of("unread").length && !of("adds").length && !of("none").length) throw new Error("no source could be read");
   fs.writeFileSync(file, rowsText(rows));
 }
 

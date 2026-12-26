@@ -3662,6 +3662,16 @@ await test("B1 — the service path's check lists and decides the union of every
   assert(d.reasons.some((x) => x.code === "R_DOM_ACCESS_HOLD"), "not held by R_DOM_ACCESS_HOLD");
 });
 
+// ── what a person is told before installing: the program and the languages ────
+await test("a bare runtime command is recorded, and a bundled program is not", async () => {
+  const { startsWith } = await import("../lib/bundle.mjs");
+  assertEqual(["node", "python", "python3", "deno", "bun"].map(startsWith).join(), "node,python,python,deno,bun");
+  for (const own of ["./bin/dice_roller", "./dist/runtime/node.exe", "bin/node", "powershell"]) assertEqual(startsWith(own), null, own);
+  const native = await run({ assets: [conformingAsset({ os: "linux" })], root: registryWith({}) });
+  assertEqual(errorCodes(native).length, 0, JSON.stringify(errorCodes(native)));
+  for (const k of ["starts_with", "languages"]) assert(!Object.hasOwn(native.derived.version, k), `${k} on a release that says nothing of it`);
+});
+
 // ── the tools `[tools.danger]` declares Low reach the version record ──────────
 //
 // Astra #377 runs a Low tool of a `reviewed` release without asking, so the
@@ -4022,8 +4032,8 @@ section("the systems the author's source names, for a bundle packed for every sy
 const NOARCH = conformingAsset({ os: "any" });
 const FIXTURE_SHA = "c".repeat(40);
 /** A source `plugin.toml`: `platform` is the `[platform]` table's own lines, or null for no table. */
-const sourceToml = (platform, { id = "dice-roller", version = "0.2.0" } = {}) => [
-  "[plugin]", `id = "${id}"`, 'name = "Dice Roller"', `version = "${version}"`, "", "[entry]", 'command = "python"', "",
+const sourceToml = (platform, { id = "dice-roller", version = "0.2.0", command = "./start" } = {}) => [
+  "[plugin]", `id = "${id}"`, 'name = "Dice Roller"', `version = "${version}"`, "", "[entry]", `command = "${command}"`, "",
   ...(platform === null ? [] : ["[platform]", ...platform, ""]),
 ].join("\n");
 /** GitHub's file and tree reads at one commit, from a map of path -> text or status; every URL asked is kept. */
@@ -4199,10 +4209,10 @@ await test("the survey of listed releases asks the publishing path's question, o
       ? new Response(JSON.stringify({ id: 7, full_name: REPO, owner: { id: 8 } })) : repo(url, init)) });
     return rows.map((r) => `${r.id} ${r.version} ${r.verdict} ${r.systems ?? r.why ?? ""}`.trim()).join();
   };
-  assertEqual(await asked(listed, { "plugin.toml": sourceToml(['os = ["windows"]']) }), "dice-roller 0.1.0 limit windows");
+  assertEqual(await asked(listed, { "plugin.toml": sourceToml(['os = ["windows"]']) }), "dice-roller 0.1.0 adds windows");
   assertEqual(await asked(listed, { "plugin.toml": sourceToml(["os = []"]) }), "dice-roller 0.1.0 none");
   assertEqual(await asked(listed, {}), "dice-roller 0.1.0 unread plugin.toml: HTTP 404");
-  assertEqual(await asked(registryWith({ sha256: "a".repeat(64) }), { "plugin.toml": sourceToml(['os = ["windows"]']) }), "dice-roller 0.1.0 native");
+  assertEqual(await asked(registryWith({ sha256: "a".repeat(64) }), { "plugin.toml": sourceToml(['os = ["windows"]']) }), "dice-roller 0.1.0 unread null is not a commit");
 });
 
 const noarchRelease = (extra = {}) => ({
@@ -4243,6 +4253,29 @@ await test("the back-fill's rows are what its own survey limits, and applying th
   assertEqual(fs.readFileSync(file, "utf8"), after);
 });
 
+await test("the back-fill tells what a listed release is started with, built per system or not, and moves nothing else", async () => {
+  const { survey, rowsText, parseRows, applyRows, withAdded } = await import("../../tools/source-systems.mjs");
+  const node = (platform) => sourceToml(platform, { command: "node" });
+  const run = async (extra, toml) => {
+    const { root, file } = backfillTree(extra);
+    const repo = sourceRepo({ "plugin.toml": toml });
+    const rows = rowsText(await survey({ root, fetchImpl: async (url, init) => (url === `${API}/repos/${REPO}`
+      ? new Response(JSON.stringify({ id: 7, full_name: REPO, owner: { id: 8 } })) : repo(url, init)) }));
+    const before = fs.readFileSync(file, "utf8");
+    const lines = applyRows(root, parseRows(rows));
+    return { rows: JSON.parse(rows), lines, before, after: fs.readFileSync(file, "utf8") };
+  };
+  const native = await run({ artifacts: { "linux-x64": { sha256: "a".repeat(64), size: 1 } } }, node(['os = ["windows"]']));
+  assertEqual(JSON.stringify(native.rows), '[{"id":"dice-roller","version":"0.1.0","starts_with":"node"}]');
+  assertEqual(native.lines.join(), "Starts-With: dice-roller@0.1.0 node");
+  assertEqual(native.after.replace('  "starts_with": "node",\n', ""), native.before, "more than the member changed");
+  const both = await run({}, node(['os = ["windows"]']));
+  assertEqual(both.lines.join(), "Systems-Named: dice-roller@0.1.0 windows", "one line a record");
+  assertEqual(both.after.replace('  "systems": [\n    "windows"\n  ],\n  "starts_with": "node",\n', ""), both.before);
+  assertEqual((await run({ systems: ["linux"], starts_with: "node" }, node([]))).rows.length, 0, "a record that names both was read again");
+  assertEqual(refusedWith(() => withAdded(both.after, { starts_with: "python" })), "Refused: it names its program already");
+});
+
 await test("a file of rows is taken whole or not at all, and the refusal names the row", async () => {
   const { parseRows, ROWS_MAX, ROWS_MAX_BYTES } = await import("../../tools/source-systems.mjs");
   const good = { id: "dice-roller", version: "0.1.0", systems: ["linux", "windows"] };
@@ -4261,6 +4294,8 @@ await test("a file of rows is taken whole or not at all, and the refusal names t
     ["a path for an id", [{ ...good, id: "../../x" }], "row 1 (../../x 0.1.0): its id"],
     ["a path for a version", [{ ...good, version: "../0.1.0" }], "row 1 (dice-roller ../0.1.0): its version"],
     ["another word", [{ ...good, systems: ["haiku"] }], "its systems"],
+    ["another program", [{ ...good, starts_with: "powershell" }], "its starts_with"],
+    ["null for the program", [{ id: good.id, version: good.version, starts_with: null }], "its starts_with"],
     ["no system", [{ ...good, systems: [] }], "its systems"],
     ["null for systems", [{ ...good, systems: null }], "its systems"],
     ["every system", [{ ...good, systems: ["linux", "macos", "windows"] }], "its systems"],

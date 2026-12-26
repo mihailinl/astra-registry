@@ -21,6 +21,7 @@
 import { unsafeDisplayText } from "../../tools/lib/ids.mjs";
 import { reservedPrefixViolation, stagingListingId } from "../../tools/lib/reserved.mjs";
 import { README_NAME, checkIcon, pickIcon, rewriteReadme } from "./assets.mjs";
+import { startsWith } from "./bundle.mjs";
 import { deriveLocaleText, isLanguageExempt } from "./locales.mjs";
 
 /**
@@ -395,6 +396,13 @@ export function deriveListing(input) {
   // (schema/version-v1.json `systems`). Left out when there is no limit: an
   // absent member is what every record before it says, so none moves a byte.
   if (systems && artifacts.noarch) version.systems = [...systems];
+  // Two things a person wants to know BEFORE installing: the program the plugin
+  // is started with, and the languages its author says it speaks. Absent means
+  // "needs none" for the first only together with a record this new, and "the
+  // author did not say" for the second, so a client says nothing about either.
+  const program = startsWith(facts.entry_command);
+  if (program) version.starts_with = program;
+  if (facts.languages?.length) version.languages = [...facts.languages];
   // `permissions` is written ALWAYS, and `{}` is a value rather than a reason
   // to omit the key. The line above may test a length; this one may not.
   //

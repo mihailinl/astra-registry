@@ -655,6 +655,11 @@ export function buildCatalogue({ root = REPO_ROOT, serial, floorReadsReadmeFile 
       ...(p.author?.url !== undefined ? { author_url: p.author.url } : {}),
       license: p.license,
       capabilities: latest.capabilities ?? [],
+      // From the version RECORD, not from `latest`: the release records below are
+      // immutable once signed (TRUST-51), so these two stand on the entry alone
+      // and an older release can still get them by the back-fill.
+      ...(releases[0].starts_with !== undefined ? { starts_with: releases[0].starts_with } : {}),
+      ...(releases[0].languages !== undefined ? { languages: [...releases[0].languages] } : {}),
       ...(p.categories !== undefined ? { categories: [...p.categories].sort() } : {}),
       ...(p.keywords !== undefined ? { keywords: [...p.keywords].sort() } : {}),
       ...(p.homepage !== undefined ? { homepage: p.homepage } : {}),

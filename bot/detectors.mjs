@@ -1059,6 +1059,8 @@ const systemsOf = (read) => (read.doc && Object.hasOwn(read.doc, "systems")
 function backfillNarrowed(message, id, version, before, after) {
   const { systems: was, ...restBefore } = before.doc;
   const { systems: now, ...restAfter } = after.doc;
+  // The same run adds `starts_with` to a record that lacks it.
+  if (!Object.hasOwn(restBefore, "starts_with")) delete restAfter.starts_with;
   const narrower = Array.isArray(now) && limitingSystems(now) !== null &&
     (was === undefined || (Array.isArray(was) && now.length < was.length && now.every((s) => was.includes(s))));
   return narrower && JSON.stringify(restBefore) === JSON.stringify(restAfter) &&

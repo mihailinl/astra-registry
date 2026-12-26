@@ -1185,6 +1185,11 @@ and the last step says why; run it again once that has passed. The usual one is
 `main holds N change(s) under plugins/ that no signed catalogue carries`: the
 signer is behind and catches up on its own.
 
+The same run adds `starts_with` (`node`, `python`, `deno` or `bun`) where the
+author's `entry.command` is that program, so the catalogue can say before the
+install what the computer needs. `languages` it cannot add: no author wrote
+them down before the member existed.
+
 To take `systems` off a record again, the author publishes a new release whose
 `plugin.toml` names the system. An edit by hand is what detector A11 pages for,
 and TRUST-51 serves the old record regardless.

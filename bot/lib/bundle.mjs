@@ -21,6 +21,19 @@ const SHELLS = new Set([
   "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe",
 ]);
 const DECLARED_RUNTIMES = new Set(["python", "python3", "node", "deno", "bun"]);
+
+/** What {@link startsWith} answers, and the only words a record's `starts_with` holds. */
+export const STARTS_WITH = ["bun", "deno", "node", "python"];
+
+/**
+ * The program a person needs on the computer before this plugin starts (`node`, `python`, …), or
+ * null when the bundle brings its own. `[entry] command` alone answers it: that is what Astra
+ * runs. `[entry] runtimes` does not, since an author also names there what one feature uses.
+ */
+export function startsWith(entryCommand) {
+  if (!DECLARED_RUNTIMES.has(entryCommand)) return null;
+  return entryCommand === "python3" ? "python" : entryCommand;
+}
 // Read while they still exist; never authoritative. PRODUCTION_PLAN §5.2
 // retires them, and §3.10 deletes them one release later.
 const LEGACY_ENTRIES = new Set(["SIGNATURE", "PUBKEY"]);
