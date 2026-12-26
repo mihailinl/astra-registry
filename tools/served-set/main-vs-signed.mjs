@@ -326,16 +326,27 @@ export function serve85({
 }
 
 /**
+ * When main's copy of the list's sources last changed, or null.
+ *
+ * `--first-parent`: date the commit that made the change reachable from main,
+ * not the branch commit that wrote it. The header says why.
+ */
+function listChangedAt({ root, sha }) {
+  const log = gitMaybe(["log", "-1", "--first-parent", "--format=%cI", sha, "--", LIST_PATHSPEC], { root });
+  return log.ok && log.out.trim() ? log.out.trim() : null;
+}
+
+/**
  * The withdrawal list this checkout's `main` implies: what either signer would
  * sign for it. `host-vs-signed` asks the same question of the same function.
  *
- * @returns {{generated: {serial: number, revocations: object[]}|null, buildError: string|null}}
+ * @returns {{generated: {serial: number, revocations: object[], changedAt: string|null}|null, buildError: string|null}}
  */
 export function mainsList({ root, sha }) {
   const serial = serialsAt({ root, sha }).revocations;
   try {
     const doc = buildRevocations({ root, serial });
-    return { generated: { serial: doc.signed.serial, revocations: doc.signed.revocations }, buildError: null };
+    return { generated: { serial: doc.signed.serial, revocations: doc.signed.revocations, changedAt: listChangedAt({ root, sha }) }, buildError: null };
   } catch (e) {
     return { generated: null, buildError: String(e?.message ?? e) };
   }
@@ -357,10 +368,7 @@ export function mainsList({ root, sha }) {
 export function gather({ root, remote = "origin" }) {
   const mainSha = gitText(["rev-parse", "HEAD"], { root });
   const treeClock = gitText(["log", "-1", "--format=%cI", mainSha], { root });
-  // `--first-parent`: date the commit that made the change reachable from
-  // main, not the branch commit that wrote it. The header says why.
-  const listLog = gitMaybe(["log", "-1", "--first-parent", "--format=%cI", mainSha, "--", LIST_PATHSPEC], { root });
-  const listClock = listLog.ok && listLog.out.trim() ? listLog.out.trim() : null;
+  const listClock = listChangedAt({ root, sha: mainSha });
   // The commits the serial clock chooses from: every first-parent commit that
   // changed main's copy of the list's pathspec, oldest first, each with the
   // serial the signer would have signed it at. `serve85` takes the oldest whose

@@ -26,7 +26,8 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fixtureEnv } from "../lib/git-env.mjs";
 
-import { REVOCATIONS_SCHEMA, TRUST_SCHEMA, signEnvelope } from "../../bot/lib/sign.mjs";
+import { INDEX_SCHEMA, REVOCATIONS_SCHEMA, TRUST_SCHEMA, signEnvelope } from "../../bot/lib/sign.mjs";
+import { signIndex } from "../../bot/sign-index.mjs";
 import { stableStringify } from "../lib/canonical.mjs";
 import { loadTestRoot } from "../testkeys/regenerate.mjs";
 import { signRevocations } from "../sign-revocations.mjs";
@@ -37,10 +38,13 @@ import { GRACE_MINUTES, emit, finding, minutesSince, verdict } from "../served-s
 import { gather, serve85, sourceOf } from "../served-set/main-vs-signed.mjs";
 import { serve39 } from "../served-set/served-vs-signed.mjs";
 import {
-  AGE_OVER_MAX_AGE_IS_FATAL, CATALOGUE_HOSTS, EXTRA_PATHS, EXTRA_PATHS_FLOOR, HOST, HOST_BASE, RU_HOST,
-  SERVED_JSON_PATH, STATS_PATH, WITNESS_FORWARD_SKEW_MS, WITNESS_GRACE_MINUTES, WITNESS_REREAD_MS,
-  armedWitnessVerdict, artifactNameFrom, extraPathVerdict, fetchHost, fetchHosts, fetchWitness, hostAgeVerdict,
-  hostAgeVerdicts, isArmedGateRefusal, otherSignersList, probeExtraPaths, probePaths, serve39Host, serve39Hosts,
+  CATALOGUE_HOSTS, HOST, HOST_BASE, RU_HOST, SERVED_JSON_PATH, WITNESS_FORWARD_SKEW_MS, WITNESS_GRACE_MINUTES,
+  WITNESS_REREAD_MS, fetchWitness, isArmedGateRefusal,
+} from "../served-set/catalogue-host.mjs";
+import {
+  AGE_OVER_MAX_AGE_IS_FATAL, EXTRA_PATHS, EXTRA_PATHS_FLOOR, HOST_MAY_BE_AHEAD, STATS_PATH, armedWitnessVerdict,
+  artifactNameFrom, extraPathVerdict, fetchHost, fetchHosts, hostAgeVerdict, hostAgeVerdicts, otherSignersList, probeExtraPaths,
+  probePaths, serve39Host, serve39Hosts,
 } from "../served-set/host-vs-signed.mjs";
 // PROVENANCE_WINDOW_DAYS is deliberately NOT imported. Both fixtures that used
 // to compute an age from it could not see it move (2026-09-22: 7 → 1, nothing
@@ -798,6 +802,44 @@ export async function run() {
     assertEqual(same.status, "green", `a host serving signed's four documents byte for byte paged: ${codesOf(same)}`);
   });
 
+  await test("a host ahead of `signed` by a catalogue that main explains is, once the switch is on, the mirror's delay for an hour, and nothing else is", () => {
+    // ROLL-65 (h). `signed`'s head is a day old, so its own 30 minutes are long over.
+    const at = (serial, minutesOld, signer = signerFor(), plugins = []) =>
+      signIndex({ signed: { schema: INDEX_SCHEMA, serial, plugins } }, { signer, issuedAt: new Date(Date.parse(HEAD_CLOCK) - minutesOld * 60000) });
+    const head = headFrom({ index: at(7, 1440), revocations: hostHead().documents.revocations });
+    const judge = (doc, { served = {}, ...over } = {}) => codesOf(serve39Host({
+      head, headClock: minutesAgo(HEAD_CLOCK, -1440), now: HEAD_CLOCK, mayBeAhead: true, mainIndexSerialNow: 8,
+      served: servedFrom(head, { index: { ok: true, url: "u", status: 200, body: stableStringify(doc), error: null }, ...served }), ...over,
+    }));
+    const stranger = { key_id: KEY_A, privateKey: generateKeyPairSync("ed25519").privateKey };
+    const DRIFT = "SERVE_39_HOST_DRIFT";
+    for (const [what, doc, want] of [
+      ["a higher serial, 59 minutes old", at(8, 59), ""],
+      ["a higher serial, 61 minutes old", at(8, 61), DRIFT],
+      ["the same serial, signed again", at(7, 5), ""],
+      ["the same serial, issued earlier", at(7, 2000), DRIFT],
+      ["the same serial, signed again with other content", at(7, 5, signerFor(), [{ id: "dice-roller" }]), DRIFT],
+      ["a serial main has not reached", at(9, 5), DRIFT],
+      ["a lower serial, however fresh", at(6, 5), DRIFT],
+      ["a higher serial nobody trusted signed", at(8, 5, stranger), DRIFT],
+      ["a higher serial from two hours ahead", at(8, -120), DRIFT],
+    ]) assertEqual(judge(doc), want, what);
+    // The signature is asked of the trust.json the host itself serves; without one there is nothing to ask.
+    assert(judge(at(8, 5), { served: { trust: { ok: false, url: "u", status: 503, body: null, error: "HTTP 503" } } }).includes(DRIFT), "a host with no trust.json was believed");
+    assertEqual(judge(at(8, 5), { mainIndexSerialNow: null }), DRIFT, "main could not be read, and a higher serial was believed");
+    // Until step S5 the hosts copy what sign.yml signed, so nothing is ahead:
+    // the default is off, for one host and through the call the check makes.
+    assertEqual(HOST_MAY_BE_AHEAD, false, "turned on by the change that schedules the mirror, not before");
+    for (const doc of [at(8, 5), at(7, 5)]) {
+      assertEqual(judge(doc, { mayBeAhead: undefined }), DRIFT, "a host with a newer catalogue was excused before step S5");
+    }
+    const all = (o) => codesOf(serve39Hosts({
+      hosts: [HOST], head, headClock: minutesAgo(HEAD_CLOCK, -1440), now: HEAD_CLOCK, mainIndexSerialNow: 8,
+      servedByHost: { [HOST]: servedFrom(head, { index: { ok: true, url: "u", status: 200, body: stableStringify(at(8, 5)), error: null } }) }, ...o,
+    }));
+    assertEqual(`${all({})} ${all({ mayBeAhead: true })}`, `${DRIFT} `, "the switch does not reach a host through serve39Hosts");
+  });
+
   // ── SERVE-30's «Two signers»: the service signs the list with its own key ───
   {
     const other = generateKeyPairSync("ed25519");
@@ -856,6 +898,14 @@ export async function run() {
       assertEqual(codesOf(judge(newer, { mainSerialNow: 8 })), "", "main moved while the run read, and the host paged for it");
       assertEqual(codesOf(judge(newer, { mainSerialNow: 7 })), "SERVE_39_HOST_DRIFT", "a serial main never reached was put down to a race");
       assertEqual(codesOf(judge(newer, { mainSerialNow: null })), "SERVE_39_HOST_DRIFT", "an unreadable main was taken as a race");
+      // Two advisories minutes apart: signed 7, the host 8, main 9.
+      const third = { ...list({ serial: 9, revocations: [...next.revocations, entry("d")] }), changedAt: minutesAgo(later, 10) };
+      assertEqual(codesOf(judge(newer, { main: third, now: minutesAgo(later, 39) })), "", "the service had 29 minutes for the second advisory, and paged");
+      assertEqual(codesOf(judge(newer, { main: third, now: minutesAgo(later, 41) })), "SERVE_39_HOST_DRIFT", "the service stayed on the first advisory");
+      assertEqual(codesOf(judge(newer, { main: { ...third, changedAt: null }, now: minutesAgo(later, 39) })), "SERVE_39_HOST_DRIFT", "an undated main gave grace");
+      // A run whose checkout is older than signed's head: both have left serial 6.
+      const left = list({ serial: 6, revocations: [entry("a-one")] });
+      assertEqual(codesOf(judge(signList(otherSigner, { at: later, over: left }), { main: left })), "SERVE_39_HOST_DRIFT", "main's list below signed's serial was taken");
       assertEqual(codesOf(judge(signList(otherSigner, { at: later }), { main: null })), "", "a main that does not build is SERVE-85's subject: signed's own list still answers");
     });
 
@@ -880,13 +930,17 @@ export async function run() {
         ["issued in a bare year", raw({ issued_at: "2026" }), "not a time"],
         ["a member named twice", text.replace('"serial": 7', '"serial": 7, "serial": 7'), "names a member twice"],
         ["a number nothing canonicalises", '{"signatures":[],"signed":{"serial":1.5}}', "could not be verified"],
-        ["the registry's own key, other bytes", signList(signerFor(), { at }), "other than the one that signed"],
+        ["the registry's own key, other bytes", signList(signerFor(), { at }), "other than those that signed"],
+        ["a body too deep to walk", `{"signatures":[],"signed":${"[".repeat(6000)}${"]".repeat(6000)}}`, "could not be verified"],
       ];
       for (const [what, doc, why] of cases) {
         const v = judge(doc, { now });
         assertEqual(codesOf(v), "SERVE_39_HOST_DRIFT", `${what} was accepted`);
         assert(v.findings[0].message.includes(why), `${what}: the finding does not say why: ${v.findings[0].message}`);
       }
+      // A planned rotation: signed's copy carries both registry keys, and an old copy under the second is still an old copy.
+      const rotating = headFrom({ trust: two, revocations: signRevocations(list(), { signers: [signerFor(), otherSigner], issuedAt: new Date(HEAD_CLOCK), ttlDays: 7 }) });
+      assertEqual(codesOf(judge(good, { h: rotating, now })), "SERVE_39_HOST_DRIFT", "a copy under the registry's second key passed for the service's");
     });
 
     await test("every other list the host could serve is still a split view, and says why", () => {
@@ -1772,6 +1826,30 @@ export async function run() {
       assertEqual(codesOf(v), "SERVE_90_SOURCE_COMMIT_UNREACHABLE", `a Source-Commit that is ${what} was accepted`);
       assert(v.findings[0].message.includes("no 40-hex `Source-Commit`"), `${what}: refused for another reason: ${v.findings[0].message}`);
     }
+  });
+
+  await test("a mirror run may write `signed`, on its own two events, with the same receipt, and may name an older commit", () => {
+    // Contract ROLL-65. The mirror names the newest commit of main its list
+    // covers, which can be older than the run's checkout, so the rule "the run
+    // could have read it" is the signer's alone; every other proof is asked of
+    // the mirror as of the signer.
+    const sha = "1".repeat(40);
+    const mirrorRun = (o = {}) => signerRun({ path: ".github/workflows/mirror-signed.yml", artifacts: [receiptName(sha)], ...o });
+    const ask = (run, facts = {}) => codesOf(provenance({
+      commits: [commitOf({ sha, source: "c".repeat(40) })], repo: REPO, runs: new Map([["77", run]]), now: NOW,
+      reachableFromMain: () => true, descendsFrom: () => false, ...facts,
+    }));
+    assertEqual(ask(mirrorRun()), "", "a commit the mirror made was refused");
+    assertEqual(ask(mirrorRun({ event: "workflow_dispatch" })), "", "a dispatched mirror run was refused");
+    assertEqual(ask(mirrorRun({ event: "push" })), "SERVE_90_RUN_NOT_A_SIGNER_RUN", "the mirror does not run on a push, and one was accepted");
+    assertEqual(ask(mirrorRun({ head_branch: "side" })), "SERVE_90_RUN_NOT_A_SIGNER_RUN", "a mirror run off main was accepted");
+    assertEqual(ask(mirrorRun({ artifacts: [] })), "SERVE_90_NO_RECEIPT", "a mirror run without the receipt was accepted");
+    assertEqual(ask(mirrorRun(), { reachableFromMain: () => false }), "SERVE_90_SOURCE_COMMIT_UNREACHABLE",
+      "a mirrored set computed from a commit off main was accepted");
+    assertEqual(ask(mirrorRun({ path: ".github/workflows/mirror-signed.yml.yml" })), "SERVE_90_RUN_NOT_A_SIGNER_RUN", "a third workflow was accepted");
+    // The signer is still held to what its run could have read.
+    assertEqual(ask(signerRun({ artifacts: [receiptName(sha)] })), "SERVE_90_SOURCE_COMMIT_NOT_DESCENDANT",
+      "the signer's Source-Commit is no longer held to its run");
   });
 
   await test("the head is checked however old it is, and older commits fall out of the 7-day window", () => {
