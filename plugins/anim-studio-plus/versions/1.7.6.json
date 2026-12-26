@@ -1,0 +1,34 @@
+{
+  "$comment": "Derived from MioHoshiyama67/anim-studio-plus@v1.7.6. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "anim-studio-plus",
+  "version": "1.7.6",
+  "published_at": "2026-12-26T17:33:40Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "MioHoshiyama67/anim-studio-plus",
+    "tag": "v1.7.6",
+    "commit": "f4dff9a48c10ccb540136c9a1c173f75d7feb862"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/MioHoshiyama67/anim-studio-plus/releases/download/v1.7.6/anim-studio-plus-1.7.6-noarch.astraplugin",
+      "filename": "anim-studio-plus-1.7.6-noarch.astraplugin",
+      "sha256": "683fcf02bc2164676b70afdc2edf44eaa8ce29f70cde0f2a18e69c0382a316a7",
+      "size": 771223
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "triggers",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "fire_trigger": {
+      "reason": "Plays the avatar's animation states and speaks the phrases through the Astra commands that the Animation Controller tab creates for you."
+    }
+  }
+}

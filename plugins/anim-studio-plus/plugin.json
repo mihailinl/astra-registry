@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from MioHoshiyama67/anim-studio-plus@v1.7.6 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "anim-studio-plus",
+  "name": "Контроллер Animation",
+  "summary": "The best replacement for “Anim Studio” is - Control the avatar’s animations and Astra’s behavior. The plugin makes it possible to configure at what point and under what conditions a specific…",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "MioHoshiyama67/anim-studio-plus"
+  },
+  "added_at": "2026-12-26",
+  "description": "The best replacement for “Anim Studio” is - Control the avatar’s animations and Astra’s behavior. The plugin makes it possible to configure at what point and under what conditions a specific animation will be triggered. You can manually assign both built-in and custom animations to different avatar states and behavior scenarios. - is a desirable addition to the “Библиотека Animation” plugin.",
+  "author": {
+    "name": "Mio"
+  },
+  "icon": "icon.png",
+  "readme": "README.md",
+  "i18n": {
+    "ru": {
+      "name": "Контроллер Animation",
+      "summary": "Лучшая замена \"Anim Studio\" - Управляйте анимациями аватара, поведением Астры. Плагин дает возможность настроить, в какой момент и при каких условиях будет запускаться конкретная анимация. Вы можете…"
+    }
+  }
+}
