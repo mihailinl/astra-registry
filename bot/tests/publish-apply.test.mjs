@@ -1105,7 +1105,7 @@ const escape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 const KEEPALIVE_FILE = `${JSON.stringify({ $comment: "the keepalive", month: "2000-01", at: "2000-01-01T00:00:00+00:00", by: "hand", run: null }, null, 2)}\n`;
 
 /**
- * The five, each with the steps that commit and push, a base, the path its
+ * The six, each with the steps that commit and push, a base, the path its
  * link case leaves a link at, the directory its empty case carries, and what
  * the job before the steps leaves on the runner.
  */
@@ -1156,6 +1156,24 @@ const WRITERS = {
       if (bad) link(e.work, this.link, "../baseline.json");
       else write(e.work, this.link, '{"kind":"migration"}\n');
       write(e.work, "baseline-commit.txt", "baseline: MIG-20\n");
+    },
+  },
+  backfill: {
+    name: "the systems back-fill",
+    workflow: "systems-backfill.yml",
+    // Between the two stands the signer's question of a whole registry, which
+    // bot/tests/signed-versions.test.mjs asks.
+    steps: ["One commit, holding the records and the index alone", "Pushed onto the main it was made from, and read back"],
+    base: { "plugins/alpha/versions/1.0.0.json": '{"id":"alpha"}\n', "registry/v1/index.json": "{}\n", "publishers/pub.json": '{"login":"pub"}\n' },
+    link: "plugins/alpha/versions/1.0.0.json",
+    // Outside plugins/: git writes that tree afresh for the record, without the empty directory.
+    ghost: "publishers/ghost",
+    prepare(e, { bad }) {
+      if (bad) link(e.work, this.link, "../../../README.md");
+      else write(e.work, this.link, '{"id":"alpha","systems":["windows"]}\n');
+      write(e.work, "registry/v1/index.json", '{"signed":{}}\n');
+      fs.writeFileSync(path.join(e.temp, "named.txt"), "Systems-Named: alpha@1.0.0 windows\n");
+      fs.writeFileSync(path.join(e.temp, "message.txt"), "registry: the systems\n\nSystems-Named: alpha@1.0.0 windows\n");
     },
   },
   keepalive: {
@@ -1255,6 +1273,33 @@ test("baseline's own commit, holding a link or an empty directory, is refused be
   judgeWriter(WRITERS.baseline);
 });
 
+test("the systems back-fill's own commit, holding a link or an empty directory, is refused before the push", () => {
+  judgeWriter(WRITERS.backfill);
+});
+
+test("the systems back-fill pushes its records and index, and nothing when another path moved, a record is unnamed, or main did", () => {
+  const w = WRITERS.backfill;
+  const go = (more = () => {}) => {
+    const e = writerEstate(w);
+    w.prepare(e, { bad: false });
+    more(e);
+    const r = runWriter(w, e);
+    return { ...r, pushed: git(e.bare, "rev-parse", "main") === git(e.work, "rev-parse", "HEAD") && r.status === 0, e };
+  };
+  const good = go();
+  assert.equal(`${good.status} ${good.pushed}`, "0 true", good.out);
+  assert.equal(git(good.e.bare, "diff", "--name-only", "main^", "main"), "plugins/alpha/versions/1.0.0.json\nregistry/v1/index.json");
+  for (const [what, more, why] of [
+    ["another path", (e) => write(e.work, "plugins/alpha/plugin.json", "{}\n"), /beside them: plugins\/alpha\/plugin\.json/],
+    ["a record no line names", (e) => write(e.work, "plugins/beta/versions/1.0.0.json", "{}\n"), /2 record\(s\) for 1 named/],
+    ["main moved", (e) => git(e.work, "push", "--quiet", "origin", `${git(e.work, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "moved")}:refs/heads/main`), /main moved while this ran/],
+  ]) {
+    const r = go(more);
+    assert.equal(`${r.status} ${r.pushed}`, "1 false", `${what}: ${r.out}`);
+    assert.match(r.out, why, what);
+  }
+});
+
 test("keepalive's own commit, holding a link or an empty directory, is refused before the push", () => {
   judgeWriter(WRITERS.keepalive);
 });
@@ -1298,7 +1343,7 @@ test("keepalive asks the rule again of the commit a rebase made, before the push
   assert.notEqual(git(m.bare, "rev-parse", "main"), movedToo);
 });
 
-// The census, so that a sixth writer cannot arrive without the line: every
+// The census, so that another writer cannot arrive without the line: every
 // uncommented workflow line that runs `git push` has the rule on HEAD before
 // it, in its job, after the last line that makes or moves a commit. It reads
 // lines and not shells, so it is the floor under the cases above and not a
@@ -1328,9 +1373,9 @@ test("every workflow line that pushes has the tree rule on HEAD before it, after
       }
     });
   }
-  // The floor, counted 2026-10-03: baseline, keepalive, operator,
-  // plugins-moderation and publisher-recheck, one push line each.
-  assert.ok(pushes.length >= 5, `found ${pushes.length} workflow line(s) that push, and there were 5 on 2026-10-03: ${pushes.join(", ")}`);
+  // The floor, counted 2026-12-26: baseline, keepalive, operator,
+  // plugins-moderation, publisher-recheck and systems-backfill, one push line each.
+  assert.ok(pushes.length >= 6, `found ${pushes.length} workflow line(s) that push, and there were 6 on 2026-12-26: ${pushes.join(", ")}`);
   assert.deepEqual(problems, [], "a workflow pushes a commit the tree rule has not been asked about");
 });
 
@@ -1339,7 +1384,7 @@ test("every workflow line that pushes has the tree rule on HEAD before it, after
 // The plugins service fails closed on a tree object over 8 MiB (its serial
 // reader) and on a listing's subtree over 400,000 entries (its mirror), and
 // one commit past either freezes its reading of every later commit. The rule
-// refuses 1 MiB and 2,000 entries before anything is pushed. The five writers
+// refuses 1 MiB and 2,000 entries before anything is pushed. The writers
 // above all run the same line, which the census holds them to, so the line is
 // asked here over commits made with `git mktree`, at each bound and one past
 // it; and the writer that commits under `plugins/<id>/` is run whole over a

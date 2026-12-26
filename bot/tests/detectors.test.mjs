@@ -1269,6 +1269,32 @@ test("A11 clause 4: a committed record's low_tools never changes, disappears or 
   assert.ok(!detect({ root: beside }).findings.some((f) => f.code === "A11_LOW_TOOLS_CHANGED"));
 });
 
+test("A11 clause 6: a committed record's systems change only by the back-fill, which names each and changes nothing else", () => {
+  const line = (list) => `registry: name the systems\n\nSystems-Named: alpha@1.1.0 ${list}`;
+  const file = "plugins/alpha/versions/1.1.0.json";
+  const run = (from, to, message, more = {}) => {
+    const dir = estate();
+    landReview(dir);
+    version_(dir, "alpha", "1.1.0", { version: { review: "unreviewed", ...(from ? { systems: from } : {}) } });
+    commit(dir, "registry: publish alpha 1.1.0", "2026-02-01T01:00:00Z");
+    const { systems: _was, ...doc } = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
+    write(dir, file, { ...doc, ...(to ? { systems: to } : {}), ...more });
+    commit(dir, message, "2026-02-01T02:00:00Z");
+    return a11(detect({ root: dir }));
+  };
+  const ALARM = ["A11_SYSTEMS_CHANGED"];
+  assert.deepEqual(run(null, ["windows"], line("windows")), [], "the back-fill");
+  assert.deepEqual(run(["linux", "windows"], ["linux"], line("linux")), [], "a smaller list");
+  assert.deepEqual(run(null, ["windows"], "a hand edit"), ALARM, "no line");
+  assert.deepEqual(run(null, ["windows"], line("linux")), ALARM, "a line naming another list");
+  assert.deepEqual(run(["windows"], null, line("windows")), ALARM, "the member removed");
+  assert.deepEqual(run(["windows"], ["linux", "windows"], line("linux, windows")), ALARM, "a system added");
+  assert.deepEqual(run(["windows"], ["linux"], line("linux")), ALARM, "another system");
+  assert.deepEqual(run(null, ["windows"], line("windows"), { yanked: true }), ALARM, "another member moved beside it");
+  // Another cut of a release nobody was served yet is a publication, and says its own systems.
+  assert.deepEqual(run(["windows"], null, "registry: publish", { artifacts: { noarch: { sha256: "d".repeat(64) } } }), []);
+});
+
 test("A11 clause 5: a record declaring Low tools turns reviewed only with an entry recording exactly them", () => {
   for (const [what, logged, alarms] of [
     ["the entry records them", { "1.1.0": ["roll", "wipe"] }, false],

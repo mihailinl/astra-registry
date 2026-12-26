@@ -77,7 +77,7 @@ on:
   # a renamed workflow that still commits would otherwise wait an hour for the
   # cron with nothing red anywhere.
   workflow_run:
-    workflows: ["Ingest", "Plugins ingest", "Plugins moderation", "Operator"]
+    workflows: ["Ingest", "Plugins ingest", "Plugins moderation", "Operator", "Systems back-fill"]
     types: [completed]
 
   # Hourly, for the reason D4 gives: the documents expire whether or not

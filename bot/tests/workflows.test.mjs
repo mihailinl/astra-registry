@@ -443,7 +443,7 @@ test("every workflow step that gates on tools/validate.mjs passes the same flags
 // Watched red: the line restored in operator.yml's rules step.
 test("no job that pushes to main runs tools/selftest.mjs; build-index.yml's registry-selftest does", () => {
   const offenders = [];
-  for (const name of ["operator.yml", "plugins-moderation.yml", "plugins-ingest.yml"]) {
+  for (const name of ["operator.yml", "plugins-moderation.yml", "plugins-ingest.yml", "systems-backfill.yml"]) {
     read(name).split("\n").forEach((line, i) => {
       if (line.trim().startsWith("#")) return;
       if (/node\s+(\S*\/)?tools\/selftest\.mjs/.test(line)) offenders.push(`${name}:${i + 1}`);
@@ -1477,7 +1477,7 @@ test("the signer hears every workflow that commits, by the name in the file", ()
   // sign.yml still names `Ingest` after E: the plan drops it there too, and
   // that one-line edit to sign.yml is held for the coordinator, so a name
   // with no workflow behind it stays in the list, inert, until it lands.
-  for (const name of ["Plugins ingest", "Plugins moderation", "Operator"]) {
+  for (const name of ["Plugins ingest", "Plugins moderation", "Operator", "Systems back-fill"]) {
     assert.ok(heard.includes(name), `sign.yml's workflow_run list does not name ${JSON.stringify(name)} (D1, RC-R3-3)`);
   }
 
@@ -1523,10 +1523,13 @@ test("the signer hears every workflow that commits, by the name in the file", ()
   // (contract 0.20.0's TRUST-31; registry plan §1.2 and M-T3.5). The floor
   // raise itself is RC-R3-3's `Repo/files` line, not B-T3.10's. Both halves
   // of the sentence had been true of some task; neither was true of that one.
+  //
+  // 4 since BOT-116's `Systems back-fill`, which commits plugins/** and so a
+  // new catalogue.
   assert.ok(
-    heardCommitters.length >= 3,
+    heardCommitters.length >= 4,
     `sign.yml hears ${heardCommitters.length} of this repository's committing workflows (${heardCommitters.join(", ")}) ` +
-    `and heard 3 after cutover commit E — Plugins ingest, Plugins moderation and Operator (RC-R3-3). A committer ` +
+    `and heard 4 on 2026-12-26 — Plugins ingest, Plugins moderation, Operator and Systems back-fill. A committer ` +
     `that fell out of the list waits an hour for the signer's cron with nothing red`,
   );
   // An exception that no longer names a workflow is an exception nobody will
@@ -1644,12 +1647,13 @@ test("detectors hears every workflow that commits to main, and every name the si
   // ask about: seven committing workflows on 2026-09-22, six of them pushing
   // to main, all six heard. Five since cutover commit E deleted `ingest.yml`,
   // one of the six (registry plan B-T5.2): the repository did get smaller, by
-  // exactly that file, and the floor says so rather than going quiet.
+  // exactly that file, and the floor says so rather than going quiet. Seven
+  // with BOT-116's `Systems back-fill`.
   const heardCommitters = committerNames.filter((n) => heard.includes(n));
   assert.ok(
-    heardCommitters.length >= 5,
-    `detectors.yml hears ${heardCommitters.length} of this repository's committing workflows and heard 5 after ` +
-    `cutover commit E; this is a broken read or a dropped name, not a smaller repository`,
+    heardCommitters.length >= 7,
+    `detectors.yml hears ${heardCommitters.length} of this repository's committing workflows and heard 7 on ` +
+    `2026-12-26; this is a broken read or a dropped name, not a smaller repository`,
   );
   assert.equal(problems.join("\n"), "", "a workflow commits to main and detectors will not hear it");
 });
@@ -3731,6 +3735,59 @@ test("`build-index.yml`'s early-warning step annotates a candidate past 70% of i
   const gone = runStep(path.join(dir, "absent.json"));
   assert.equal(gone.status, 0, "a missing candidate failed the step; the gate before it is what fails the job");
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// ── systems-backfill.yml: who reads strangers, and who writes main (BOT-116) ──
+
+test("the systems back-fill: the job that reads sources can write nothing, and the job that writes sees only rows", () => {
+  const BACKFILL = "systems-backfill.yml";
+  const jobs = Object.fromEntries(allJobs().filter((j) => j.file === BACKFILL).map((j) => [j.job, j]));
+  assert.deepEqual(Object.keys(jobs), ["read", "write"]);
+  const lines = read(BACKFILL).split("\n").filter((l) => !l.trim().startsWith("#"));
+
+  // No input, no other trigger, and nothing granted above the jobs.
+  const on = lines.indexOf("on:");
+  assert.equal(lines.slice(on + 1, lines.findIndex((l, i) => i > on && /^\S/.test(l))).join("\n").trim(), "workflow_dispatch:");
+  assert.ok(lines.includes("permissions: {}"));
+
+  const granted = (job) => {
+    const body = code(job);
+    const at = body.indexOf("    permissions:");
+    const out = [];
+    for (let i = at + 1; at >= 0 && /^ {6}\S/.test(body[i]); i++) out.push(body[i].trim());
+    return out.join();
+  };
+  assert.equal(granted(jobs.read), "contents: read");
+  assert.equal(granted(jobs.write), "contents: write");
+  for (const job of Object.values(jobs)) {
+    const body = code(job).join("\n");
+    assert.equal(condition(job), "github.ref == 'refs/heads/main'", where(job));
+    assert.doesNotMatch(body, /\bsecrets\b|environment:|actions\/cache|continue-on-error|inputs\./, where(job));
+  }
+
+  // The modes: the reader's own, and the three that open no source. `write`
+  // builds no probe and names no token, so it could not read one.
+  const modes = (job) => code(job).flatMap((l) => [...l.matchAll(/tools\/source-systems\.mjs (--[a-z-]+)/g)].map((m) => m[1])).join();
+  assert.equal(modes(jobs.read), "--rows-out");
+  assert.equal(modes(jobs.write), "--apply,--level,--served");
+  assert.match(jobs.read.body.join("\n"), /persist-credentials: false/);
+  assert.doesNotMatch(code(jobs.write).join("\n"), /manifest-probe|cargo|github\.token|GITHUB_TOKEN|\bgh /);
+
+  // One file crosses, by its exact name.
+  const steps = Object.values(jobs).flatMap((j) => stepsOf(code(j))).map((s) => s.body.map((l) => l.trim()).join("\n"));
+  assert.match(steps.find((s) => s.includes("actions/upload-artifact@")), /\nname: systems-rows\npath: rows\.json\n/);
+  assert.match(steps.find((s) => s.includes("actions/download-artifact@")), /\nname: systems-rows\npath: \$\{\{ runner\.temp \}\}\/systems(\n|$)/);
+  assert.equal(steps.filter((s) => /actions\/(up|down)load-artifact@/.test(s)).length, 2);
+
+  // Every gate stands before the one push, and nothing can skip one but having no row.
+  const body = code(jobs.write).join("\n");
+  const order = ["source-systems.mjs --apply", "source-systems.mjs --level", "build-index.mjs --check", "validate.mjs --allow-staging",
+    "tree-modes.mjs HEAD", "trust31-refuse.mjs --refuse-commit HEAD", "source-systems.mjs --served", "rev-parse HEAD^", "git push origin HEAD:main"]
+    .map((s) => body.indexOf(s));
+  assert.ok(order[0] > 0 && order.every((at, i) => i === 0 || at > order[i - 1]), `the write job's gates are out of order or missing: ${order}`);
+  assert.equal(body.split("git push").length, 2, "the write job pushes more than once");
+  const conditions = stepsOf(code(jobs.write)).flatMap((s) => s.body.filter((l) => /^\s+if:/.test(l)).map((l) => l.trim()));
+  assert.deepEqual([...new Set(conditions)], ["if: steps.apply.outputs.count != '0'"]);
 });
 
 // ── passkey-pins.yml: `pull_request_target`, and the head's JSON as data only ─

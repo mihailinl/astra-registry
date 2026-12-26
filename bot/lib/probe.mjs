@@ -19,6 +19,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { SYSTEM_KEYS, limitingSystems } from "../../tools/lib/platform.mjs";
+
 const BOT_DIR = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 
 /** Where the compiled probe might be, best first. */
@@ -106,4 +108,27 @@ export async function runProbe(opts) {
   }
 
   return { findings: parsed.findings ?? [], manifest: parsed.manifest ?? null };
+}
+
+/**
+ * The systems an author's source limits a plugin to: `[platform] os` of the
+ * first text whose `[plugin] id` is the plugin's, read by the same probe the
+ * bundle is judged with.
+ *
+ * It answers and never refuses. The release was judged on its own bytes; a
+ * source nobody can read only means that no limit is known.
+ *
+ * @param {{texts: string[], pluginId: string, probe?: typeof runProbe}} opts
+ * @returns {Promise<{systems: string[]|null, why: string|null}>} `systems` is
+ *   `limitingSystems`' answer; `why` says what kept the author's list from
+ *   being understood, and is null when it was, limit or none
+ */
+export async function systemsFromSource({ texts, pluginId, probe = runProbe }) {
+  for (const pluginToml of texts) {
+    const { manifest } = await probe({ pluginToml });
+    if (manifest?.id !== pluginId) continue;
+    const known = (manifest.platform_os ?? []).every((s) => Object.hasOwn(SYSTEM_KEYS, s));
+    return { systems: limitingSystems(manifest.platform_os), why: known ? null : "its `[platform] os` names a system Astra does not run on" };
+  }
+  return { systems: null, why: `no source plugin.toml reads as ${pluginId}'s` };
 }
