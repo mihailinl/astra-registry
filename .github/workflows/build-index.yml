@@ -104,6 +104,8 @@ on:
   #   Operator            a MOD-52 revert removes `unlisted` or an advisory and
   #                       regenerates both documents (M-T3.5); its other acts
   #                       write state/** records only.
+  #   Systems back-fill   adds `systems` to version records and regenerates the
+  #                       index beside them (BOT-116).
   #
   # **Three of the five commit nothing today, and are listed anyway**, exactly
   # as `sign.yml`'s list was and for the reason its header gives: a trigger
@@ -118,7 +120,7 @@ on:
   workflow_run:
     # `Ingest` left every list here with cutover commit E (registry plan
     # B-T5.2), which deleted ingest.yml after the queue drain's last run.
-    workflows: ["Plugins ingest", "Plugins moderation", "publisher re-check", "Operator"]
+    workflows: ["Plugins ingest", "Plugins moderation", "publisher re-check", "Operator", "Systems back-fill"]
     types: [completed]
   # Hourly. THE BOT'S PUBLISH COMMIT DOES NOT TRIGGER THIS FILE by `push`:
   # `ingest.yml`'s publish job commits with the repository's own
