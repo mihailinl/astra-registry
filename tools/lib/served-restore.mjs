@@ -18,7 +18,8 @@
 // sets of bytes under one (id, version).
 //
 // WHAT IT DOES. A version's record is held whole, but for its `review` mark
-// (`mayServeInPlace`, tools/lib/signed-shape.mjs, root code): since registry
+// (`mayServeInPlace`, tools/lib/signed-shape.mjs, root code, which also lets a
+// noarch file be offered on FEWER systems than before): since registry
 // #552's review, a re-cut that kept the digests and changed the permissions,
 // the tools or a URL is a changed version too.
 //   * Where `signed`'s head lists the version, main's entry is KEPT — its later
@@ -40,7 +41,7 @@
 //     record (anyone can fast-forward `signed`; tools/signer/plan.mjs).
 
 import { assetFilesFor } from "./catalogue-assets.mjs";
-import { NEWEST_RELEASE_MEMBERS, mayServeInPlace, newestReleaseMembers, servedRecordKey } from "./signed-shape.mjs";
+import { NEWEST_RELEASE_MEMBERS, mayServeInPlace, newestReleaseMembers, servedRecordKey, widerRecords } from "./signed-shape.mjs";
 
 // The members derived from the newest release, and the one TRUST-51 predicate,
 // live in root code (tools/lib/signed-shape.mjs): root asks the same question
@@ -98,7 +99,8 @@ const pluginsOf = (doc) => (doc?.signed ?? doc)?.plugins ?? [];
  *   `restored` is `<id>@<version>` per record put back.
  *
  * The rule is `mayServeInPlace` (tools/lib/signed-shape.mjs): the whole
- * release record but its `review` mark. Where the head lists the version, the
+ * release record but its `review` mark, or the same record with its one noarch
+ * file offered on fewer systems. Where the head lists the version, the
  * head's record is the one asked first, as root asks it; only a version the
  * head does not list is held to the history.
  */
@@ -122,7 +124,9 @@ export function restoreServedBytes({ candidate, headDoc, history }) {
       const back = headRelease(p.id, r?.version);
       if (!back) {
         const was = history?.ok ? history.records?.get(`${p.id}@${r?.version}`) ?? null : null;
-        if (was && !was.has(servedRecordKey(r))) {
+        // A narrowing of any record it was signed with is that record (`widerRecords`). The history keeps no
+        // `review` mark, so here, unlike against the head, one that moved meanwhile cannot be told.
+        if (was && ![r, ...widerRecords(r)].some((x) => was.has(servedRecordKey(x)))) {
           failures.push(
             `${p.id} ${r.version} was signed with another release record than main now lists (${digestKey(artifactDigests(r))}), ` +
             `${headDoc ? "in a catalogue older than `signed`'s head, which does not list it" : "and `signed`'s head does not verify, so nothing is put back"}. ` +
