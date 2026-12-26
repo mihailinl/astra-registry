@@ -1217,6 +1217,16 @@ await test("a 502 and a dropped connection are both reads that did not happen", 
   assert(dropped.reason.includes("ECONNRESET"), dropped.reason);
 });
 
+await test("a connection that breaks off inside the body is a read that did not happen, never a throw", async () => {
+  // Thrown, it left `verifyFacts` as BOT21_VERIFY_THREW and paged an operator
+  // for a dropped connection.
+  const answer = await gh.fileAtCommit(1203676452, "a".repeat(40), "plugin.toml", {
+    fetchImpl: async () => ({ ok: true, status: 200, headers: new Headers(), text: async () => { throw new Error("terminated"); } }),
+  });
+  assertEqual(answer.status, "transient", answer.reason);
+  assert(answer.reason.includes("terminated"), answer.reason);
+});
+
 await test("an id past 2^53 comes out of the response text, not out of JSON.parse", async () => {
   // `JSON.parse` turns 9007199254740993 into …992 before any code here sees
   // it, and `String()` then makes the loss unreadable. SCOPE-5 says base-10

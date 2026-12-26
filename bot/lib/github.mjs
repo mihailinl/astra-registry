@@ -290,7 +290,15 @@ async function read(url, { fetchImpl = fetch, accept = null, maxHops = 3 } = {})
       return { status: "transient", reason: `unexpected HTTP ${res.status}`, url: current, res, redirected, location };
     }
 
-    const raw = await res.text();
+    let raw;
+    try {
+      raw = await res.text();
+    } catch (e) {
+      // The headers arrived and the body did not. Still a read that did not
+      // happen: thrown, it left `verifyFacts` as an alert that pages an
+      // operator, where a connection lost one step earlier is a wait.
+      return { status: "transient", reason: `the body broke off: ${e.message}`, url: current, res };
+    }
     if (accept && !accept.includes("json")) {
       return { status: "found", reason: `HTTP ${res.status}`, raw, url: current, res, redirected, location };
     }
