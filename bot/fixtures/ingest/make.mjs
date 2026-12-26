@@ -79,6 +79,7 @@ export function makeBundle(spec = {}) {
       "",
       "[entry]",
       `command = ${JSON.stringify(command)}`,
+      ...(spec.args ? [`args = ${JSON.stringify(spec.args)}`] : []),
       "",
       "[capabilities]",
       ...capabilities.map((c) => `${c} = true`),
@@ -109,7 +110,7 @@ export function makeBundle(spec = {}) {
     capabilities,
     permissions,
     permissions_hash: spec.permissionsHash ?? permissionsHash(permissions),
-    entry: { command, args: [] },
+    entry: { command, args: spec.args ?? [] },
     files: payload.map((f) => {
       const data = Buffer.isBuffer(f.data) ? f.data : Buffer.from(f.data, "utf8");
       return {

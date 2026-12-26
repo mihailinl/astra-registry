@@ -49,6 +49,7 @@ import { isRecheckCommand, parseIssueForm } from "../lib/issue.mjs";
 import { verifiedProblems } from "../lib/service-decide.mjs";
 import { findProbe, runProbe } from "../lib/probe.mjs";
 import { signedHistoryFrom } from "../../tools/lib/signed-versions.mjs";
+import { startFileFindings } from "../lib/bundle.mjs";
 import { makeBundle, fakeGitHub, fakeGh, fakeOwnership, FIXTURE_SIGNER_WORKFLOW, FIXTURE_REPOSITORY_ID, FIXTURE_OWNER_ID } from "../fixtures/ingest/make.mjs";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -702,6 +703,30 @@ await test("E_ASSET_URL_FOREIGN — an asset served from another repository's re
     }],
   });
   assertBlockedWith(r, "E_ASSET_URL_FOREIGN");
+});
+
+await test("the start file: every case astra-plugin is held to as well", () => {
+  const { cases } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "bot", "fixtures", "start-file.json"), "utf8"));
+  assert(cases.length >= 32, `only ${cases.length} cases`);
+  for (const c of cases) {
+    const found = startFileFindings(
+      { entry_command: c.command, entry_args: c.args, entry_cwd: c.cwd ?? "." }, c.files.map((name) => ({ name })));
+    assertEqual(found.length, c.missing === null ? 0 : 1, JSON.stringify(c));
+    if (c.missing === null) continue;
+    assertEqual(found[0].code, "E_ENTRY_NOT_IN_BUNDLE", JSON.stringify(c));
+    assert(found[0].message.includes(`starts ${JSON.stringify(c.missing)} with`), found[0].message);
+  }
+});
+
+await test("E_ENTRY_NOT_IN_BUNDLE — a Python plugin whose bundle has no code, and the same with it", async () => {
+  const python = { command: "python", args: ["-u", "main.py"] };
+  const without = await run({ assets: [conformingAsset(python)], root: registryWith({}) });
+  assertBlockedWith(without, "E_ENTRY_NOT_IN_BUNDLE");
+  const whole = await run({
+    assets: [conformingAsset({ ...python, extraFiles: [{ name: "main.py", data: "print(1)\n", mode: 0o644 }] })],
+    root: registryWith({}),
+  });
+  assert(!errorCodes(whole).includes("E_ENTRY_NOT_IN_BUNDLE"), JSON.stringify(errorCodes(whole)));
 });
 
 await test("E_ASSET_FILENAME — a stale bundle from the previous version", async () => {

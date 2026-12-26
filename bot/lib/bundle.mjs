@@ -668,6 +668,100 @@ export function inspectBundle(buf, expected, limits) {
 }
 
 /**
+ * What Python's own command line starts: the first of `-m`, `-c` and an argument that is no option.
+ *
+ * @param {string[]} args
+ * @returns {{module?: string, script?: string}}
+ */
+function pythonStart(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i].startsWith("--")) continue;
+    if (!args[i].startsWith("-")) return { script: args[i] };
+    // Short options may stand together, `-um pkg`; the first that takes a value ends them.
+    const [, flag, attached] = /^-[^mcXW]*([mcXW])?(.*)$/s.exec(args[i]);
+    if (!flag) continue;
+    const value = attached || args[++i];
+    if (flag === "m") return { module: value };
+    if (flag === "c") return {};
+  }
+  return {};
+}
+
+/**
+ * The file `[entry]` starts through an interpreter, when the bundle does not hold it: a plugin
+ * that installs everywhere and starts nowhere. `inspectBundle` asks this of `command` alone, and
+ * `command = "python"` with `args = ["main.py"]` passed it: three listed plugins contained no code,
+ * because `astra-plugin build` before 0.6.1 packed only `src/`.
+ *
+ * A plugin that starts must never be refused, so whatever this cannot read passes. `build` and
+ * `check` of `astra-plugin` ask the same rule (`start_files`); both sides are held to the same
+ * cases, `bot/fixtures/start-file.json` here and `testdata/start-file/cases.json` there.
+ *
+ * @param {{entry_command: string, entry_args?: string[], entry_cwd?: string}} facts the probe's
+ *   reading of the bundle's own `plugin.toml`, which is what Astra starts the plugin by
+ * @param {{name: string}[]} files the bundle's files
+ * @returns {{level: string, code: string, message: string}[]} one finding, or none
+ */
+export function startFileFindings(facts, files) {
+  const names = new Set(files.map((f) => f.name));
+  const args = facts.entry_args ?? [];
+  const program = facts.entry_command.split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, "");
+  const isAbsolute = (path) => /^([\\/]|.:)/s.test(path);
+  const isPython = (path) => /\.pyw?$/.test(path);
+
+  // Astra starts it in `[entry] cwd`, relative to the plugin's folder.
+  const inBundle = (file) => {
+    const parts = [];
+    for (const part of `${facts.entry_cwd || "."}/${file}`.split(/[\\/]/)) {
+      if (part === ".." && parts.length && parts.at(-1) !== "..") parts.pop();
+      else if (part !== "" && part !== ".") parts.push(part);
+    }
+    return parts.join("/");
+  };
+
+  let wanted = [];
+  if (/^(python[\d.]*|py)$/.test(program)) {
+    const { module, script } = pythonStart(args);
+    if (module) {
+      // `-m uvicorn` starts an installed package, which is no file of the bundle's. A module is the
+      // plugin's own when its first name is a module or a folder of code here, or `src`, which is no
+      // package's name.
+      const path = module.replaceAll(".", "/");
+      const first = path.split("/")[0];
+      const top = inBundle(first);
+      if (first === "src" || names.has(`${top}.py`) || [...names].some((n) => n.startsWith(`${top}/`) && isPython(n))) {
+        wanted = [inBundle(`${path}.py`), inBundle(`${path}/__main__.py`)];
+      }
+    } else if (script && isPython(script) && !isAbsolute(script)) {
+      wanted = [inBundle(script)];
+    }
+  } else if (["node", "bun", "deno"].includes(program)) {
+    // `--cwd app` moves the start, and `npm:foo` or `https://` is no file of the bundle's. Which
+    // option takes a value differs by program and version, so every script among the arguments
+    // counts, and one that is there is enough. An argument that is none may be what starts:
+    // `node . settings.js`.
+    const words = args.filter((a) => !a.startsWith("-") && a !== "run");
+    if (!args.some((a) => /^(--cwd(=|$)|[A-Za-z0-9]{2,}:)/.test(a))
+      && words.every((a) => !isAbsolute(a) && /\.([cm]?js|m?ts)$/.test(a))) {
+      wanted = words.map(inBundle);
+    }
+  }
+  if (!wanted.length || wanted.some((w) => names.has(w))) return [];
+  const lower = new Set(wanted.map((w) => w.toLowerCase()));
+  const near = [...names].find((n) => lower.has(n.toLowerCase()));
+  return [{
+    level: "error",
+    code: "E_ENTRY_NOT_IN_BUNDLE",
+    message: `\`[entry]\` starts ${JSON.stringify(wanted[0])} with ${program}, and the bundle has no such file: ` +
+      "the plugin would install and never start. " +
+      (near ? `It has ${JSON.stringify(near)}; upper and lower case have to match.`
+        : program.startsWith("py")
+          ? "Build it with astra-plugin 0.6.2 or newer, which packs the script, the modules beside it and the folders they read."
+          : "Check the path in `[entry] args`, and that your build writes that file."),
+  }];
+}
+
+/**
  * The findings alone. `bot/run-checks.mjs` and its tests read this shape; the
  * ingest path wants the contents too and calls [`inspectBundle`].
  *
