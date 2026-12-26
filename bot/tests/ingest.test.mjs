@@ -4189,6 +4189,22 @@ await test("the fourteen listed plugins whose source names fewer systems than th
   }
 });
 
+await test("the survey of listed releases asks the publishing path's question, of noarch bundles alone, and names what it could not read", async () => {
+  const { survey } = await import("../../tools/source-systems.mjs");
+  const release = { kind: "github_release", repo: REPO, tag: "v0.1.0", commit: FIXTURE_SHA };
+  const listed = registryWith({ sha256: "a".repeat(64), extra: { release, artifacts: { noarch: { sha256: "a".repeat(64), size: 1 } } } });
+  const asked = async (root, files) => {
+    const repo = sourceRepo(files);
+    const rows = await survey({ root, fetchImpl: async (url, init) => (url === `${API}/repos/${REPO}`
+      ? new Response(JSON.stringify({ id: 7, full_name: REPO, owner: { id: 8 } })) : repo(url, init)) });
+    return rows.map((r) => `${r.id} ${r.version} ${r.verdict} ${r.systems ?? r.why ?? ""}`.trim()).join();
+  };
+  assertEqual(await asked(listed, { "plugin.toml": sourceToml(['os = ["windows"]']) }), "dice-roller 0.1.0 limit windows");
+  assertEqual(await asked(listed, { "plugin.toml": sourceToml(["os = []"]) }), "dice-roller 0.1.0 none");
+  assertEqual(await asked(listed, {}), "dice-roller 0.1.0 unread plugin.toml: HTTP 404");
+  assertEqual(await asked(registryWith({ sha256: "a".repeat(64) }), { "plugin.toml": sourceToml(['os = ["windows"]']) }), "dice-roller 0.1.0 native");
+});
+
 // ── result ──────────────────────────────────────────────────────────────────
 
 console.log();
