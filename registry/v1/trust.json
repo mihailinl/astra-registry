@@ -3,7 +3,7 @@
   "signatures": [
     {
       "key_id": "astra-root-2026a",
-      "sig": "YDgu9aodp4n3kZU7pBA8m3mWsMzE9jwiX8vzNF0esWxk7izjd3bOVUS882h/iQyic26cMYI5YwAKPmgAOqZVDA=="
+      "sig": "lS8iTUZq/7yecxc6BzCXzsThXqI0u5Llgnd3CqYWkXZ5o66DtAtpxk+Ke014b0tMrIppDD2sAFnmUiOV3bJLBg=="
     }
   ],
   "signed": {
@@ -14,9 +14,14 @@
         "not_after": "2027-10-18T00:00:00Z",
         "not_before": "2026-08-19T11:00:49Z",
         "public_key": "qrNK87ZsLPQQK9IUJYk+Q3nFUjBCDVTxD/DgPipcvK8="
+      },
+      {
+        "key_id": "astra-index-2026s",
+        "not_before": "2026-12-26T06:08:18Z",
+        "public_key": "bXkIa+b9OJ5//npCn5tJzKsni6dqZ63TumBuMPHRxKE="
       }
     ],
-    "issued_at": "2026-11-18T13:31:48Z",
+    "issued_at": "2026-12-26T06:08:18Z",
     "kind_keys": [
       {
         "alg": "ed25519",
@@ -113,6 +118,22 @@
         "not_before": "2026-11-05T14:04:56Z",
         "public_key": "7NWAtmDt+ntUxO7P5PMZnFkgHFl9wRaozSt34eZofBY=",
         "role": "next"
+      },
+      {
+        "alg": "ed25519",
+        "key_id": "astra-providers-2026a",
+        "kind": "providers",
+        "not_before": "2026-12-26T06:08:18Z",
+        "public_key": "o19M6qNxAsn1TMtzGbniW1RSSREtGdXvhgTS+s8umTA=",
+        "role": "current"
+      },
+      {
+        "alg": "ed25519",
+        "key_id": "astra-providers-2026b",
+        "kind": "providers",
+        "not_before": "2026-12-26T06:09:18Z",
+        "public_key": "Me6WwWo2D+0Gb+QFujTIQYMW0Pq+CJOEv/MSwnGYWvc=",
+        "role": "next"
       }
     ],
     "reusable_workflow_shas": [
@@ -120,10 +141,11 @@
       "c3f342469d186ef48458992930bf1b7c583c78d4",
       "9864f03bafb52a7de5215ff92376eeefa7331431",
       "b6e9140d53060585c70280e979b58202f34966ba",
-      "468a9731577f28055cec8009411dce75bf52908c"
+      "468a9731577f28055cec8009411dce75bf52908c",
+      "b43526241b57e9ee0fda27933662f7cba2285209"
     ],
     "schema": "astra.registry.trust/1",
-    "serial": 6
+    "serial": 7
   }
 }
 
