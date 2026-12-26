@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:7357e50ddabac4880d32a35eb208da9f3805029eefa8e97cb9985915236dcbca"
+  ],
+  "commit": "b85110e8f942d8f01ea9a7e9a62c2a4d93c7203c",
+  "decided_at": "2026-12-26T17:43:10Z",
+  "decision_id": "a55c8b65e8f1436bf8c6a981775457f2",
+  "fingerprint": "a7109404284b8add",
+  "plugin_id": "anim-library",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "MioHoshiyama67/anim-library",
+  "repository_id": "1512782083",
+  "repository_owner_id": "373954753",
+  "run": "51984185389/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "716fdeb5-1e24-4535-a50b-719ecd071a33",
+  "tag": "v0.4.1",
+  "trigger": "ci",
+  "version": "0.4.1"
+}

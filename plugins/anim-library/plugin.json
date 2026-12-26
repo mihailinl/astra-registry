@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from MioHoshiyama67/anim-library@v0.4.1 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "anim-library",
+  "name": "Библиотека Animation",
+  "summary": "Библиотека Animation — A catalogue of movements and emotions for your desktop avatar. Comes with a ready-made set of standard animations (gestures, dances, idle movements) that work right after…",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "MioHoshiyama67/anim-library"
+  },
+  "added_at": "2026-12-26",
+  "description": "Библиотека Animation — A catalogue of movements and emotions for your desktop avatar. Comes with a ready-made set of standard animations (gestures, dances, idle movements) that work right after installation. Supports importing user files: you can upload your own animations to the library and expand the character's collection.",
+  "author": {
+    "name": "Mio"
+  },
+  "icon": "icon.png",
+  "readme": "README.md",
+  "i18n": {
+    "ru": {
+      "name": "Библиотека Animation",
+      "summary": "Библиотека Animation — Каталог движений и эмоций для вашего аватара на рабочем столе. Содержит готовый набор стандартных анимаций (жесты, Танцы, движения в режиме ожидания), которые работают сразу…"
+    }
+  }
+}
