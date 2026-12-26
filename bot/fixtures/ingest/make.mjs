@@ -85,8 +85,10 @@ export function makeBundle(spec = {}) {
       ...capabilities.map((c) => `${c} = true`),
       "",
       "[platform]",
-      `os = [${JSON.stringify(spec.os ?? "linux")}]`,
-      `arch = [${JSON.stringify(spec.arch ?? "x86_64")}]`,
+      // `os: "any"` is a noarch bundle as the packer wrote one before CLI 0.6.2:
+      // the table emptied, whatever the author's source says.
+      ...(spec.os === "any" ? ["os = []", "arch = []"]
+        : [`os = [${JSON.stringify(spec.os ?? "linux")}]`, `arch = [${JSON.stringify(spec.arch ?? "x86_64")}]`]),
       "",
       // Tables after `[platform]`, e.g. `[tools.danger]` (Astra #377).
       ...(spec.tomlTail ?? []),
@@ -104,7 +106,7 @@ export function makeBundle(spec = {}) {
     schema: "astra.bundle/2",
     plugin_id: id,
     version,
-    platform: { os: spec.os ?? "linux", arch: spec.arch ?? "x86_64" },
+    platform: { os: spec.os ?? "linux", arch: spec.arch ?? (spec.os === "any" ? "any" : "x86_64") },
     protocol: 2,
     min_astra_version: "",
     capabilities,

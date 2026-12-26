@@ -163,14 +163,16 @@ function derivePresentation(files, { repo, commit, limits }) {
  * @param {{facts: object, manifest: object, repo: string, tag: string,
  *          commit: string|null, publishedAt: string, artifacts: object,
  *          files: {name: string, bytes: Buffer}[], existingPlugin: object|null,
- *          policy: object}} input
+ *          systems?: string[]|null, policy: object}} input
+ *   `systems` the systems the author's source `plugin.toml` limits a `noarch`
+ *   release to (bot/lib/probe.mjs `systemsFromSource`), or null for no limit
  * @returns {{findings: object[], plugin: object|null, version: object|null,
  *            assets: {path: string, bytes: Buffer}[]}}
  */
 export function deriveListing(input) {
   const {
     facts, manifest, repo, tag, commit, publishedAt, artifacts, existingPlugin, policy,
-    ownershipMethod = null, files = [],
+    ownershipMethod = null, files = [], systems = null,
   } = input;
   const findings = [];
 
@@ -389,6 +391,10 @@ export function deriveListing(input) {
   if (Array.isArray(facts.low_tools)) {
     version.low_tools = [...new Set(facts.low_tools.map(String))].sort();
   }
+  // Where the bundle claims every host and the author's source names fewer
+  // (schema/version-v1.json `systems`). Left out when there is no limit: an
+  // absent member is what every record before it says, so none moves a byte.
+  if (systems && artifacts.noarch) version.systems = [...systems];
   // `permissions` is written ALWAYS, and `{}` is a value rather than a reason
   // to omit the key. The line above may test a length; this one may not.
   //

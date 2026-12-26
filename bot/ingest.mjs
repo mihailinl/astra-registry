@@ -28,7 +28,10 @@
 //
 // Everything after step 6 — id, version, name, licence, capabilities,
 // permissions, platform, sizes — is read out of bytes the attestation covers.
-// There is no form to disagree with.
+// There is no form to disagree with. One fact comes from beside the bundle:
+// for a bundle packed for every system, `[platform] os` of the author's source
+// at the release's own commit, which can only take systems off the listing
+// (schema/version-v1.json `systems`).
 //
 // ── what it is allowed to do ───────────────────────────────────────────────
 //
@@ -67,7 +70,7 @@ import { readSignedHistory, versionStanding } from "../tools/lib/signed-versions
 import { localeSignature } from "./lib/locales.mjs";
 import { checkDisplayName, checkNames, loadTrademarks } from "./lib/names.mjs";
 import { proveOwnership } from "./lib/ownership.mjs";
-import { runProbe } from "./lib/probe.mjs";
+import { runProbe, systemsFromSource } from "./lib/probe.mjs";
 import { scanHostRpcs } from "./lib/rpcscan.mjs";
 
 const REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
@@ -1030,9 +1033,37 @@ function leaveOutcome(assetsDir, submissionId, outcome) {
   const dir = path.join(assetsDir, submissionId);
   fs.mkdirSync(dir, { recursive: true });
   if (outcome !== "ok") {
-    for (const n of fs.readdirSync(dir)) if (n.endsWith(".astraplugin")) fs.rmSync(path.join(dir, n));
+    for (const n of fs.readdirSync(dir)) if (n.endsWith(".astraplugin") || SOURCE_FILE_RE.test(n)) fs.rmSync(path.join(dir, n));
   }
   fs.writeFileSync(path.join(dir, "verify-outcome.txt"), `${outcome}\n`);
+}
+
+/**
+ * How a source `plugin.toml` travels from `verify`, which has the network, to
+ * `check`, which has the probe: a file beside the bundle. Never a member of
+ * `verified`. That is one environment string holding the whole batch, and a
+ * few manifests at their cap pass the 128 KiB Linux takes in one string, so
+ * one author's file would stop every other author's check from starting.
+ */
+const SOURCE_FILE_RE = /^source-plugin-\d{2}\.toml$/;
+const sourceFileName = (i) => `source-plugin-${String(i).padStart(2, "0")}.toml`;
+
+/**
+ * The code of the line about a `noarch` bundle whose source names fewer
+ * systems: `warn` when the listing is limited, `note` when the source could
+ * not be read. It borrows the platform-disagreement code. One of its own
+ * (`W_PLATFORM_NOARCH`) is a row of the contract's reason-code table, which
+ * moves only with a contract version, and no `warn` reaches an author on the
+ * service path until the result carries it.
+ */
+const NOARCH_LIMIT_CODE = "E_MANIFEST_PLATFORM_MISMATCH";
+const SYSTEM_NAMES = { linux: "Linux", macos: "macOS", windows: "Windows" };
+
+/** The sentence an author reads when their own line limits the listing. */
+export function limitedSentence(systems) {
+  const named = systems.map((s) => SYSTEM_NAMES[s]).join(" and ");
+  return `Your plugin.toml names only ${named}, so Astra offers this release on ${named} only. The bundle itself says ` +
+    '"every system"; rebuild with astra-plugin 0.6.4 or newer to make both agree.';
 }
 
 /** A thrown error as one printable line: its code or name, and a clipped message. */
@@ -1316,6 +1347,25 @@ export async function verifyFacts(opts, deps = {}) {
   const digests = assets.map((a) => `${a.platform}:${a.sha256}`).sort();
   const [pluginId] = ids;
   const [version] = versions;
+
+  // A bundle for every host is where the packer may have dropped the author's
+  // own `[platform] os`, so the source is read for it, at the release's commit.
+  // Never a wait and never a refusal: with no answer the release publishes as
+  // its bundle says.
+  if (assets.length === 1 && assets[0].platform === "noarch") {
+    let source;
+    try {
+      source = await (deps.sourceManifests ?? gh.sourceManifests)({ repositoryId: identity.repository_id, commit: attested, pluginId });
+      source.texts.forEach((text, i) => fs.writeFileSync(path.join(dir, sourceFileName(i)), text));
+    } catch (e) {
+      source = { texts: [], reason: describeThrow(e) };
+    }
+    if (source.texts.length === 0) {
+      findings.push({ level: "note", code: NOARCH_LIMIT_CODE, where: "plugin.toml",
+        message: `the source plugin.toml could not be read (${source.reason}), so this release is offered on every system its bundle claims` });
+    }
+  }
+
   return out("ok", {
     plugin_id: pluginId,
     version,
@@ -1537,8 +1587,9 @@ export async function checkFacts(opts, deps = {}) {
   for (const b of perBundle) {
     f.absorb(scanHostRpcs(b.files, { capabilities: b.facts.capabilities, permissions: b.manifest.permissions }), b.where);
   }
+  const systems = Object.keys(artifacts).join() === "noarch" ? await limitFromSource(f, opts.assetsDir, facts.id, probe) : null;
   const derived = deriveListing({
-    facts, manifest, repo: repo ?? "unknown/unknown", tag: v.tag ?? null, commit: v.commit ?? null,
+    facts, manifest, systems, repo: repo ?? "unknown/unknown", tag: v.tag ?? null, commit: v.commit ?? null,
     publishedAt: typeof v.published_at === "string" ? v.published_at : normaliseTime(null),
     artifacts, files: first.files, ownershipMethod: null, existingPlugin: existing?.doc ?? null, policy,
   });
@@ -1562,6 +1613,20 @@ export async function checkFacts(opts, deps = {}) {
     }
   }
   return write(derived);
+}
+
+/**
+ * The limit the source files `verify` handed over set on a `noarch` release,
+ * and the one line said about it. No file means `verify` said why already.
+ */
+async function limitFromSource(f, assetsDir, pluginId, probe) {
+  const texts = fs.readdirSync(assetsDir).filter((n) => SOURCE_FILE_RE.test(n)).sort()
+    .map((n) => fs.readFileSync(path.join(assetsDir, n), "utf8"));
+  if (texts.length === 0) return null;
+  const { systems, why } = await systemsFromSource({ texts, pluginId, probe });
+  if (systems) f.warn(NOARCH_LIMIT_CODE, "plugin.toml", limitedSentence(systems));
+  else if (why) f.note(NOARCH_LIMIT_CODE, "plugin.toml", `${why}, so this release is offered on every system its bundle claims`);
+  return systems;
 }
 
 /**

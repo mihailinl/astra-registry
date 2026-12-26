@@ -231,12 +231,16 @@ const BASE10_RE = /^[0-9]+$/;
  * not read and a repository that does not exist are different facts, and
  * calling the first one absence is how a rate limit deletes a listing.
  *
+ * `maxBytes` and `timeoutMs` bound a file an author wrote. Past `maxBytes` the
+ * answer is a fourth status, `too_large`, which only a caller that set the cap
+ * can meet; past `timeoutMs` the read did not happen, `transient`.
+ *
  * @param {string} url
- * @param {{fetchImpl?: typeof fetch, accept?: string, maxHops?: number}} opts
+ * @param {{fetchImpl?: typeof fetch, accept?: string, maxHops?: number, maxBytes?: number, timeoutMs?: number}} opts
  * @returns {Promise<{status: string, reason: string, res?: object, raw?: string,
  *   parsed?: any, url?: string, redirected?: boolean, location?: string|null}>}
  */
-async function read(url, { fetchImpl = fetch, accept = null, maxHops = 3 } = {}) {
+async function read(url, { fetchImpl = fetch, accept = null, maxHops = 3, maxBytes = null, timeoutMs = null } = {}) {
   let current = url;
   let redirected = false;
   let location = null;
@@ -249,7 +253,9 @@ async function read(url, { fetchImpl = fetch, accept = null, maxHops = 3 } = {})
       // `manual`, so that a rename is something this file OBSERVES rather than
       // something `fetch` quietly smooths over. A caller has to be able to say
       // "the name you gave me is not the name GitHub uses now".
-      res = await fetchImpl(current, { headers: h, redirect: "manual" });
+      res = await fetchImpl(current, {
+        headers: h, redirect: "manual", ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+      });
     } catch (e) {
       return { status: "transient", reason: `the request did not complete: ${e.message}`, url: current };
     }
@@ -292,7 +298,8 @@ async function read(url, { fetchImpl = fetch, accept = null, maxHops = 3 } = {})
 
     let raw;
     try {
-      raw = await res.text();
+      raw = maxBytes === null ? await res.text() : await textWithin(res, maxBytes);
+      if (raw === null) return { status: "too_large", reason: `over the ${maxBytes} byte cap`, url: current, res };
     } catch (e) {
       // The headers arrived and the body did not. Still a read that did not
       // happen: thrown, it left `verifyFacts` as an alert that pages an
@@ -313,6 +320,19 @@ async function read(url, { fetchImpl = fetch, accept = null, maxHops = 3 } = {})
     return { status: "found", reason: `HTTP ${res.status}`, raw, parsed, url: current, res, redirected, location };
   }
   return { status: "transient", reason: `more than ${maxHops} redirects`, url: current };
+}
+
+/** The body as text, or null once it passes `maxBytes`: counted as it arrives, never taken from a header alone. */
+async function textWithin(res, maxBytes) {
+  if (Number(res.headers?.get?.("content-length") ?? 0) > maxBytes) return null;
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body ?? []) {
+    size += chunk.length;
+    if (size > maxBytes) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /**
@@ -426,12 +446,70 @@ export async function tagCommit(repositoryId, tag, { fetchImpl = fetch } = {}) {
  * A file at one commit, raw, by repository id (ID-22: at the ATTESTED commit,
  * never at the default branch — deleting a line from `main` ends nothing).
  */
-export async function fileAtCommit(repositoryId, sha, filePath, { fetchImpl = fetch } = {}) {
+export async function fileAtCommit(repositoryId, sha, filePath, { fetchImpl = fetch, maxBytes = null, timeoutMs = null } = {}) {
   if (!BASE10_RE.test(String(repositoryId))) {
     return { status: "transient", reason: `${JSON.stringify(repositoryId)} is not a repository id`, content: null };
   }
   const url = `${API}/repositories/${repositoryId}/contents/${filePath.split("/").map(encodeURIComponent).join("/")}` +
     `?ref=${encodeURIComponent(sha)}`;
-  const answer = await read(url, { fetchImpl, accept: "application/vnd.github.raw" });
+  const answer = await read(url, { fetchImpl, accept: "application/vnd.github.raw", maxBytes, timeoutMs });
   return { status: answer.status, reason: answer.reason, content: answer.status === "found" ? answer.raw : null };
+}
+
+/** The largest source `plugin.toml` read, and the most of them one release is searched for. */
+export const SOURCE_MANIFEST_MAX_BYTES = 65_536;
+export const SOURCE_MANIFEST_MAX_FILES = 20;
+/** One recursive tree listing; GitHub itself cuts it at 100,000 entries. */
+const TREE_MAX_BYTES = 16 * 1024 * 1024;
+const SOURCE_READ_TIMEOUT_MS = 10_000;
+
+/**
+ * The source `plugin.toml` of one plugin at one commit, as text.
+ *
+ * The repository root first. When that file is another plugin's, or there is
+ * none, every `plugin.toml` in the commit's tree, nearest the root first and
+ * at most `SOURCE_MANIFEST_MAX_FILES` read in all. A line that spells the id
+ * ends the search and decides nothing else: this file has no TOML parser, so
+ * every text read is handed on, in order, and the manifest probe picks the one
+ * whose `[plugin] id` is the plugin's (bot/lib/probe.mjs `systemsFromSource`).
+ *
+ * Only a 40-hex commit is asked for. A tag or a branch moves, and the answer
+ * would then be about another release.
+ *
+ * @returns {Promise<{texts: string[], reason: string|null}>} `reason` says why
+ *   nothing was read, and is null when something was
+ */
+export async function sourceManifests({ repositoryId, commit, pluginId, fetchImpl = fetch }) {
+  if (!/^[0-9a-f]{40}$/.test(String(commit))) return { texts: [], reason: `${JSON.stringify(commit)} is not a commit` };
+  const spellsId = new RegExp(`^[ \\t]*id[ \\t]*=[ \\t]*["']${String(pluginId).replace(/[^A-Za-z0-9_-]/g, "\\$&")}["']`, "m");
+  const texts = [];
+  let reason = null;
+  /** True when the search is over: the file is this plugin's, or GitHub is not answering. */
+  const take = async (file) => {
+    const answer = await fileAtCommit(repositoryId, commit, file, {
+      fetchImpl, maxBytes: SOURCE_MANIFEST_MAX_BYTES, timeoutMs: SOURCE_READ_TIMEOUT_MS,
+    });
+    if (answer.status !== "found") {
+      reason ??= `${file}: ${answer.reason}`;
+      return answer.status === "transient";
+    }
+    texts.push(answer.content);
+    return spellsId.test(answer.content);
+  };
+  const done = () => ({ texts, reason: texts.length ? null : reason });
+
+  if (await take("plugin.toml")) return done();
+  const tree = await read(`${API}/repositories/${repositoryId}/git/trees/${commit}?recursive=1`, {
+    fetchImpl, maxBytes: TREE_MAX_BYTES, timeoutMs: SOURCE_READ_TIMEOUT_MS,
+  });
+  if (tree.status !== "found") return done();
+  const depth = (p) => p.split("/").length;
+  const paths = (Array.isArray(tree.parsed?.tree) ? tree.parsed.tree : [])
+    .filter((e) => e?.type === "blob" && typeof e.path === "string" && e.path.endsWith("/plugin.toml") &&
+      !(e.size > SOURCE_MANIFEST_MAX_BYTES))
+    .map((e) => e.path)
+    .sort((a, b) => depth(a) - depth(b) || (a < b ? -1 : 1))
+    .slice(0, SOURCE_MANIFEST_MAX_FILES - 1);
+  for (const p of paths) if (await take(p)) break;
+  return done();
 }

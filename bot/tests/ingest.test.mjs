@@ -268,7 +268,7 @@ function registryWith({ id = "dice-roller", version = "0.1.0", repo = REPO, name
  */
 const bundleName = (spec = {}) =>
   `${spec.id ?? "dice-roller"}-${spec.version ?? "0.2.0"}-${
-    spec.os === "windows" ? "windows-x64" : "linux-x64"}.astraplugin`;
+    spec.os === "any" ? "noarch" : spec.os === "windows" ? "windows-x64" : "linux-x64"}.astraplugin`;
 
 /**
  * Two complete, well-formed report rows, as a hostile ZIP entry name carries
@@ -3319,14 +3319,15 @@ await test("no code reaches a comment without a declaration behind it", () => {
 
 section("the service path's split: verify never unpacks, check never names (B-T3.2)");
 
-const { verifyFacts, checkFacts } = await import("../ingest.mjs");
+const { verifyFacts, checkFacts, limitedSentence } = await import("../ingest.mjs");
+const { systemsFromSource } = await import("../lib/probe.mjs");
 const SVC_SID = "0192f1c2-3b4a-7c5d-8e6f-1a2b3c4d5e6f";
 const svcLease = { submission_id: SVC_SID, repo: REPO, tag: TAG, trigger: "poll", claimed_from: "received" };
 
 /** One `verify` run against a world assembled from the arguments. */
 async function verifyRun({
   assets, certRepo = null, repoIds = null, ghFail = null, ownerFile = null, spy = null, fail = {}, extraReads = null,
-  signerUri = undefined, onGh = null, tagCommit = null, targetCommitish = undefined,
+  signerUri = undefined, onGh = null, tagCommit = null, targetCommitish = undefined, sourceManifests = null,
 } = {}) {
   const github = fakeGitHub({ repo: REPO, tag: TAG, assets, ...(targetCommitish ? { commit: targetCommitish } : {}) });
   const assetsDir = fs.mkdtempSync(path.join(os.tmpdir(), "astra-svc-assets-"));
@@ -3360,6 +3361,7 @@ async function verifyRun({
       commitInRepository: async () => ({ status: "found", reason: "HTTP 200" }),
       fileAtCommit: async () => (ownerFile === null ? { status: "not_found", reason: "HTTP 404" } : { status: "found", reason: "HTTP 200", content: ownerFile }),
     },
+    sourceManifests: sourceManifests ?? (async () => ({ texts: [], reason: "HTTP 404" })),
     // The readers verify used until contract 7.0.0 (ID-63's owner-file commit
     // and MIG-31's actor). Handed in so a test can prove none is called.
     ...(extraReads ?? {}),
@@ -4011,6 +4013,180 @@ await test("verify: one bundle under two names is refused, not left for check as
   assertEqual(`${v.outcome} ${v.code}`, "refuse E_MANIFEST_PLATFORM_MISMATCH", JSON.stringify(v).slice(0, 200));
   const left = fs.readdirSync(path.join(assetsDir, SVC_SID)).filter((n) => n.endsWith(".astraplugin"));
   assertEqual(left.join(","), "", "bytes were left for check");
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+
+section("the systems the author's source names, for a bundle packed for every system");
+
+const NOARCH = conformingAsset({ os: "any" });
+const FIXTURE_SHA = "c".repeat(40);
+/** A source `plugin.toml`: `platform` is the `[platform]` table's own lines, or null for no table. */
+const sourceToml = (platform, { id = "dice-roller", version = "0.2.0" } = {}) => [
+  "[plugin]", `id = "${id}"`, 'name = "Dice Roller"', `version = "${version}"`, "", "[entry]", 'command = "python"', "",
+  ...(platform === null ? [] : ["[platform]", ...platform, ""]),
+].join("\n");
+/** GitHub's file and tree reads at one commit, from a map of path -> text or status; every URL asked is kept. */
+function sourceRepo(files, { treeStatus = 200 } = {}) {
+  const seen = [];
+  const impl = async (url, init) => {
+    seen.push(String(url));
+    impl.signals.push(init?.signal ?? null);
+    const u = new URL(url);
+    if (u.pathname.includes("/git/trees/")) {
+      return new Response(JSON.stringify({ tree: Object.keys(files).map((p) => ({ path: p, type: "blob" })) }), { status: treeStatus });
+    }
+    const file = files[decodeURIComponent(u.pathname.split("/contents/")[1])];
+    if (file === undefined) return new Response("", { status: 404 });
+    if (typeof file === "number") return new Response("", { status: file });
+    if (file instanceof Error) throw file;
+    return new Response(file, { status: 200 });
+  };
+  impl.seen = seen;
+  impl.signals = [];
+  return impl;
+}
+const readFrom = (fetchImpl) => (o) => gh.sourceManifests({ ...o, fetchImpl });
+/** One release through both jobs. */
+async function limitRun(fetchImpl, { assets = [NOARCH] } = {}) {
+  const { v, assetsDir } = await verifyRun({ assets, sourceManifests: readFrom(fetchImpl) });
+  assertEqual(v.outcome, "ok", JSON.stringify(v.findings));
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "astra-svc-check-"));
+  scratch.push(out);
+  const { facts, derived } = await checkFacts({ submissionId: SVC_SID, assetsDir: path.join(assetsDir, SVC_SID), verified: v, out, root: REPO_ROOT });
+  assertEqual(JSON.stringify(facts.findings.filter((x) => x.level === "error")), "[]", "the release does not publish");
+  const record = JSON.parse(fs.readFileSync(path.join(out, "listing", "plugins", "dice-roller", "versions", "0.2.0.json"), "utf8"));
+  assertEqual(JSON.stringify(record), JSON.stringify(derived.version), "the file is not the derived record");
+  const said = [...v.findings, ...facts.findings].filter((x) => x.code === "E_MANIFEST_PLATFORM_MISMATCH").map((x) => x.level);
+  return { v, record, said };
+}
+
+await test("a source naming one system limits the record, and the artifact stays noarch", async () => {
+  const { record, said } = await limitRun(sourceRepo({ "plugin.toml": sourceToml(['os = ["windows"]']) }));
+  assertEqual(JSON.stringify(record.systems), '["windows"]');
+  assertEqual(Object.keys(record.artifacts).join(), "noarch", "the artifact's key moved, and every digest comparison keys on it");
+  assertEqual(record.artifacts.noarch.filename, "dice-roller-0.2.0-noarch.astraplugin");
+  assertEqual(said.join(), "warn", "the author's line is not said exactly once");
+});
+
+await test("two named systems are written sorted, whatever order the author wrote", async () => {
+  const { record } = await limitRun(sourceRepo({ "plugin.toml": sourceToml(['os = ["windows", "linux"]', 'arch = ["x86_64"]']) }));
+  assertEqual(JSON.stringify(record.systems), '["linux","windows"]');
+});
+
+await test("a source that sets no limit derives the record a release has today, and says nothing", async () => {
+  const today = (await limitRun(sourceRepo({}))).record;
+  assert(!Object.hasOwn(today, "systems"), "a release with no source names systems");
+  for (const [what, platform] of [
+    ["every system named", ['os = ["windows", "linux", "macos"]']], ["an empty list", ["os = []"]],
+    ["only arch", ['arch = ["x86_64"]']], ["no table", null],
+  ]) {
+    const { record, said } = await limitRun(sourceRepo({ "plugin.toml": sourceToml(platform) }));
+    assertEqual(JSON.stringify(record), JSON.stringify(today), what);
+    assertEqual(said.join(), "", `${what}: a line about no limit`);
+  }
+});
+
+await test("a source that cannot be read as this plugin's publishes as today, with one note", async () => {
+  const today = JSON.stringify((await limitRun(sourceRepo({}))).record);
+  const slow = Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+  for (const [what, files] of [
+    ["no plugin.toml", {}], ["a timeout", { "plugin.toml": slow }], ["a 502", { "plugin.toml": 502 }], ["a rate limit", { "plugin.toml": 403 }],
+    ["over the cap", { "plugin.toml": `${sourceToml(['os = ["windows"]'])}# ${"x".repeat(gh.SOURCE_MANIFEST_MAX_BYTES)}` }],
+    ["broken TOML", { "plugin.toml": `${sourceToml(['os = ["windows"]'])}[[[` }],
+    ["a system nobody knows", { "plugin.toml": sourceToml(['os = ["windows", "templeos"]']) }],
+    ["another plugin's", { "plugin.toml": sourceToml(['os = ["windows"]'], { id: "coin-flipper" }) }],
+  ]) {
+    const { record, said } = await limitRun(sourceRepo(files));
+    assertEqual(JSON.stringify(record), today, what);
+    assertEqual(said.join(), "note", `${what}: not said exactly once`);
+  }
+});
+
+await test("a reader that throws is a note, never this lease's failure", async () => {
+  const { v } = await verifyRun({ assets: [NOARCH], sourceManifests: async () => { throw new Error("boom"); } });
+  assertEqual(v.outcome, "ok");
+  assertEqual(v.findings.filter((x) => x.level === "note" && x.message.includes("boom")).length, 1, JSON.stringify(v.findings));
+});
+
+await test("a root file of another plugin sends the search to the plugin's own folder", async () => {
+  const { record } = await limitRun(sourceRepo({
+    "plugin.toml": sourceToml(['os = ["linux"]'], { id: "coin-flipper" }),
+    "plugins/a/plugin.toml": sourceToml(['os = ["macos"]'], { id: "card-dealer" }),
+    "plugins/dice/plugin.toml": sourceToml(['os = ["windows"]']),
+  }));
+  assertEqual(JSON.stringify(record.systems), '["windows"]');
+});
+
+await test("a line that only looks like the id decides nothing: the probe picks the file", async () => {
+  // The root spells the id in another table, so the search stops there; the
+  // probe reads it as another plugin's, and no limit is taken from it.
+  const root = `${sourceToml(['os = ["linux"]'], { id: "coin-flipper" })}\n[other]\nid = "dice-roller"\n`;
+  const { record } = await limitRun(sourceRepo({ "plugin.toml": root }));
+  assert(!Object.hasOwn(record, "systems"), "another plugin's limit was taken");
+});
+
+await test("the source is read at the release's commit and nowhere else, each read with a deadline", async () => {
+  const repo = sourceRepo({ "sub/plugin.toml": sourceToml(['os = ["windows"]']) });
+  const { v } = await limitRun(repo);
+  assertEqual(repo.seen.length, 3, repo.seen.join("\n"));
+  for (const url of repo.seen) {
+    assert(url.includes(v.commit) && url.includes(`/repositories/${FIXTURE_REPOSITORY_ID}/`), url);
+    assert(!url.includes(TAG), `a tag was asked for: ${url}`);
+  }
+  assert(repo.signals.every((s) => s instanceof AbortSignal), "a read with no deadline");
+  const moved = sourceRepo({ "plugin.toml": sourceToml(['os = ["windows"]']) });
+  const tagged = await gh.sourceManifests({ repositoryId: "1", commit: TAG, pluginId: "dice-roller", fetchImpl: moved });
+  assertEqual(`${tagged.texts.length} ${moved.seen.length}`, "0 0", "a tag was accepted as a commit");
+});
+
+await test("the search reads at most SOURCE_MANIFEST_MAX_FILES files, nearest the root first", async () => {
+  const files = { "z/plugin.toml": sourceToml([], { id: "near" }) };
+  for (let i = 0; i < 40; i++) files[`deep/${String(i).padStart(2, "0")}/plugin.toml`] = sourceToml([], { id: `p${i}` });
+  const repo = sourceRepo(files);
+  const { texts } = await gh.sourceManifests({ repositoryId: "1", commit: FIXTURE_SHA, pluginId: "dice-roller", fetchImpl: repo });
+  const reads = repo.seen.filter((u) => u.includes("/contents/"));
+  assertEqual(reads.length, gh.SOURCE_MANIFEST_MAX_FILES);
+  assertEqual(texts.length, gh.SOURCE_MANIFEST_MAX_FILES - 1, "every file but the absent root one");
+  assert(reads[1].includes("/contents/z/plugin.toml"), reads[1]);
+});
+
+await test("a body past the cap is dropped as it arrives, when no header says its size", async () => {
+  let sent = 0;
+  const endless = new ReadableStream({ pull(c) { sent += 16_384; c.enqueue(new Uint8Array(16_384)); } });
+  const answer = await gh.fileAtCommit("1", FIXTURE_SHA, "plugin.toml", { fetchImpl: async () => new Response(endless), maxBytes: gh.SOURCE_MANIFEST_MAX_BYTES });
+  assertEqual(answer.status, "too_large", answer.reason);
+  assert(sent < 4 * gh.SOURCE_MANIFEST_MAX_BYTES, `${sent} bytes were taken`);
+});
+
+await test("a release built for one system never has its source read", async () => {
+  const repo = sourceRepo({ "plugin.toml": sourceToml(['os = ["windows"]']) });
+  const { record, said } = await limitRun(repo, { assets: [conformingAsset()] });
+  assertEqual(repo.seen.length, 0);
+  assert(!Object.hasOwn(record, "systems") && said.length === 0, JSON.stringify(record.systems));
+});
+
+await test("the source's text travels as a file beside the bundle, never in `verified`", async () => {
+  const big = `${sourceToml(['os = ["windows"]'])}# ${"x".repeat(60_000)}`;
+  const { v, record } = await limitRun(sourceRepo({ "plugin.toml": big }));
+  assertEqual(JSON.stringify(record.systems), '["windows"]');
+  assert(JSON.stringify(v).length < 4_000, "`verified` is one environment string for the whole batch");
+});
+
+await test("the author's sentence names the systems in words", () => {
+  assertEqual(limitedSentence(["windows"]), "Your plugin.toml names only Windows, so Astra offers this release on Windows only. " +
+    'The bundle itself says "every system"; rebuild with astra-plugin 0.6.4 or newer to make both agree.');
+  assert(limitedSentence(["linux", "macos"]).startsWith("Your plugin.toml names only Linux and macOS, so"), limitedSentence(["linux", "macos"]));
+});
+
+await test("the fourteen listed plugins whose source names fewer systems than their bundle", async () => {
+  const { cases } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "bot", "fixtures", "author-systems.json"), "utf8"));
+  assertEqual(cases.length, 14);
+  for (const c of cases) {
+    const text = sourceToml(c.platform.slice(1), c);
+    const { systems } = await systemsFromSource({ texts: [text], pluginId: c.id });
+    assertEqual(JSON.stringify(systems), JSON.stringify(c.systems), `${c.id} ${c.version}`);
+  }
 });
 
 // ── result ──────────────────────────────────────────────────────────────────
