@@ -4205,39 +4205,139 @@ await test("the survey of listed releases asks the publishing path's question, o
   assertEqual(await asked(registryWith({ sha256: "a".repeat(64) }), { "plugin.toml": sourceToml(['os = ["windows"]']) }), "dice-roller 0.1.0 native");
 });
 
-await test("the back-fill adds `systems` to the records its own survey limits, and changes nothing else of them", async () => {
-  const { survey, writeSystems, withSystems } = await import("../../tools/source-systems.mjs");
-  const release = { kind: "github_release", repo: REPO, tag: "v0.1.0", commit: FIXTURE_SHA };
-  const root = registryWith({ sha256: "a".repeat(64), extra: { release, artifacts: { noarch: { sha256: "a".repeat(64), size: 1 } }, low_tools: [], permissions: {} } });
+const noarchRelease = (extra = {}) => ({
+  sha256: "a".repeat(64),
+  extra: {
+    release: { kind: "github_release", repo: REPO, tag: "v0.1.0", commit: FIXTURE_SHA },
+    artifacts: { noarch: { sha256: "a".repeat(64), size: 1 } }, low_tools: [], permissions: {}, ...extra,
+  },
+});
+
+/** One listed noarch release in the form the bot writes, and its record's path. */
+function backfillTree(extra) {
+  const root = registryWith(noarchRelease(extra));
   const file = path.join(root, "plugins", "dice-roller", "versions", "0.1.0.json");
-  fs.writeFileSync(file, `${fs.readFileSync(file, "utf8")}\n`);
+  fs.appendFileSync(file, "\n");
+  return { root, file };
+}
+
+const refusedWith = (fn) => { try { fn(); } catch (e) { return `${e.constructor.name}: ${e.message}`; } return "nothing was refused"; };
+
+await test("the back-fill's rows are what its own survey limits, and applying them adds `systems` and nothing else", async () => {
+  const { survey, rowsText, parseRows, applyRows } = await import("../../tools/source-systems.mjs");
+  const { root, file } = backfillTree();
   const before = fs.readFileSync(file, "utf8");
   const repo = sourceRepo({ "plugin.toml": sourceToml(['os = ["windows"]']) });
-  const ask = () => survey({ root, fetchImpl: async (url, init) => (url === `${API}/repos/${REPO}`
-    ? new Response(JSON.stringify({ id: 7, full_name: REPO, owner: { id: 8 } })) : repo(url, init)) });
-  assertEqual(writeSystems(root, await ask()).join(), "Systems-Named: dice-roller@0.1.0 windows");
+  const ask = async () => rowsText(await survey({ root, fetchImpl: async (url, init) => (url === `${API}/repos/${REPO}`
+    ? new Response(JSON.stringify({ id: 7, full_name: REPO, owner: { id: 8 } })) : repo(url, init)) }));
+  const rows = await ask();
+  assertEqual(rows, '[\n  {\n    "id": "dice-roller",\n    "version": "0.1.0",\n    "systems": [\n      "windows"\n    ]\n  }\n]\n');
+  assertEqual(applyRows(root, parseRows(rows)).join(), "Systems-Named: dice-roller@0.1.0 windows");
   const after = fs.readFileSync(file, "utf8");
   assertEqual(after.replace('  "systems": [\n    "windows"\n  ],\n', ""), before, "more than the member changed");
   assert(after.indexOf('"low_tools"') < after.indexOf('"systems"') && after.indexOf('"systems"') < after.indexOf('"permissions"'), "not where derive.mjs writes it");
   // Again: the record names its systems, so there is nothing left to write.
-  assertEqual(writeSystems(root, await ask()).join(), "");
+  const none = await ask();
+  assertEqual(none, "[]\n");
+  assertEqual(applyRows(root, parseRows(none)).length, 0);
   assertEqual(fs.readFileSync(file, "utf8"), after);
-  // A record in another form would change by more than the member.
-  for (const [what, text] of [["compact", JSON.stringify(JSON.parse(before))], ["named already", after]]) {
-    let threw = null;
-    try { withSystems(text, ["linux"]); } catch (e) { threw = e.message; }
-    assert(threw !== null, `${what}: rewritten`);
-  }
 });
 
-await test("the survey tool takes no plugin, version or list from its caller", async () => {
-  const { execFileSync } = await import("node:child_process");
-  for (const args of [["--write", "dice-roller"], ["--write", "--systems", "windows"], ["--write", "--from", "x.json"]]) {
-    let stderr = "";
-    try {
-      execFileSync(process.execPath, [path.join(REPO_ROOT, "tools", "source-systems.mjs"), ...args], { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
-    } catch (e) { stderr = e.stderr; }
-    assert(stderr.includes("unknown argument"), `${args.join(" ")}: ${stderr}`);
+await test("a file of rows is taken whole or not at all, and the refusal names the row", async () => {
+  const { parseRows, ROWS_MAX, ROWS_MAX_BYTES } = await import("../../tools/source-systems.mjs");
+  const good = { id: "dice-roller", version: "0.1.0", systems: ["linux", "windows"] };
+  assertEqual(JSON.stringify(parseRows(JSON.stringify([good]))), JSON.stringify([good]));
+  const refused = (rows) => refusedWith(() => parseRows(typeof rows === "string" ? rows : JSON.stringify(rows)));
+  const many = Array.from({ length: ROWS_MAX + 1 }, (_, i) => ({ ...good, id: `p${i}` }));
+  assertEqual(parseRows(JSON.stringify(many.slice(1))).length, ROWS_MAX);
+  for (const [what, rows, why] of [
+    ["not JSON", "[", "not JSON"],
+    ["an object", { rows: [good] }, "not a list"],
+    ["one row over the cap", many, `at most ${ROWS_MAX}`],
+    ["one byte over the cap", " ".repeat(ROWS_MAX_BYTES - 1) + "[]", `over ${ROWS_MAX_BYTES} bytes`],
+    ["another member", [{ ...good, note: "text an author wrote" }], "row 1 (dice-roller 0.1.0): its members"],
+    ["a member missing", [{ id: good.id, version: good.version }], "row 1 (dice-roller 0.1.0): its members"],
+    ["a row that is no object", [null], "its members"],
+    ["a path for an id", [{ ...good, id: "../../x" }], "row 1 (../../x 0.1.0): its id"],
+    ["a path for a version", [{ ...good, version: "../0.1.0" }], "row 1 (dice-roller ../0.1.0): its version"],
+    ["another word", [{ ...good, systems: ["haiku"] }], "its systems"],
+    ["no system", [{ ...good, systems: [] }], "its systems"],
+    ["null for systems", [{ ...good, systems: null }], "its systems"],
+    ["every system", [{ ...good, systems: ["linux", "macos", "windows"] }], "its systems"],
+    ["out of order", [{ ...good, systems: ["windows", "linux"] }], "its systems"],
+    ["a system twice", [{ ...good, systems: ["linux", "linux"] }], "its systems"],
+    ["a plugin twice", [good, { ...good, version: "0.2.0" }], "row 2 (dice-roller 0.2.0): its plugin has a row already"],
+  ]) {
+    const said = refused(rows);
+    assert(said.startsWith("Refused: ") && said.includes(why), `${what}: ${said}`);
+  }
+  const log = refused([{ ...good, id: "x\n::error::y" }]);
+  assert(!log.includes("\n") && !log.includes("::error::"), `a row's text reached the log as a command: ${log}`);
+});
+
+await test("each row is asked of the tree again, and one that fails leaves every record as it was", async () => {
+  const { applyRows } = await import("../../tools/source-systems.mjs");
+  const row = { id: "dice-roller", version: "0.1.0", systems: ["windows"] };
+  const cases = [
+    ["not listed", {}, { ...row, id: "coin-flipper" }, "coin-flipper 0.1.0: it is not a listed plugin"],
+    ["another version", {}, { ...row, version: "0.0.9" }, "dice-roller 0.0.9: the newest listed release is 0.1.0"],
+    ["yanked", { yanked: true, yanked_reason: "x" }, row, "dice-roller 0.1.0: it is not a listed plugin"],
+    ["built for one system", { artifacts: { "linux-x64": { sha256: "a".repeat(64), size: 1 } } }, row, "dice-roller 0.1.0: it is not one noarch bundle"],
+    ["named already", { systems: ["linux"] }, row, "dice-roller 0.1.0: it names its systems already"],
+  ];
+  for (const [what, extra, bad, why] of cases) {
+    const { root, file } = backfillTree(extra);
+    // A good row first, so that a refusal after it is seen to write nothing.
+    const other = path.join(root, "plugins", "other");
+    fs.cpSync(path.dirname(path.dirname(file)), other, { recursive: true });
+    for (const f of ["plugin.json", "versions/0.1.0.json"]) {
+      const doc = JSON.parse(fs.readFileSync(path.join(other, f), "utf8"));
+      if (f !== "plugin.json") Object.assign(doc, noarchRelease().extra), delete doc.systems, delete doc.yanked, delete doc.yanked_reason;
+      fs.writeFileSync(path.join(other, f), `${JSON.stringify({ ...doc, id: "other" }, null, 2)}\n`);
+    }
+    const good = { ...row, id: "other" };
+    const read = () => [file, path.join(other, "versions", "0.1.0.json")].map((f) => fs.readFileSync(f, "utf8")).join();
+    const before = read();
+    assertEqual(refusedWith(() => applyRows(root, [good, bad])), `Refused: ${why}; nothing was written`, what);
+    assertEqual(read(), before, `${what}: a record was written`);
+    assertEqual(applyRows(root, [good]).length, 1, `${what}: the row beside it is no good one, so the case proves nothing`);
+  }
+  // Unlisted by the listing itself, and a record in another form, which would change by more than the member.
+  const hidden = backfillTree();
+  const card = path.join(hidden.root, "plugins", "dice-roller", "plugin.json");
+  fs.writeFileSync(card, JSON.stringify({ ...JSON.parse(fs.readFileSync(card, "utf8")), unlisted: true }));
+  assert(refusedWith(() => applyRows(hidden.root, [row])).includes("not a listed plugin"), "an unlisted plugin was written");
+  const compact = backfillTree();
+  fs.writeFileSync(compact.file, JSON.stringify(JSON.parse(fs.readFileSync(compact.file, "utf8"))));
+  assert(refusedWith(() => applyRows(compact.root, [row])).includes("not in the form the bot writes"), "a record in another form was rewritten");
+});
+
+await test("the back-fill's command takes one mode, no plugin and no version, and applies rows with no probe and no network", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "astra-rows-"));
+  scratch.push(dir);
+  // Any call to fetch ends the process with 99, and the probe is nowhere.
+  const guard = path.join(dir, "no-network.mjs");
+  fs.writeFileSync(guard, "globalThis.fetch = () => process.exit(99);\n");
+  const run = (...args) => {
+    const r = spawnSync(process.execPath, ["--import", guard, path.join(REPO_ROOT, "tools", "source-systems.mjs"), ...args],
+      { encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "", ASTRA_MANIFEST_PROBE: path.join(dir, "absent") } });
+    return `${r.status} ${r.stdout}${r.stderr}`;
+  };
+  const rows = path.join(dir, "rows.json");
+  fs.writeFileSync(rows, "[]\n");
+  assertEqual(run("--apply", rows), "0 ");
+  // A plugin nobody lists, so this repository's own records stay as they are.
+  fs.writeFileSync(rows, JSON.stringify([{ id: "no-such-plugin", version: "1.0.0", systems: ["windows"] }]));
+  assertEqual(run("--apply", rows), "1 source-systems: no-such-plugin 1.0.0: it is not a listed plugin; nothing was written\n");
+  fs.writeFileSync(rows, " ".repeat(65_536) + "[]");
+  assert(run("--apply", rows).startsWith("1 source-systems: the rows are over"), "a file over the cap was read");
+  for (const [args, why] of [
+    [["dice-roller"], "unknown argument"], [["--write"], "unknown argument"], [["--apply", rows, "--systems", "windows"], "unknown argument"],
+    [["--apply"], "takes a file"], [["--apply", rows, "--level"], "beside"], [["--gh", "--apply", rows], "reads no source"],
+  ]) {
+    const said = run(...args);
+    assert(said.startsWith("2 ") && said.includes(why), `${args.join(" ")}: ${said}`);
   }
 });
 

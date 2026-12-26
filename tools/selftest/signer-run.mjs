@@ -54,6 +54,7 @@ import { buildSignedCommit, commitMessage, pushSigned, readSignedTree, signRun a
 // The catalogue is built by the prepare job and signed by root code (contract 6.48.0); the suite runs both in one process.
 import { prepareAndSign, prepareDocuments, prepareList, writePrepared } from "../signer/prepare.mjs";
 import { readPrepared, withHeadVerdict } from "../signer/signed.mjs";
+import { applyRows, heldAsServed, unsignedPaths } from "../source-systems.mjs";
 import { test, assert, assertEqual, assertCatalogueLayout, tmp } from "./harness.mjs";
 
 const KEY_A = "TEST-ONLY-DO-NOT-TRUST-index-2026a";
@@ -195,6 +196,58 @@ function headFrom({ index, revocations, trust, sha = "0".repeat(40) }) {
 
 export async function run() {
   console.log("\nthe signer's acts");
+
+  await test("BOT-116: the back-fill's two questions of `signed`, each answered both ways", async () => {
+    const t = makeTree("systems-backfill");
+    const file = "plugins/dice-roller/versions/1.0.0.json";
+    const { "linux-x64": native } = release("dice-roller").artifacts;
+    const noarch = JSON.parse(JSON.stringify(native).replaceAll("linux-x64", "noarch"));
+    const record = (over = {}) => `${JSON.stringify({ ...release("dice-roller"), review: "unreviewed", artifacts: { noarch }, ...over }, null, 2)}\n`;
+    t.addListing("dice-roller");
+    t.write(file, record());
+    const first = t.commit("a listing offered on every system");
+    const issuedAt = new Date("2026-09-19T00:00:00Z");
+    const signedFrom = (index, source) => ({
+      ...headFrom({
+        index: signIndex(buildIndex({ root: t.dir, serial: 1 }), { signer: signerFor(KEY_A), issuedAt }),
+        revocations: signRevocations({ signed: { schema: REVOCATIONS_SCHEMA, serial: 1, revocations: [] } }, { signer: signerFor(KEY_A), issuedAt }),
+        trust: trustDelegating([KEY_A]),
+      }),
+      sha: t.git("commit-tree", `${first}^{tree}`, "-m", `signed\n\nSource-Commit: ${source}${index ? `\nIndex-Source-Commit: ${index}` : ""}`),
+    });
+    const head = signedFrom(first, first);
+    const refusal = async (ask) => { try { await ask(); } catch (e) { return `${e.constructor.name}: ${e.message}`; } return "none"; };
+    const rows = [{ id: "dice-roller", version: "1.0.0", systems: ["windows"] }];
+
+    // Does `signed` carry everything under plugins/?
+    t.write("docs/x.md", "x\n");
+    const elsewhere = t.commit("a change outside plugins/");
+    assertEqual(unsignedPaths({ root: t.dir, sourceCommit: elsewhere, head }).join(), "", "a commit outside plugins/ stopped the run");
+    t.write(file, record({ review: "reviewed" }));
+    const marked = t.commit("a review mark the signer has not served");
+    assertEqual(unsignedPaths({ root: t.dir, sourceCommit: marked, head }).join(), file);
+    // A run that carried the catalogue names the new commit as its Source-Commit alone.
+    assertEqual(unsignedPaths({ root: t.dir, sourceCommit: marked, head: signedFrom(first, marked) }).join(), file, "a carried catalogue read as level");
+    assert((await refusal(() => unsignedPaths({ root: t.dir, sourceCommit: first, head: signedFrom(null, first) }))).startsWith("Refused: "), "a head that names no commit was compared");
+    for (const bad of [{ present: false, reason: "no branch" }, { ...head, verified: false, verify_problems: ["forged"] }]) {
+      assert((await refusal(() => unsignedPaths({ root: t.dir, sourceCommit: first, head: bad }))).startsWith("Refused: `signed` cannot be compared with"), "level against an unverified head");
+      assert((await refusal(() => heldAsServed({ root: t.dir, sourceCommit: first, rows, head: bad }))).startsWith("Refused: `signed` cannot be compared with"), "served against an unverified head");
+    }
+
+    // Would the signer serve the record as written? Not the mark and the systems at once: TRUST-51 puts the served one back.
+    applyRows(t.dir, rows);
+    const both = t.commit("systems on top of the unserved mark");
+    assertEqual(await refusal(() => heldAsServed({ root: t.dir, sourceCommit: both, rows, head })),
+      "Refused: dice-roller 1.0.0: the signer would offer it on noarch, not on windows-x64 (TRUST-51)");
+    t.write(file, record());
+    applyRows(t.dir, rows);
+    const alone = t.commit("systems alone");
+    assertEqual(await refusal(() => heldAsServed({ root: t.dir, sourceCommit: alone, rows, head })), "none");
+    // A catalogue the signer would carry is refused with its reason.
+    t.write(file, record({ systems: ["windows"], artifacts: { noarch: { ...noarch, size: -1 } } }));
+    const broken = t.commit("a record the validator refuses");
+    assert((await refusal(() => heldAsServed({ root: t.dir, sourceCommit: broken, rows, head }))).startsWith("Refused: the signer would not sign this catalogue: "));
+  });
 
   await test("a document that does not verify against the trust.json beside it stops the whole commit", async () => {
     // SERVE-95, and the closure of `dev/couplings.md` gap 20.
