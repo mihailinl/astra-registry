@@ -1027,8 +1027,12 @@ What the log does not contain, stated on the page itself: submissions refused
 before they were ever listed (since the cutover, those are public in the decision
 log, `log/decisions/`, never as issues — MOD-40), reports received and not
 acted on (publishing those publishes an unsubstantiated accusation), and anything
-about installed copies — this registry has no telemetry and cannot tell you how
-many people are running a withdrawn version.
+about installed copies: this registry receives nothing from them. *Amended 2026-12-24:*
+since 24 October 2026, Minice's plugins service records the installs and updates
+that signed-in Astra owners make from the catalogue. It keeps them with the
+account and publishes only totals for each plugin, as the privacy policies say
+(<https://astra.minice.ai/privacy>, 11.7; <https://knice.tech/privacy>, 8.7).
+None of it is in this log.
 
 ## 10. Triage: how long a report takes
 
