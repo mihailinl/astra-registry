@@ -1,0 +1,28 @@
+{
+  "$comment": "Derived from KnlCE/office-files@v0.2.1. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "office-files",
+  "version": "0.2.1",
+  "published_at": "2026-12-26T05:06:55Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "KnlCE/office-files",
+    "tag": "v0.2.1",
+    "commit": "7861137b6e6e7a5f2259087d826832e65aa593b5"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/KnlCE/office-files/releases/download/v0.2.1/office-files-0.2.1-noarch.astraplugin",
+      "filename": "office-files-0.2.1-noarch.astraplugin",
+      "sha256": "932bef5bf0dec850b2f60756cdfc6f8186b81866b54e7f2fe9506afca1174d70",
+      "size": 53194
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}

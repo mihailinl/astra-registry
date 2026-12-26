@@ -1,0 +1,27 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:31aee17258d8518219e945474884c1d2f0edbd679c74fbda3eac805afe8b2d64",
+    "macos-arm64:d28209ef88bf704ddeaa76f84a92012db062df247b6c66db5e73f129286fb7ea",
+    "windows-x64:17df0509cc4530ff1d6a4f6c2175627f0266c70ba656825a4b6dd9e8e4aaf882"
+  ],
+  "commit": "01fb8f8f97c465a8c839a94455c882acf613814e",
+  "decided_at": "2026-12-24T23:02:55Z",
+  "decision_id": "5e753a7d64246d8782b1793c2b14a886",
+  "fingerprint": "0c6e706c60d8dd04",
+  "plugin_id": "bad-apple",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "mihailinl/AstraPlugins",
+  "repository_id": "1203676452",
+  "repository_owner_id": "193032699",
+  "run": "51682485996/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "7f28c023-216d-4738-94de-10aee8023c58",
+  "tag": "bad-apple-v0.1.3",
+  "trigger": "ci",
+  "version": "0.1.3"
+}
