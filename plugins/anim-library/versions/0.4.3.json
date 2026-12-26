@@ -1,0 +1,29 @@
+{
+  "$comment": "Derived from MioHoshiyama67/anim-library@v0.4.3. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "anim-library",
+  "version": "0.4.3",
+  "published_at": "2026-12-26T19:24:15Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "MioHoshiyama67/anim-library",
+    "tag": "v0.4.3",
+    "commit": "e102567f127b61f7db6a3b54c911a348f56f75b2"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/MioHoshiyama67/anim-library/releases/download/v0.4.3/anim-library-0.4.3-noarch.astraplugin",
+      "filename": "anim-library-0.4.3-noarch.astraplugin",
+      "sha256": "4ed007b527da94d69476c65e4c2d787d6f987c6d0430ad3019b6004772fa94c6",
+      "size": 147770
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}
