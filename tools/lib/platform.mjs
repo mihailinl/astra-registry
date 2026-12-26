@@ -69,6 +69,13 @@ export function limitingSystems(os) {
 }
 
 /**
+ * The line by which a commit that adds `systems` to a listed record says so,
+ * one a record. tools/source-systems.mjs prints it and detector A11
+ * (bot/detectors.mjs) reads it.
+ */
+export const systemsTrailer = (id, version, systems) => `Systems-Named: ${id}@${version} ${systems.join(", ")}`;
+
+/**
  * A version record's artifacts as the catalogue offers them.
  *
  * The record's own, unless it carries `systems`: then its one `noarch` bundle
