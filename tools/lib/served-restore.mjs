@@ -67,6 +67,23 @@ export function artifactDigests(doc) {
   return Object.keys(artifacts).sort().map((k) => `${k}:${artifacts[k]?.sha256 ?? ""}`);
 }
 
+/**
+ * A signed release's digests in its version record's terms, which is what a
+ * submission and `main` are compared in. A `noarch` bundle whose record names
+ * its `systems` stands in the catalogue under those systems' keys
+ * (tools/lib/platform.mjs `offeredArtifacts`), and its file name still says
+ * what it is: `<id>-<version>-noarch.astraplugin`, which tools/validate.mjs
+ * holds every record to. Read by key instead, the same bytes would be
+ * `windows-x64:<sha>` here and `noarch:<sha>` on `main`, and a release
+ * submitted again would be refused as other bytes under a published version.
+ */
+export function signedDigests(release) {
+  const artifacts = release?.artifacts ?? {};
+  const rows = Object.keys(artifacts).map((k) =>
+    `${String(artifacts[k]?.filename ?? "").endsWith("-noarch.astraplugin") ? "noarch" : k}:${artifacts[k]?.sha256 ?? ""}`);
+  return [...new Set(rows)].sort();
+}
+
 const pluginsOf = (doc) => (doc?.signed ?? doc)?.plugins ?? [];
 
 /**

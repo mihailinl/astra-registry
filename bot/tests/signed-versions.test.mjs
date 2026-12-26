@@ -57,6 +57,17 @@ test("the same bytes again are the publication that already happened, before sig
   assert.equal(versionStanding({ id: "p", version: "1.1.0", digests: digests(sha("b")), listed, signed: { ok: false, why: "x" } }).verdict, "same");
 });
 
+test("the same bytes offered under the author's named systems are the publication that already happened", () => {
+  // The catalogue lists a `noarch` bundle whose record names `systems` under
+  // those systems' keys, and the submission still says `noarch`.
+  const listed = [record("p", "1.1.0", sha("b"), { systems: ["linux", "windows"] })];
+  const file = { sha256: sha("b"), filename: "p-1.1.0-noarch.astraplugin" };
+  const signed = signedHistoryFrom([{ signed: { plugins: [{ id: "p", releases: [{ version: "1.1.0", artifacts: { "linux-x64": file, "windows-x64": file } }] }] } }]);
+  const again = versionStanding({ id: "p", version: "1.1.0", digests: digests(sha("b")), listed, signed });
+  assert.equal(again.verdict, "same", again.message);
+  assert.equal(versionStanding({ id: "p", version: "1.1.0", digests: digests(sha("c")), listed, signed }).verdict, "taken");
+});
+
 test("a version any signed catalogue ever listed keeps its bytes for ever", () => {
   const listed = [record("p", "1.1.0", sha("b"))];
   // Listed by an OLD catalogue only: the newest no longer carries it, and it is still taken.

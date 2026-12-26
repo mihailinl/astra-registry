@@ -48,6 +48,41 @@ const FROM_MANIFEST = new Map([
 ]);
 
 /**
+ * The systems a version record's `systems` may name, in the words
+ * `plugin.toml`'s `[platform] os` uses, and the platform key each is offered
+ * under in the catalogue. One key a system, because Astra runs on one
+ * architecture of each (SUPPORTED_KEYS); a second one is added here.
+ */
+export const SYSTEM_KEYS = Object.freeze({ linux: "linux-x64", macos: "macos-arm64", windows: "windows-x64" });
+
+/**
+ * The limit an author's `[platform] os` sets on a bundle packed for every
+ * system: the named systems, sorted and unique, or null when it sets none (an
+ * empty list, every system named) or cannot be read as one (a word that is no
+ * system). Null publishes as before, so a list nobody understands never hides
+ * a plugin.
+ */
+export function limitingSystems(os) {
+  if (!Array.isArray(os) || os.length === 0 || !os.every((s) => typeof s === "string" && Object.hasOwn(SYSTEM_KEYS, s))) return null;
+  const named = [...new Set(os)].sort();
+  return named.length < Object.keys(SYSTEM_KEYS).length ? named : null;
+}
+
+/**
+ * A version record's artifacts as the catalogue offers them.
+ *
+ * The record's own, unless it carries `systems`: then its one `noarch` bundle
+ * stands under the key of each named system and under no `noarch` key, because
+ * a client reads `noarch` as every host. The record keeps `noarch`, the key
+ * its file is named by and the one every digest comparison uses.
+ */
+export function offeredArtifacts(doc) {
+  const artifacts = doc?.artifacts ?? {};
+  const named = artifacts.noarch ? limitingSystems(doc.systems) : null;
+  return named ? Object.fromEntries(named.map((s) => [SYSTEM_KEYS[s], artifacts.noarch])) : artifacts;
+}
+
+/**
  * MANIFEST.json's {os, arch} -> the registry's platform key.
  * @returns {string|null} null when the pair has no key at all
  */

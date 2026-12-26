@@ -540,6 +540,54 @@ export async function run() {
       "a low_tools that repeats a name is accepted (schema/version-v1.json uniqueItems)");
   });
 
+  // A record's `systems`: the author's own plugin.toml names fewer systems than
+  // the noarch bundle claims, and the catalogue offers that one file under the
+  // named systems' keys alone. A client reads `noarch` as every host, so the key
+  // may not stay, in `releases[]` or in the flat fields.
+  await test("a noarch release whose record names systems is offered under those systems' keys alone, and one that names none does not move a byte", async () => {
+    const dir = path.join(tmp, "systems");
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.cpSync(path.join(REPO_ROOT, "tests/fixtures/id-collision/plugins/dice-roller"),
+      path.join(dir, "plugins", "dice-roller"), { recursive: true });
+    const versions = path.join(dir, "plugins", "dice-roller", "versions");
+    const base = JSON.parse(fs.readFileSync(path.join(versions, "1.0.0.json"), "utf8"));
+    const [native] = Object.values(base.artifacts);
+    const nativeKey = Object.keys(base.artifacts)[0];
+    const noarch = JSON.parse(JSON.stringify(native).replaceAll(`-${nativeKey}.astraplugin`, "-noarch.astraplugin"));
+    const at = (systems, artifacts = { noarch }) => {
+      const doc = { ...base, artifacts, ...(systems === undefined ? {} : { systems }) };
+      fs.writeFileSync(path.join(versions, "1.0.0.json"), stableStringify(doc));
+      const index = buildIndex({ root: dir, serial: 1 });
+      const errs = validateSchema(JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "schema/index-v1.json"), "utf8")), index);
+      assertEqual(errs.map((e) => `${e.path} ${e.message}`).join(), "", `the catalogue schema refuses systems ${JSON.stringify(systems)}`);
+      return index.signed.plugins.find((p) => p.id === "dice-roller");
+    };
+
+    for (const [systems, keys] of [[["windows"], ["windows-x64"]], [["linux", "windows"], ["linux-x64", "windows-x64"]], [["macos"], ["macos-arm64"]]]) {
+      const entry = at(systems);
+      const [release] = entry.releases;
+      assertEqual(Object.keys(release.artifacts).sort().join(), keys.join(), `systems ${systems}`);
+      for (const k of keys) assertEqual(stableStringify(release.artifacts[k]), stableStringify(noarch), `${k} is not the noarch file itself`);
+      assertEqual(Object.keys(entry.platform_downloads).sort().join(), keys.join(), `the flat fields for ${systems}`);
+      assertEqual(entry.download_url, "", "a platform-agnostic URL beside a limited release");
+      assert(!Object.hasOwn(release, "systems"), "`systems` itself reached the catalogue");
+      assertEqual(errorsMatching((await validateTree(dir)).report, "systems").length, 0, `the record is refused with systems ${systems}`);
+    }
+
+    const today = stableStringify(at(undefined));
+    assert(today.includes('"noarch"'), "the control is not a noarch release");
+    // The generator runs before the validator in places, and it never hides a
+    // plugin over a list it cannot read.
+    for (const odd of [[], ["linux", "macos", "windows"], ["windows", "templeos"], "windows"]) {
+      assertEqual(stableStringify(at(odd)), today, `systems ${JSON.stringify(odd)} moved the catalogue`);
+      assert(errorsMatching((await validateTree(dir)).report, "systems").length > 0, `the validator accepts systems ${JSON.stringify(odd)}`);
+    }
+    at(["windows", "linux"]);
+    assertEqual(errorsMatching((await validateTree(dir)).report, "systems is not sorted").length, 1, "an unsorted list is accepted");
+    at(["windows"], { [nativeKey]: native });
+    assertEqual(errorsMatching((await validateTree(dir)).report, "beside no `noarch` artifact").length, 1, "systems beside a native artifact is accepted");
+  });
+
   // ID-77 (contract 6.34.0): Astra installs an update without asking only
   // when the entry's `owner_id` equals the repository owner's numeric id it
   // recorded at install. So the member is the identity record's
