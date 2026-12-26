@@ -565,7 +565,7 @@
 "ui_contributions"
 ],
 "description":"The best replacement for “Anim Studio” is - Control the avatar’s animations and Astra’s behavior. The plugin makes it possible to configure at what point and under what conditions a specific…",
-"download_url":"https://github.com/MioHoshiyama67/anim-studio-plus/releases/download/v1.7.7/anim-studio-plus-1.7.7-noarch.astraplugin",
+"download_url":"https://github.com/MioHoshiyama67/anim-studio-plus/releases/download/v1.7.8/anim-studio-plus-1.7.8-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -585,9 +585,9 @@
 "name":"Контроллер Animation",
 "owner_id":373954753,
 "platform_downloads":{
-"linux-x64":"https://github.com/MioHoshiyama67/anim-studio-plus/releases/download/v1.7.7/anim-studio-plus-1.7.7-noarch.astraplugin",
-"noarch":"https://github.com/MioHoshiyama67/anim-studio-plus/releases/download/v1.7.7/anim-studio-plus-1.7.7-noarch.astraplugin",
-"windows-x64":"https://github.com/MioHoshiyama67/anim-studio-plus/releases/download/v1.7.7/anim-studio-plus-1.7.7-noarch.astraplugin"
+"linux-x64":"https://github.com/MioHoshiyama67/anim-studio-plus/releases/download/v1.7.8/anim-studio-plus-1.7.8-noarch.astraplugin",
+"noarch":"https://github.com/MioHoshiyama67/anim-studio-plus/releases/download/v1.7.8/anim-studio-plus-1.7.8-noarch.astraplugin",
+"windows-x64":"https://github.com/MioHoshiyama67/anim-studio-plus/releases/download/v1.7.8/anim-studio-plus-1.7.8-noarch.astraplugin"
 },
 "readme_file":{
 "path":"assets/a5618e3ef124edadbcb0cd3dc1f655cecfd305b0c19269958044748d10b9f0a1.md",
@@ -595,6 +595,37 @@
 "size":15882
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"anim-studio-plus-1.7.8-noarch.astraplugin",
+"sha256":"9107c345c4443b4137d3ff59174b115f0ef8c3e908692f0b530a44f78eda641b",
+"size":771779,
+"url":"https://github.com/MioHoshiyama67/anim-studio-plus/releases/download/v1.7.8/anim-studio-plus-1.7.8-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"triggers",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"fire_trigger":{
+"reason":"Plays the avatar's animation states and speaks the phrases through the Astra commands that the Animation Controller tab creates for you."
+}
+},
+"protocol":1,
+"published_at":"2026-12-26T19:34:56Z",
+"release":{
+"commit":"7d0d0f34d8c57ec8efed0e895191719c7114a3f5",
+"kind":"github_release",
+"repo":"MioHoshiyama67/anim-studio-plus",
+"tag":"v1.7.8"
+},
+"review":"unreviewed",
+"version":"1.7.8"
+},
 {
 "artifacts":{
 "noarch":{
@@ -664,8 +695,8 @@
 "repo":"MioHoshiyama67/anim-studio-plus"
 },
 "stars":0,
-"updated_at":"2026-12-26T19:22:46Z",
-"version":"1.7.7"
+"updated_at":"2026-12-26T19:34:56Z",
+"version":"1.7.8"
 },
 {
 "added_at":"2026-08-22",
@@ -8875,6 +8906,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":234
+"serial":235
 }
 }

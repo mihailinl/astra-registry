@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:9107c345c4443b4137d3ff59174b115f0ef8c3e908692f0b530a44f78eda641b"
+  ],
+  "commit": "7d0d0f34d8c57ec8efed0e895191719c7114a3f5",
+  "decided_at": "2026-12-26T19:37:45Z",
+  "decision_id": "1aae34d6bce3d71caf4beb4429a140fa",
+  "fingerprint": "e063ebb33794c71e",
+  "plugin_id": "anim-studio-plus",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "MioHoshiyama67/anim-studio-plus",
+  "repository_id": "1512781824",
+  "repository_owner_id": "373954753",
+  "run": "51998024386/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "664078a6-06ae-4002-9031-ca88a1a7ca8b",
+  "tag": "v1.7.8",
+  "trigger": "ci",
+  "version": "1.7.8"
+}
