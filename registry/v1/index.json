@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"kXp/hkFuFCr3T+ht8ugS1Tiou7YUHLruqKfDyEF3o2+EH2aGzrJPUM1Q8b0dhj1k0dccttH3z6ejfZtbqzmpCQ=="
+"sig":"qv1r5MX0a+i4KuyeE25t8/446TRTBejhVPWBtRnDM19+/dDyzN/slmGrDOS2xlqXLp83csCiMCikdb+dSveICw=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-25T20:23:41Z",
-"issued_at":"2026-12-26T20:23:41Z",
+"expires_at":"2027-01-26T03:41:28Z",
+"issued_at":"2026-12-27T03:41:28Z",
 "plugins":[
 {
 "added_at":"2026-12-26",
@@ -2967,7 +2967,7 @@
 "ui_contributions"
 ],
 "description":"Free AI for Astra and photo generation.",
-"download_url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.33/dwertyfa-prime-ai-0.2.33-noarch.astraplugin",
+"download_url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.34/dwertyfa-prime-ai-0.2.34-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -2981,9 +2981,9 @@
 "name":"PrimeAI",
 "owner_id":332264680,
 "platform_downloads":{
-"linux-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.33/dwertyfa-prime-ai-0.2.33-noarch.astraplugin",
-"noarch":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.33/dwertyfa-prime-ai-0.2.33-noarch.astraplugin",
-"windows-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.33/dwertyfa-prime-ai-0.2.33-noarch.astraplugin"
+"linux-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.34/dwertyfa-prime-ai-0.2.34-noarch.astraplugin",
+"noarch":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.34/dwertyfa-prime-ai-0.2.34-noarch.astraplugin",
+"windows-x64":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.34/dwertyfa-prime-ai-0.2.34-noarch.astraplugin"
 },
 "readme_file":{
 "path":"assets/d1a220c9f44c8c915c9b8c8630263a33263df4f7be352e4df5494ad762d87365.md",
@@ -2991,6 +2991,44 @@
 "size":1121
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"dwertyfa-prime-ai-0.2.34-noarch.astraplugin",
+"sha256":"a1083f5385d20211f588cfe3580f8028465f42592e38cb997cbbddb09e013cc5",
+"size":341936,
+"url":"https://github.com/SpherePrime/PrimeAi/releases/download/v0.2.34/dwertyfa-prime-ai-0.2.34-noarch.astraplugin"
+}
+},
+"capabilities":[
+"ai_provider",
+"image_provider",
+"tools",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"push_to_ui":{
+"reason":"Opens the PrimeAI subscription page in Astra automatically when usage limits are exhausted"
+},
+"read_user_identity":{
+"reason":"Counts generation limits using Astra's per-plugin anonymous identity instead of device identifiers"
+},
+"request_settings_change":{
+"reason":"Switches Astra's chat and image providers to PrimeAI after your confirmation"
+}
+},
+"protocol":1,
+"published_at":"2026-12-27T03:37:33Z",
+"release":{
+"commit":"01a0505494442f61a43e0847f6dd500ae1fbd91b",
+"kind":"github_release",
+"repo":"SpherePrime/PrimeAi",
+"tag":"v0.2.34"
+},
+"review":"unreviewed",
+"version":"0.2.34"
+},
 {
 "artifacts":{
 "noarch":{
@@ -3855,8 +3893,8 @@
 "repo":"SpherePrime/PrimeAi"
 },
 "stars":0,
-"updated_at":"2026-12-21T03:37:54Z",
-"version":"0.2.33"
+"updated_at":"2026-12-27T03:37:33Z",
+"version":"0.2.34"
 },
 {
 "added_at":"2026-10-25",
@@ -8944,6 +8982,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":236
+"serial":237
 }
 }
