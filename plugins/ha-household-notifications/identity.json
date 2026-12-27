@@ -1,0 +1,8 @@
+{
+  "schema": "astra.registry.identity/1",
+  "plugin_id": "ha-household-notifications",
+  "repository_id": "1514254020",
+  "repository_owner_id": "273563902",
+  "repo": "host0001430-ux/astra-ha-household-notifications",
+  "token_hash": "b1ccb4aef037cb43"
+}

@@ -1,0 +1,19 @@
+{
+  "$comment": "Derived from host0001430-ux/astra-ha-household-notifications@v0.3.0 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "ha-household-notifications",
+  "name": "Home Assistant Household Notifications",
+  "summary": "Local Home Assistant events with structured details and native Astra voice or command triggers.",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "host0001430-ux/astra-ha-household-notifications"
+  },
+  "added_at": "2026-12-27",
+  "description": "Local Home Assistant events with structured details and native Astra voice or command triggers.",
+  "author": {
+    "name": "Household Notifications contributors"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md"
+}
