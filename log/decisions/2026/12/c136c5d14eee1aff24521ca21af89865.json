@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:bc43aeb268a941db2b4a545c35186eb8f2199de68c6885c8a785d334d4b0ee66"
+  ],
+  "commit": "ca309710c96cf67674d1664066af22b9c184dca6",
+  "decided_at": "2026-12-27T20:22:22Z",
+  "decision_id": "c136c5d14eee1aff24521ca21af89865",
+  "fingerprint": "229ff0eb77927445",
+  "plugin_id": "music-controller",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "Voltur792/astra-music",
+  "repository_id": "1394395108",
+  "repository_owner_id": "232130437",
+  "run": "52166028150/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "9c5caa4c-a814-4788-9bb3-74b0ed352f4b",
+  "tag": "v2.5.5",
+  "trigger": "ci",
+  "version": "2.5.5"
+}
