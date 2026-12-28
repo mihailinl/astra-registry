@@ -1690,9 +1690,9 @@ await test("build-index.yml hears every workflow that commits, by the name in th
   assert(committers.length >= 5,
     `the contents: write scan found ${committers.length} committing workflows and found 7 on 2026-09-22; ` +
     `this is a broken read of the workflow YAML, not a smaller repository`);
-  assert(heardCommitters.length >= 3,
-    `build-index.yml hears ${heardCommitters.length} of this repository's committing workflows and heard 4 on ` +
-    `2026-09-22; a name was dropped from the list, or a workflow was renamed out from under it`);
+  assert(heardCommitters.length >= 5,
+    `build-index.yml hears ${heardCommitters.length} of this repository's committing workflows and heard 5 on ` +
+    `2026-12-26; a name was dropped from the list, or a workflow was renamed out from under it`);
 
   // DORMANT gets its own word in the output rather than being folded into the
   // pass, the way `tools/cutover-preflight.mjs` gives "never asked" its own

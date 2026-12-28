@@ -1,0 +1,19 @@
+{
+  "note": "The `[platform]` tables of fourteen listed plugins, as each author's source plugin.toml has them at the commit its release was built from, and the systems a version record then names. Every one of these releases is one noarch bundle whose packed plugin.toml has the table emptied. Reduced to the lines the rule reads (`node tools/source-systems.mjs` reads the real files).",
+  "cases": [
+    {"id": "anim-studio", "version": "1.5.1", "commit": "24a3349d23bc85c2071e37957ca9904ab550eac3", "platform": ["[platform]", "os = [\"windows\"]", "arch = []"], "systems": ["windows"]},
+    {"id": "astra-chess", "version": "0.1.19", "commit": "3e0b317fd8b83c83c7340e068904b58e4035399c", "platform": ["[platform]", "os = [\"linux\", \"windows\"]", "arch = [\"x86_64\"]"], "systems": ["linux", "windows"]},
+    {"id": "companion-life", "version": "1.8.3", "commit": "eb67060a6c193b3bb3343250e74e30287b278889", "platform": ["[platform]", "os = [\"windows\"]", "arch = []"], "systems": ["windows"]},
+    {"id": "denchik-vroid-manager", "version": "1.1.7", "commit": "cf347a05cfa3363253d08b8f2be5819b64fd0536", "platform": ["[platform]", "os = [\"windows\"]", "arch = [\"x86_64\"]"], "systems": ["windows"]},
+    {"id": "fbx-to-vrm-clicks", "version": "1.4.1", "commit": "c2e430024285ec3050941e89016716efc1080ee9", "platform": ["[platform]", "os = [\"linux\", \"windows\"]", "arch = [\"x86_64\"]"], "systems": ["linux", "windows"]},
+    {"id": "game-companion", "version": "0.1.1", "commit": "06930d2f76791b64b6d74a82868147c1198a37c8", "platform": ["[platform]", "os = [\"windows\"]"], "systems": ["windows"]},
+    {"id": "knowledge-graph", "version": "0.2.0", "commit": "67ba2bf4fe9896a71244baa719b4d414be277696", "platform": ["[platform]", "os = [\"linux\", \"windows\"]", "arch = [\"x86_64\"]"], "systems": ["linux", "windows"]},
+    {"id": "mousetrap", "version": "0.1.27", "commit": "f6d5e8d5e48ded06eab8f8b47567f48abc6dc91b", "platform": ["[platform]", "os = [\"windows\"]"], "systems": ["windows"]},
+    {"id": "music-control", "version": "0.4.1", "commit": "e7c4047842b43c100e4077e27e10c149fd0288d7", "platform": ["[platform]", "os = [\"windows\"]"], "systems": ["windows"]},
+    {"id": "nya-control", "version": "0.1.2", "commit": "7dfdf9265970cc7bb39e5c82e4b1a50431037eef", "platform": ["[platform]", "os = [\"windows\"]"], "systems": ["windows"]},
+    {"id": "office-files", "version": "0.2.1", "commit": "7861137b6e6e7a5f2259087d826832e65aa593b5", "platform": ["[platform]", "os = [\"windows\", \"linux\"]", "arch = [\"x86_64\"]"], "systems": ["linux", "windows"]},
+    {"id": "screen-translator", "version": "0.2.7", "commit": "f7b1bb8e47712a044e1284f6ffecf309b6d96932", "platform": ["[platform]", "os = [\"windows\"]", "arch = []"], "systems": ["windows"]},
+    {"id": "stream-companion", "version": "0.1.5", "commit": "b8d6b49fd0bb150e27610848c01146e3252b7b84", "platform": ["[platform]", "os = [\"windows\"]", "arch = []"], "systems": ["windows"]},
+    {"id": "wallpaper-engine", "version": "1.1.2", "commit": "2e829047b5499f2e5918a26c4574f00896ea1a38", "platform": ["[platform]", "os = [\"windows\"]", "arch = [\"x86_64\"]"], "systems": ["windows"]}
+  ]
+}

@@ -509,6 +509,18 @@ function checkVersionDoc(plugin, version, ctx) {
       report.error(where, "low_tools is not sorted", "bot/lib/derive.mjs writes it sorted; a hand edit did not.");
     }
   }
+  // `systems` limits where one bundle packed for every host is offered
+  // (tools/lib/platform.mjs `offeredArtifacts`), so it means nothing beside a
+  // bundle that says its own host, and the record is its one written form.
+  if (doc.systems !== undefined) {
+    if (!Object.hasOwn(doc.artifacts ?? {}, "noarch")) {
+      report.error(where, "names `systems` beside no `noarch` artifact",
+        "A bundle built for one host is offered on that host alone already. The bot writes `systems` for a noarch bundle only.");
+    }
+    if (Array.isArray(doc.systems) && [...doc.systems].map(String).sort().join("\u0000") !== doc.systems.map(String).join("\u0000")) {
+      report.error(where, "systems is not sorted", "bot/lib/derive.mjs writes it sorted; a hand edit did not.");
+    }
+  }
   // The permission words, which are the version record's display strings: the
   // consent sheet shows them before the user has agreed to anything.
   for (const [field, value] of displayStrings(doc)) {

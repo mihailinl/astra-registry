@@ -62,10 +62,16 @@ const CONCURRENCY = 4;
 export function pinnedArtifacts(indexDoc) {
   const out = [];
   const skipped = [];
+  // One file under several keys (a noarch bundle limited to its author's
+  // systems) is one request, one hash and one row, under its first key.
+  const seen = new Set();
   for (const p of indexDoc?.signed?.plugins ?? []) {
     for (const rel of p.releases ?? []) {
       for (const [target, art] of Object.entries(rel.artifacts ?? {})) {
         const row = { id: p.id, version: rel.version, target, url: art.url, sha256: art.sha256, size: art.size };
+        const file = JSON.stringify([art.url, art.sha256, art.size]);
+        if (seen.has(file)) continue;
+        seen.add(file);
         if (typeof art.sha256 === "string" && typeof art.size === "number" && typeof art.url === "string") out.push(row);
         else skipped.push(row);
       }

@@ -89,7 +89,7 @@ on:
     # because detectors has to hear every name the signer hears
     # (bot/tests/workflows.test.mjs); the edit that drops it from sign.yml is
     # held for the coordinator, and this name goes with it.
-    workflows: ["Ingest", "Plugins ingest", "Plugins moderation", "Operator", "Migration baseline", "publisher re-check", "Keepalive"]
+    workflows: ["Ingest", "Plugins ingest", "Plugins moderation", "Operator", "Migration baseline", "publisher re-check", "Keepalive", "Systems back-fill"]
     types: [completed]
 
   schedule:

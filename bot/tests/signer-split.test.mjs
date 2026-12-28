@@ -21,9 +21,10 @@ import test from "node:test";
 import { CATALOGUE_PATHSPEC as BUILD_PATHSPEC } from "../../tools/build-index.mjs";
 import { cleanEnv, fixtureEnv } from "../../tools/lib/git-env.mjs";
 import { stableStringify } from "../../tools/lib/canonical.mjs";
-import { FLAT_PROJECTION_KEYS } from "../../tools/lib/platform.mjs";
+import { FLAT_PROJECTION_KEYS, SYSTEM_KEYS } from "../../tools/lib/platform.mjs";
 import { restoreServedBytes } from "../../tools/lib/served-restore.mjs";
-import { NOARCH_FLAT_KEYS, mayServeInPlace, newestReleaseMembers, servedRecordKey } from "../../tools/lib/signed-shape.mjs";
+import { signedHistoryFrom } from "../../tools/lib/signed-versions.mjs";
+import { NOARCH_FLAT_KEYS, SYSTEM_ARTIFACT_KEYS, mayServeInPlace, newestReleaseMembers, servedRecordKey } from "../../tools/lib/signed-shape.mjs";
 import {
   CATALOGUE_PATHSPEC, PREPARED_SCHEMA, inertLine, readPrepared, rootCatalogueGate, rootListGate, servedRecordProblem,
   supersetProblem,
@@ -482,6 +483,76 @@ test("one predicate: root's TRUST-51 and the prepare job's restore answer alike,
 
 test("root's flat keys for a noarch artifact are tools/lib/platform.mjs's, held equal", () => {
   assert.deepEqual([...NOARCH_FLAT_KEYS], [...FLAT_PROJECTION_KEYS]);
+  assert.deepEqual([...SYSTEM_ARTIFACT_KEYS], Object.values(SYSTEM_KEYS).sort());
+});
+
+// The one narrowing TRUST-51 takes in place: a noarch file whose record came to
+// name `systems`. Asked of all three readers at once, the predicate, the
+// prepare job's restore (against the head, and against the history alone) and
+// root's re-check, so none can answer differently.
+const NARROW = (() => {
+  const file = { sha256: "a".repeat(64), size: 1, url: "https://example.invalid/hello-1.0.0-noarch.astraplugin", filename: "hello-1.0.0-noarch.astraplugin" };
+  const rel = (keys, more = {}, of = file) => ({
+    version: "1.0.0", published_at: "2026-09-19T00:00:00Z", capabilities: ["tools"], low_tools: [], permissions: {}, review: "unreviewed",
+    release: { repo: "o/hello", tag: "v1.0.0" }, artifacts: Object.fromEntries(keys.map((k) => [k, of])), ...more,
+  });
+  const entry = (r) => ({ id: "hello", ...newestReleaseMembers(r), releases: [r] });
+  const doc = (r) => ({ signed: { plugins: [entry(r)] } });
+  const answers = (candidate, served) => {
+    const byHead = restoreServedBytes({ candidate: doc(candidate), headDoc: doc(served), history: { ok: false, why: "test" } });
+    const history = signedHistoryFrom([doc(served)]);
+    return {
+      predicate: mayServeInPlace(candidate, served),
+      restore: byHead.restored.length === 0 && byHead.alerts.length === 0 && byHead.candidate.signed.plugins[0].releases[0] === candidate,
+      history: restoreServedBytes({ candidate: doc(candidate), headDoc: null, history }).failures.length === 0,
+      root: servedRecordProblem(doc(candidate), { present: true, verified: true, documents: { index: doc(served) } }) === null,
+    };
+  };
+  return { file, rel, answers };
+})();
+const ALL_TAKE = { predicate: true, restore: true, history: true, root: true };
+const ALL_REFUSE = { predicate: false, restore: false, history: false, root: false };
+
+test("TRUST-51: the same file offered on fewer systems stands in place of the served record", () => {
+  const { rel, answers } = NARROW;
+  for (const [now, then] of [
+    [["windows-x64"], ["noarch"]], [["linux-x64", "windows-x64"], ["noarch"]], [["macos-arm64"], ["noarch"]],
+    [["windows-x64"], ["linux-x64", "windows-x64"]], [["macos-arm64"], ["linux-x64", "macos-arm64"]],
+  ]) assert.deepEqual(answers(rel(now), rel(then)), ALL_TAKE, `${then} -> ${now}`);
+});
+
+test("TRUST-51: a system added, or put in another's place, is refused in place", () => {
+  const { rel, answers } = NARROW;
+  for (const [now, then] of [
+    [["noarch"], ["windows-x64"]], [["noarch"], ["linux-x64", "windows-x64"]], [["linux-x64", "windows-x64"], ["windows-x64"]],
+    [["linux-x64"], ["windows-x64"]], [["linux-x64", "macos-arm64"], ["linux-x64", "windows-x64"]],
+  ]) assert.deepEqual(answers(rel(now), rel(then)), ALL_REFUSE, `${then} -> ${now}`);
+});
+
+test("TRUST-51: fewer systems with any other file is refused", () => {
+  const { file, rel, answers } = NARROW;
+  for (const over of [{ sha256: "b".repeat(64) }, { size: 2 }, { url: "https://evil.invalid/hello-1.0.0-noarch.astraplugin" }, { filename: "bye-1.0.0-noarch.astraplugin" }]) {
+    assert.deepEqual(answers(rel(["windows-x64"], {}, { ...file, ...over }), rel(["noarch"])), ALL_REFUSE, JSON.stringify(over));
+  }
+  // Two files under two systems is not one file narrowed, whichever of them was served.
+  const two = rel(["linux-x64", "windows-x64"]);
+  two.artifacts["linux-x64"] = { ...file, sha256: "b".repeat(64) };
+  assert.deepEqual(answers(two, rel(["noarch"])), ALL_REFUSE);
+  // A bundle built for one system, its sibling dropped: a file is gone, and nothing was narrowed.
+  const native = { ...file, url: "https://example.invalid/hello-1.0.0-windows-x64.astraplugin", filename: "hello-1.0.0-windows-x64.astraplugin" };
+  const pair = rel(["windows-x64"], {}, native);
+  assert.deepEqual(answers(pair, { ...pair, artifacts: { ...pair.artifacts, "linux-x64": native } }), ALL_REFUSE);
+});
+
+test("TRUST-51: a narrowing carries no other change with it", () => {
+  const { rel, answers } = NARROW;
+  for (const more of [{ permissions: { network: {} } }, { capabilities: ["tools", "client"] }, { low_tools: ["roll"] }, { protocol: 2 }, { min_astra_version: "9.9.9" }]) {
+    assert.deepEqual(answers(rel(["windows-x64"], more), rel(["noarch"])), ALL_REFUSE, JSON.stringify(more));
+  }
+  // A review mark moves in place alone and not beside a narrowing. The history
+  // holds no mark, so it cannot tell; the head's record can, and it is asked first.
+  assert.deepEqual(answers(rel(["windows-x64"], { review: "reviewed" }), rel(["noarch"])), { ...ALL_REFUSE, history: true });
+  assert.deepEqual(answers(rel(["windows-x64"], { review: "reviewed" }), rel(["windows-x64"])), ALL_TAKE);
 });
 
 test("the withdrawal-only run signs a list that keeps every entry at `signed`'s head", () => {

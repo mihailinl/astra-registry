@@ -1169,6 +1169,26 @@ At most three listings are withheld in one run, the ones seen gone first; the
 rest wait for the next run, and the commit job warns (`asset_gone_cap`), since
 many at once is more often GitHub misbehaving than many authors.
 
+### 7.16 Naming the systems of releases already listed (BOT-116)
+
+A script plugin whose author wrote `os = ["windows"]` and whose bundle was
+packed for every system is offered on every system until its version record
+names `systems`. New releases get the member when they are published. For the
+ones listed before that, run once, from `main`:
+
+    gh workflow run systems-backfill.yml
+
+It takes no input, finds the plugins itself, and makes one commit whose message
+names every record it changed; the signer and the detectors hear it. Green with
+no commit means there was nothing left to name. Red means nothing was pushed,
+and the last step says why; run it again once that has passed. The usual one is
+`main holds N change(s) under plugins/ that no signed catalogue carries`: the
+signer is behind and catches up on its own.
+
+To take `systems` off a record again, the author publishes a new release whose
+`plugin.toml` names the system. An edit by hand is what detector A11 pages for,
+and TRUST-51 serves the old record regardless.
+
 ## 8. Testing the chain without any real key
 
 Never rehearse with the production root. `tools/testkeys/` exists so you do not

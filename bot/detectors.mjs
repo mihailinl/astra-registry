@@ -63,6 +63,7 @@ import {
 } from "../tools/lib/sources.mjs";
 import { SOURCE_PATHSPEC as REVOCATIONS_PATHSPEC } from "../tools/lib/revocations.mjs";
 import { CATALOGUE_PATHSPEC } from "../tools/build-index.mjs";
+import { limitingSystems, systemsTrailer } from "../tools/lib/platform.mjs";
 import { GRACE_MINUTES, minutesSince, withinGrace } from "../tools/served-set/report.mjs";
 
 export const DETECTORS = ["A1", "A3", "A5", "A7", "A9", "A11"];
@@ -861,6 +862,16 @@ function sourceChangedIn(git, sha, file) {
  *      whose `review` entry does not record exactly that set as
  *      `low_tools[<version>]` — `A11_REVIEWED_LOW_TOOLS_UNNAMED`.
  *
+ * And one about `systems`, where the author's own line limits a noarch bundle:
+ *
+ *   6. a committed record's `systems` changed by anything but the back-fill,
+ *      whose commit names each record and list (`Systems-Named:`,
+ *      tools/source-systems.mjs), takes systems away and changes nothing else
+ *      of the record — `A11_SYSTEMS_CHANGED`. The catalogue takes a narrowing
+ *      in place (TRUST-51), so an edit nobody asked for would end a listing on
+ *      the systems it names. A record whose artifacts changed too is another
+ *      cut of the release, which is a publication and A1's to judge.
+ *
  * **Clauses 1 and 2 are judged per commit, on what that commit changed
  * itself,** because the row asks what a COMMIT adds and carries. A non-merge
  * is read against its parent; a merge only on its own resolution
@@ -1040,6 +1051,19 @@ const lowToolsOf = (read) => (read.doc && Object.hasOwn(read.doc, "low_tools")
   ? { has: true, value: read.doc.low_tools }
   : { has: false, value: undefined });
 const sameLowTools = sameMark;
+const systemsOf = (read) => (read.doc && Object.hasOwn(read.doc, "systems")
+  ? { has: true, value: read.doc.systems }
+  : { has: false, value: undefined });
+
+/** Is this change of one record's `systems` the back-fill's: named in the message, only taking systems away, alone? */
+function backfillNarrowed(message, id, version, before, after) {
+  const { systems: was, ...restBefore } = before.doc;
+  const { systems: now, ...restAfter } = after.doc;
+  const narrower = Array.isArray(now) && limitingSystems(now) !== null &&
+    (was === undefined || (Array.isArray(was) && now.length < was.length && now.every((s) => was.includes(s))));
+  return narrower && JSON.stringify(restBefore) === JSON.stringify(restAfter) &&
+    String(message ?? "").split("\n").includes(systemsTrailer(id, version, now));
+}
 
 /** The moderation-log entries a commit adds — its own additions, for a merge. */
 function addedLogEntries(git, sha, changes) {
@@ -1079,6 +1103,19 @@ function judgeReview(git, { sha, file, status, before, after, entries }, finding
       message: `${sha.slice(0, 12)} ${after.present ? "changed" : "deleted"} ${file}'s low_tools from ` +
         `${describeMark(lowWas)} to ${describeMark(lowNow)}; the member is written once, when the record is ` +
         "added, and a review and Astra both read it as what the bundle was probed to declare",
+      plugin_id: id,
+      hex: sha,
+    });
+  }
+  if (after.present && !sameMark(systemsOf(before), systemsOf(after)) &&
+    JSON.stringify(before.doc.artifacts) === JSON.stringify(after.doc.artifacts) &&
+    !backfillNarrowed(git.message(sha), id, version, before, after)) {
+    findings.push({
+      detector: "A11",
+      code: "A11_SYSTEMS_CHANGED",
+      message: `${sha.slice(0, 12)} changed ${file}'s systems from ${describeMark(systemsOf(before))} to ` +
+        `${describeMark(systemsOf(after))}, and is not the back-fill, which names the record and its list in a ` +
+        "`Systems-Named:` line, only takes systems away and changes nothing else",
       plugin_id: id,
       hex: sha,
     });

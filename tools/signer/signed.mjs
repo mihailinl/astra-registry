@@ -1153,7 +1153,7 @@ export function rootCatalogueGate({ prepared, serial, head }) {
  * every (id, version) both `signed`'s head and the prepared catalogue list,
  * the prepared release record may stand in the served one's place
  * (`mayServeInPlace`, tools/lib/signed-shape.mjs: the whole record but its
- * `review` mark), and an entry whose newest release is one of them carries
+ * `review` mark, or its one noarch file on fewer systems), and an entry whose newest release is one of them carries
  * the members that release derives (`newestMembersProblem`), or the
  * catalogue is refused and carried. The prepare job restores the head's
  * record where `main` re-cut a listed version (`servedBytesProblems`,

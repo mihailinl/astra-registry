@@ -220,7 +220,8 @@ export function newestReleaseMembers(latest) {
 }
 
 /**
- * A release record as TRUST-51 compares it: the whole record but its `review`
+ * A release record as TRUST-51 compares it (`mayServeInPlace` below adds the
+ * one narrowing it allows): the whole record but its `review`
  * mark, canonical. A moderator's mark moves from `unreviewed` to `reviewed`
  * on a version clients already hold; nothing else of a signed record ever
  * does (203 `signed` commits to 2026-12-18), so the permissions, tools,
@@ -233,8 +234,50 @@ export function servedRecordKey(release) {
   return stableStringify(rest);
 }
 
-/** Whether `candidate` may stand where a signed catalogue served `served`, for one (id, version). */
-export const mayServeInPlace = (candidate, served) => servedRecordKey(candidate) === servedRecordKey(served);
+/**
+ * The keys a noarch bundle limited to its author's systems stands under:
+ * tools/lib/platform.mjs's SYSTEM_KEYS, spelt again here for the reason
+ * NOARCH_FLAT_KEYS is, and held equal by the same suite.
+ */
+export const SYSTEM_ARTIFACT_KEYS = Object.freeze(["linux-x64", "macos-arm64", "windows-x64"]);
+
+/**
+ * The records `release` may have been served as before it was narrowed: the
+ * same file under `noarch`, or under more of the systems. Empty for any record
+ * that is not one noarch file limited to some of them.
+ *
+ * Built out of `release` itself, so each differs from it in which systems the
+ * one file is offered on and in nothing else: a served record that names
+ * another url, digest, size, permission or tool equals none of them.
+ */
+export function widerRecords(release) {
+  const artifacts = release?.artifacts;
+  const keys = artifacts && typeof artifacts === "object" ? Object.keys(artifacts) : [];
+  if (keys.length === 0 || keys.length >= SYSTEM_ARTIFACT_KEYS.length || !keys.every((k) => SYSTEM_ARTIFACT_KEYS.includes(k))) return [];
+  const file = artifacts[keys[0]];
+  if (!String(file?.filename ?? "").endsWith("-noarch.astraplugin")) return [];
+  if (!keys.every((k) => stableStringify(artifacts[k]) === stableStringify(file))) return [];
+  const under = (at) => ({ ...release, artifacts: Object.fromEntries(at.map((k) => [k, file])) });
+  // Three systems, so the only wider list that still leaves one out is one longer than a list of one.
+  const more = keys.length === 1 ? SYSTEM_ARTIFACT_KEYS.filter((k) => k !== keys[0]).map((k) => under([keys[0], k])) : [];
+  return [under(["noarch"]), ...more];
+}
+
+/**
+ * Whether `candidate` may stand where a signed catalogue served `served`, for
+ * one (id, version): the same record but for its `review` mark, or the same
+ * record, mark included, with its one noarch file offered on fewer systems.
+ *
+ * One direction. The bytes a client holds do not change either way, but adding
+ * a system in place would offer a release where its author's own line said it
+ * does not run, on the word of whoever edited the record; the author's next
+ * release does that. Nor does a narrowing carry another change with it.
+ */
+export function mayServeInPlace(candidate, served) {
+  if (servedRecordKey(candidate) === servedRecordKey(served)) return true;
+  const whole = stableStringify(served ?? null);
+  return widerRecords(candidate).some((w) => stableStringify(w) === whole);
+}
 
 /**
  * Why an entry's newest-release members are not the ones its `releases[0]`

@@ -186,6 +186,16 @@ await test("a same-length replacement is caught by the etag, not the length", as
   }
 });
 
+await test("one file listed under two systems is asked about once", async () => {
+  const twice = structuredClone(index);
+  const { artifacts } = twice.signed.plugins[1].releases[0];
+  artifacts["windows-x64"] = artifacts["linux-x64"];
+  const before = counters.requests;
+  const report = await runAssetCheck({ indexDoc: twice, cache: {} });
+  assert.equal(report.results.length, 2);
+  assert.equal(counters.requests - before, 2);
+});
+
 await test("an entry with no digest is skipped rather than fetched", async () => {
   const staging = JSON.parse(JSON.stringify(index));
   delete staging.signed.plugins[0].releases[0].artifacts["linux-x64"].sha256;

@@ -288,7 +288,7 @@
         },
         "download_url": {
           "type": "string",
-          "description": "Legacy platform-agnostic URL. Empty except for a `noarch` release, which has genuinely one artifact for every host."
+          "description": "Legacy platform-agnostic URL. Empty except for a `noarch` release, which has genuinely one artifact for every host. A noarch bundle whose version record names `systems` is listed under those systems' keys instead, in `releases[].artifacts` and in `platform_downloads`, with no `noarch` key and this empty."
         },
         "platform_downloads": {
           "type": "object",

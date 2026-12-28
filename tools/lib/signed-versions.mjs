@@ -34,7 +34,7 @@ import fs from "node:fs";
 
 import { cleanEnv } from "./git-env.mjs";
 import { compareSemver, parseSemver } from "./semver.mjs";
-import { artifactDigests, digestKey, servedRecordKey } from "./served-restore.mjs";
+import { artifactDigests, digestKey, servedRecordKey, signedDigests } from "./served-restore.mjs";
 
 /** The signer's branch, in the order it is looked for: the CI checkout's remote ref first. */
 export const SIGNED_REFS = Object.freeze(["refs/remotes/origin/signed", "refs/heads/signed"]);
@@ -52,7 +52,8 @@ export { digestKey };
  *
  * @param {object[]} docs signed catalogues (`{ signed: { plugins: [...] } }`)
  * @returns {{ok: true, versions: Map<string, Set<string>>, records: Map<string, Set<string>>, byId: Map<string, string[]>, catalogues: number}}
- *   `versions` each signed version's digest keys (the bot's re-cut rule, `versionStanding`); `records` its
+ *   `versions` each signed version's digest keys, in its version record's terms (`signedDigests`; the bot's
+ *   re-cut rule, `versionStanding`); `records` its
  *   release records as TRUST-51 compares them (`servedRecordKey`: whole, but for `review`)
  */
 export function signedHistoryFrom(docs) {
@@ -98,7 +99,7 @@ function foldCatalogue(history, doc) {
         if (!history.byId.has(p.id)) history.byId.set(p.id, []);
         history.byId.get(p.id).push(r.version);
       }
-      history.versions.get(k).add(digestKey(artifactDigests(r)));
+      history.versions.get(k).add(digestKey(signedDigests(r)));
       history.records.get(k).add(servedRecordKey(r));
     }
   }

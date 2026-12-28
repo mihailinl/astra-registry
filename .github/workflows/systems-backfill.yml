@@ -1,0 +1,194 @@
+# BOT-116: the author's systems, for releases published before the bot read an
+# author's source.
+#
+# A plugin whose source says `os = ["windows"]` and whose bundle was packed as
+# `noarch` is offered on every system. The publishing path has written `systems`
+# into each new version record since contract 7.13.0; this run adds the member
+# to the newest record of the plugins listed before that, and changes no other
+# member of any record. tools/source-systems.mjs has the rules.
+#
+# ── running it ─────────────────────────────────────────────────────────────
+#
+#   gh workflow run systems-backfill.yml        from main, with no input
+#
+# A second run is harmless: a record that names its systems is left alone, so it
+# finds only what the first could not read, and with nothing to add it is green
+# and commits nothing. A red run pushed nothing. Its last step says why, and the
+# answer is to run it again once that has passed:
+#
+#   "main holds N change(s) … no signed catalogue carries"   the signer is
+#                       behind; it catches up on its own within the hour
+#   "main moved"        a release or a decision landed while this ran
+#   "<id> <version>: …" that record is not what the reading job saw; nothing was
+#                       written for any plugin
+#
+# ── why two jobs ───────────────────────────────────────────────────────────
+#
+# `read` opens files strangers wrote and compiles the manifest probe, so it can
+# write nothing. `write` can push to main, so it reads nothing a stranger wrote:
+# what crosses is plugin id, version and system words, in a grammar
+# (`parseRows`) that has no room for anything else, and every row is asked of
+# the tree again. A row that lied could take a listed plugin off a system and do
+# nothing more.
+#
+# No cache in either: the probe's build cache is written by pull-request runs
+# too, and here its answer goes to main with nobody reading it first (BOT-56).
+
+name: Systems back-fill
+
+on:
+  # No inputs. Which plugins, versions and systems is what the run finds out,
+  # and the commit is `github.sha`.
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  # Two runs would find the same rows, and the second push would be refused.
+  group: systems-backfill
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      # The probe as bot-tests.yml builds it, at the one pin (B-T1.4).
+      - name: The AstraPlugins pin this bot judges manifests by
+        run: |
+          set -euo pipefail
+          pin=bot/manifest-probe/astra-plugins.pin
+          ref=$(grep -oP '^ASTRA_PLUGINS_REF=\K[0-9a-f]+' "$pin" || true)
+          url=$(grep -oP '^ASTRA_PLUGINS_URL=\K\S+' "$pin" || true)
+          if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || [ -z "$url" ]; then
+            echo "::error::$pin does not name a 40-hex ASTRA_PLUGINS_REF and an ASTRA_PLUGINS_URL"
+            exit 1
+          fi
+          echo "ASTRA_PLUGINS_REF=$ref" >> "$GITHUB_ENV"
+          echo "ASTRA_PLUGINS_URL=$url" >> "$GITHUB_ENV"
+
+      - name: Build the manifest probe
+        run: |
+          set -euo pipefail
+          bot/manifest-probe/link-deps.sh --clone
+          cargo build --release --manifest-path bot/manifest-probe/Cargo.toml
+
+      # The token buys rate limit: every repository read here is public.
+      - name: What each author's source says, at the release's commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/source-systems.mjs --rows-out rows.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: systems-rows
+          path: rows.json
+          if-no-files-found: error
+
+  write:
+    needs: read
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 20
+    steps:
+      # The commit the rows were read at, with the history the serials count.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: systems-rows
+          path: ${{ runner.temp }}/systems
+
+      - name: Every row asked of the tree again, and the records written
+        id: apply
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          node tools/source-systems.mjs --apply "$RUNNER_TEMP/systems/rows.json" > "$RUNNER_TEMP/named.txt"
+          count=$(wc -l < "$RUNNER_TEMP/named.txt")
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" = 0 ]; then
+            echo "ok    every listed release names its author's systems already, or its source sets no limit"
+            exit 0
+          fi
+          cat "$RUNNER_TEMP/named.txt"
+          {
+            printf 'registry: the systems their authors named, on %s listed release(s) (BOT-116)\n\n' "$count"
+            printf 'Run: %s\n' "$RUN_URL"
+            cat "$RUNNER_TEMP/named.txt"
+          } > "$RUNNER_TEMP/message.txt"
+
+      - name: "`signed` carries everything main holds under plugins/"
+        if: steps.apply.outputs.count != '0'
+        run: node tools/source-systems.mjs --level
+
+      # The committed index is the generator's own over main's sources
+      # (build-index.yml), so it moves in the commit that moves them, as a
+      # publication's does.
+      - name: The index beside the records, and every registry rule
+        if: steps.apply.outputs.count != '0'
+        run: |
+          set -euo pipefail
+          node tools/build-index.mjs
+          node tools/build-index.mjs --check
+          node tools/build-revocations.mjs --check
+          node tools/validate.mjs --allow-staging
+
+      - name: One commit, holding the records and the index alone
+        if: steps.apply.outputs.count != '0'
+        run: |
+          set -euo pipefail
+          git config user.name "astra-registry-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -- plugins registry/v1/index.json
+          records=$(git diff --cached --name-only | grep -cE '^plugins/[^/]+/versions/[^/]+\.json$' || true)
+          extra=$(git diff --cached --name-only | grep -vE -e '^plugins/[^/]+/versions/[^/]+\.json$' -e '^registry/v1/index\.json$' || true)
+          if [ -n "$extra" ] || [ "$records" != "$(wc -l < "$RUNNER_TEMP/named.txt")" ]; then
+            echo "::error::the commit would carry $records record(s) for $(wc -l < "$RUNNER_TEMP/named.txt") named, and beside them: ${extra:-nothing}"
+            exit 1
+          fi
+          git commit -q -F "$RUNNER_TEMP/message.txt"
+          # The tree rule and TRUST-31's, on the commit just made: a bot commit
+          # holds plain files, and writes no path of the bot's own code.
+          node tools/lib/tree-modes.mjs HEAD
+          node tools/lib/trust31-refuse.mjs --refuse-commit HEAD
+
+      # TRUST-51, by the catalogue the signer's prepare job would build at this
+      # commit. Asked before the push, because after it the signer only puts the
+      # served record back and the release stays offered everywhere.
+      - name: The signer would serve each record as written
+        if: steps.apply.outputs.count != '0'
+        run: node tools/source-systems.mjs --served "$RUNNER_TEMP/systems/rows.json"
+
+      # No retry: the rows were read, and the gates passed, over this one
+      # commit. A run over the new main asks everything again.
+      - name: Pushed onto the main it was made from, and read back
+        if: steps.apply.outputs.count != '0'
+        run: |
+          set -euo pipefail
+          git fetch -q origin main
+          if [ "$(git rev-parse FETCH_HEAD)" != "$(git rev-parse HEAD^)" ]; then
+            echo "::error::main moved while this ran; nothing was pushed, run it again"
+            exit 1
+          fi
+          git push origin HEAD:main
+          git fetch -q origin main
+          test "$(git rev-parse FETCH_HEAD)" = "$(git rev-parse HEAD)"
+          echo "ok    $(git rev-parse --short HEAD) is on main"

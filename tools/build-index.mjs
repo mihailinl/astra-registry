@@ -69,6 +69,7 @@ import { ICON_FORMATS, MAX_README_BYTES, iconDataUri } from "../bot/lib/assets.m
 import { FLOOR_READS_README_FILE, applyReadmeRule } from "./lib/index-budget.mjs";
 import { iconAsset, readmeAsset } from "./lib/catalogue-assets.mjs";
 import { flatDownloads } from "./lib/signed-shape.mjs";
+import { offeredArtifacts } from "./lib/platform.mjs";
 import { readWithheld, withheldPath, withheldVersions } from "./lib/withheld.mjs";
 
 const BANNER =
@@ -183,7 +184,11 @@ function listedReleases(plugin, withheld = new Set()) {
 
 function releaseRecord(doc) {
   const artifacts = {};
-  for (const [key, art] of Object.entries(doc.artifacts ?? {})) {
+  // `systems` itself is not copied: which keys are present says it, in the one
+  // way every client already reads ("no artifact for this host"). A record
+  // without the member gives its own artifacts back, so no older record moves
+  // a byte of `signed.plugins` (TRUST-28).
+  for (const [key, art] of Object.entries(offeredArtifacts(doc))) {
     artifacts[key] = {
       url: art.url,
       filename: art.filename,
