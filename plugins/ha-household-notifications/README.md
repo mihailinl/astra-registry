@@ -12,13 +12,13 @@ Receives structured events from exactly one user-configured dedicated Home Assis
 - token: supplied by owner locally, not an example value; password field.
 - allow_test: true by default, accepts only kind=test and empty details. False means production only, no synthetic tests.
 - route: command (default, must have active user-selected trigger) or voice. Only one route executes per event.
-Speech is Russian. The plugin itself connects only to loopback, but host.speak uses the selected Astra TTS provider, which can be cloud-based. A user-bound command may invoke AI/cloud too. For privacy, select a local TTS provider and bind the command only to a local notification or local speech; do not send event details to cloud AI. Quiet hours: host local 08:00–22:00, including test. Configure OS timezone correctly; no DST assumptions from HA. The plugin never changes existing HA notification automations. Keep them as the primary fallback.
+Speech is Russian. The plugin itself connects only to loopback, but host.speak uses the selected Astra TTS provider, which can be cloud-based. A user-bound command may invoke AI/cloud too. For privacy, select a local TTS provider and bind the command only to a local notification or local speech; do not send event details to cloud AI. Quiet hours: host local 08:00–22:00 (determined solely by the receiver clock; tolerance never shifts quiet hours), including test. Configure OS timezone correctly; no DST assumptions from HA. The plugin never changes existing HA notification automations. Keep them as the primary fallback.
 
 ## Sensor contract
 Use one trigger-based template sensor whose state is a new unique ASCII event ID, 16–80 chars, and whose entire attribute snapshot changes atomically in the same HA state write. Snapshot object:
 - kind: test, washer_finish, washer_fault, or vacuum_return.
 - event_id: exactly equals sensor state. Test IDs begin test-, production IDs must not.
-- occurred_at: timezone-aware ISO timestamp, fresh within 90s.
+- occurred_at: timezone-aware ISO timestamp, not more than 90s old; at most 2s ahead of the receiver clock to tolerate bounded clock skew.
 - details: object. test/washer_finish require empty; washer_fault optionally progress_percent 0..100; vacuum_return optionally battery 0..100 and cleaning_time 0..10080 minutes. No names, notes, commands, tokens, arbitrary text or entity IDs.
 The generic test-only YAML example is safe to stage after independent review; it does not modify any existing HA automation. For production, create a private, user-reviewed producer that emits a unique snapshot for each verified appliance transition; keep HA native persistent/mobile notifications enabled independently. Do not put private producer config into this repository.
 HA subscribe_entities initial event a establishes baseline and never speaks. Only an atomic c diff with changed s and complete new a.snapshot can emit; removals/partial/malformed changes do not synthesize stale snapshots. After an invalidated baseline, the next valid atomic snapshot re-establishes state silently; only a following distinct valid event may emit. A disconnect may lose events; reconnect deliberately ignores restored latest state. This solution does not promise guaranteed delivery across disconnects, and never resurrects old events. HA native notification/history is the authoritative fallback. 
@@ -35,3 +35,6 @@ https://raw.githubusercontent.com/home-assistant/core/2026.12.3/homeassistant/co
 https://raw.githubusercontent.com/home-assistant/core/2026.12.3/homeassistant/components/websocket_api/messages.py
 https://www.home-assistant.io/integrations/template/
 SDK and official publication: https://github.com/mihailinl/AstraPlugins
+
+## v0.3.1
+Accept a maximum two-second future timestamp skew to tolerate independently synchronized HA/desktop clocks; the 90-second maximum event age, deduplication, and host-local quiet hours remain unchanged. Events more than two seconds ahead or more than 90 seconds old are rejected. No permission or route change.

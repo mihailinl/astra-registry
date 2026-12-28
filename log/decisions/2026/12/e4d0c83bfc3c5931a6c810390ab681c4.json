@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:ccdbc595465529b105b92fac292fb9fa4f09b6cccf3612c8073174162acb9e21"
+  ],
+  "commit": "8c2cdb13cf6ff4970a041756b7b128995f91c4c6",
+  "decided_at": "2026-12-28T06:06:03Z",
+  "decision_id": "e4d0c83bfc3c5931a6c810390ab681c4",
+  "fingerprint": "64cc455324d8e89a",
+  "plugin_id": "ha-household-notifications",
+  "reasons": [
+    "P_PUBLISHED"
+  ],
+  "repo": "host0001430-ux/astra-ha-household-notifications",
+  "repository_id": "1514254020",
+  "repository_owner_id": "273563902",
+  "run": "52236400254/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "1e3454a1-e8e7-47d9-8b4d-589b337f42d1",
+  "tag": "v0.3.1",
+  "trigger": "ci",
+  "version": "0.3.1"
+}
