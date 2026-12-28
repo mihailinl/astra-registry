@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:24a7f802ce74ec5425525b0d3cfd6c0d6a8b447de795f59a7e9ef57314f17984"
+  ],
+  "commit": "97dc84009ff874e64dae70116eb2fcdd3b4a16ba",
+  "decided_at": "2026-12-28T06:12:15Z",
+  "decision_id": "73e8360bd1e6ba8db138337a5ccf158b",
+  "fingerprint": "d04505251f17de16",
+  "plugin_id": "vrm-workshop",
+  "reasons": [
+    "B_BINDING_UNUSABLE"
+  ],
+  "repo": "megapunk04/vrm-workshop",
+  "repository_id": "1453497204",
+  "repository_owner_id": "256235971",
+  "run": "52237191700/1",
+  "schema": "astra.registry.decision/1",
+  "state": "refused",
+  "submission_id": "a60d8e8b-1264-41ec-bc97-c6936a05aa13",
+  "tag": "v1.1.2",
+  "trigger": "poll",
+  "version": "1.1.2"
+}
