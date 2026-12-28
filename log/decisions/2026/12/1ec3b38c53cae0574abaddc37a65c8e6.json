@@ -1,0 +1,24 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:1e618cd896593c31738a8283e4838d46eea18acc8ddfdf810441d799ad746a11"
+  ],
+  "commit": "c3c9e58f6ecd1494fbc2a8a950b11f9c38eb20cc",
+  "decided_at": "2026-12-28T09:14:06Z",
+  "decision_id": "1ec3b38c53cae0574abaddc37a65c8e6",
+  "fingerprint": "1aed2811ff57d226",
+  "plugin_id": "companion-life",
+  "reasons": [
+    "R_BINDING_CHANGED"
+  ],
+  "repo": "FluffyTaill/astra-companion-life",
+  "repository_id": "1441372074",
+  "repository_owner_id": "195410205",
+  "run": "52263566287/1",
+  "schema": "astra.registry.decision/1",
+  "state": "held",
+  "submission_id": "a17bf683-d334-413e-ae9b-f0c26b4fb76b",
+  "tag": "v1.8.4",
+  "trigger": "ci",
+  "version": "1.8.4"
+}
