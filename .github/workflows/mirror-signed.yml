@@ -1,0 +1,189 @@
+# The signed set, from a catalogue host into branch `signed` and Pages
+# (contract ROLL-65).
+#
+# The plugins service signs the catalogue and serves it. The oldest clients
+# read Pages, and Pages serves branch `signed`, so somebody has to carry what
+# the service signed back here. The service does not do it: a token that can
+# push `signed` can push `main` too. This workflow fetches the set over public
+# HTTPS instead, and writes with its own run's token.
+#
+# It holds no key and signs nothing. What it may commit is decided from the
+# signatures in the documents, by `tools/served-set/mirror/`, whose every refusal is
+# watched in `tools/selftest/mirror.mjs`; what these jobs may hold is watched
+# in `tools/selftest/repo-rules.mjs`.
+#
+# **Green means `signed` is not behind the host**: the set was committed, or
+# there was nothing to take. Every refusal is a red run that names its reason,
+# so whoever dispatched it reads the conclusion and nothing else. There is no
+# alarm job: an alarm needs a credential, and a `signed` that stays behind the
+# host is what `served-set.yml` compares every fifteen minutes.
+#
+# It sends no wake hint: the service is where the set came from.
+
+name: Mirror signed
+
+on:
+  # What the service's waker sends after it has published. No inputs: there is
+  # nothing to aim a mirror run at.
+  #
+  # No schedule before rollout step S5. Until the service signs the catalogue
+  # and its witness names a whole set (SERVE-109), every run is red on purpose,
+  # and an hourly red run teaches people to stop reading red. The change that
+  # turns on `HOST_MAY_BE_AHEAD` (tools/served-set/host-vs-signed.mjs) adds the
+  # hourly backstop, for a dispatch that never came, half an hour from
+  # sign.yml's minute, and a row in tools/run-watchdog-data.mjs with it.
+  workflow_dispatch:
+
+# A group of its own and never sign.yml's `registry-signer`. GitHub keeps one
+# waiting run per group and cancels the one before it, so a mirror run that
+# joined that queue would cancel a signer run waiting there with a withdrawal.
+# What keeps the two apart is in `tools/served-set/mirror/run.mjs`: it waits for a
+# signer run that has started and not published yet, and pushes fast-forward only.
+concurrency:
+  group: signed-mirror
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    permissions:
+      # The `signed` branch.
+      contents: write
+      # Whether a run of sign.yml is between its prepare and its publish job.
+      actions: read
+    # Five reads a minute apart, and five minutes for the signer.
+    timeout-minutes: 25
+    outputs:
+      committed: ${{ steps.mirror.outputs.committed }}
+    steps:
+      # The whole history: which commit of main a list covers is a
+      # `rev-list --count`, and a shallow clone counts what it was given.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      # A dispatch runs this file from the branch it names, with this token, so
+      # the code that writes `signed` is held to `main` before it runs.
+      - name: This is main's code, and the checkout holds nothing else
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [ "$GITHUB_REF" != refs/heads/main ] || ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::the mirror runs on main alone, and this run is of $GITHUB_REF at $GITHUB_SHA"
+            exit 1
+          fi
+          dirty=$(git status --porcelain --ignored)
+          if [ -n "$dirty" ]; then
+            echo "::error::the checkout is not exactly the run's commit; nothing is mirrored"
+            printf '%s\n' "$dirty" | head -20
+            exit 1
+          fi
+
+      - name: Read one complete set, judge it, and push it fast-forward only
+        id: mirror
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/served-set/mirror/run.mjs
+
+      # SERVE-90's receipt, as sign.yml leaves one: a zero-byte artifact named
+      # after the commit, which only the run that made it can have uploaded.
+      - name: The receipt
+        if: steps.mirror.outputs.committed == 'true'
+        env:
+          SIGNED_SHA: ${{ steps.mirror.outputs.signed_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/receipt"
+          : > "$RUNNER_TEMP/receipt/$SIGNED_SHA"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        id: receipt-upload
+        if: steps.mirror.outputs.committed == 'true'
+        continue-on-error: true
+        with:
+          name: signed-commit-${{ steps.mirror.outputs.signed_sha }}
+          path: ${{ runner.temp }}/receipt
+          if-no-files-found: error
+          retention-days: 90
+      # Once more, and this time a failure is red: without the receipt SERVE-90
+      # reads the commit as one nobody can account for.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.mirror.outputs.committed == 'true' && steps.receipt-upload.outcome == 'failure'
+        with:
+          name: signed-commit-${{ steps.mirror.outputs.signed_sha }}
+          path: ${{ runner.temp }}/receipt
+          if-no-files-found: error
+          retention-days: 90
+
+  # Pages serves `signed`'s head. The same bytes go out as after a signer run,
+  # by the same step (`prepare.mjs --step pages`), which deploys only when Pages
+  # serves other ones. `!cancelled()`, as in sign.yml: a deployment that failed
+  # last hour is repaired by this run, whether or not it had a set to commit.
+  pages:
+    needs: mirror
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+      # The older site, when this one does not render.
+      actions: read
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # sign.yml deploys to the same origin, in this group too.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    timeout-minutes: 20
+    steps:
+      # Full history: whether Pages may serve a signed list is asked of it.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      # Not fatal: a template that does not render must not hold back the
+      # documents. The step falls back to the newest site that did.
+      - name: The website around the documents
+        id: site
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/served-set/mirror/site.mjs --out "$RUNNER_TEMP/site" --work "$RUNNER_TEMP/documents"
+
+      - name: Assemble what Pages serves, and ask whether it differs
+        id: assemble
+        env:
+          ASTRA_SIGNER_SITE_OUTCOME: ${{ steps.site.outcome }}
+        run: node tools/signer/prepare.mjs --step pages --out "$RUNNER_TEMP/pages" --site "$RUNNER_TEMP/site"
+
+      # What a later run falls back to, this workflow's or sign.yml's.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.site.outcome == 'success' && steps.assemble.outputs.deploy == 'true'
+        with:
+          name: pages-site
+          path: ${{ runner.temp }}/site
+          if-no-files-found: error
+          retention-days: 90
+
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        if: steps.assemble.outputs.deploy == 'true'
+        with:
+          path: ${{ runner.temp }}/pages
+
+      - id: deployment
+        if: steps.assemble.outputs.deploy == 'true'
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

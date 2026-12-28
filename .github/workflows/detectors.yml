@@ -78,8 +78,9 @@ on:
   # The names are each file's `name:` line, and `bot/tests/workflows.test.mjs`
   # holds this list to every workflow with a `contents: write` job and to every
   # name `sign.yml` hears (so `Operator`, which has no file yet, is here for the
-  # reason `sign.yml` lists it). ONE committer is not heard, and the test names
-  # it: `Signer`, which commits to `signed` and never to `main`. The list is
+  # reason `sign.yml` lists it). TWO committers are not heard, and the test names
+  # them: `Signer` and `Mirror signed`, which commit to `signed` and never to
+  # `main`. The list is
   # wider than `sign.yml`'s on purpose: BOT-43 asks for every push to `main`,
   # and `Migration baseline`'s commit of `log/baseline.json` is the one that
   # arms four of the five detectors.

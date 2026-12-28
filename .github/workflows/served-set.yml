@@ -14,7 +14,8 @@
 #   served-vs-signed  SERVE-39's Pages half, D5's arming latch, and SERVE-90's
 #                     provenance fallback — every `signed` commit younger than
 #                     7 days, and always the head, shown to have been pushed by
-#                     a run of sign.yml that holds its receipt.
+#                     a run of sign.yml, or of mirror-signed.yml (contract
+#                     ROLL-65), that holds its receipt.
 #
 #   host-vs-signed    SERVE-39's catalogue-host half, from the day each
 #                     catalogue host first answers (RC-R2-3 commit (i)): all

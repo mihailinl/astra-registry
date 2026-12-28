@@ -1609,6 +1609,11 @@ const INDEX_NOT_HEARD = new Map([
     "index build every hour over a tree no signer run touched.",
   ],
   [
+    "Mirror signed",
+    "commits to the `signed` branch, never to `main` (contract ROLL-65), as `Signer` does: " +
+    "nothing this file regenerates or checks is on that branch.",
+  ],
+  [
     "Migration baseline",
     "holds contents: write for BOT-73's one commit of MIG-20's records and marker, log/decisions/** and " +
     "log/baseline.json. `build-index.mjs` reads plugins/** and publishers/**, so such a commit cannot move " +

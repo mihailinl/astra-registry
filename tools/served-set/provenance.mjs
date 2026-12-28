@@ -1,5 +1,7 @@
 // SERVE-90's fallback: proving that every commit on `signed` was pushed by a
-// signer run, when a ruleset cannot say so (registry plan RC-R1-5, RC-R0-2(c)).
+// signer run, when a ruleset cannot say so (registry plan RC-R1-5, RC-R0-2(c)),
+// or by a run of the mirror, the one other workflow that may write the branch
+// (contract ROLL-65; `SIGNED_WRITERS` below).
 //
 // **A `Run:` trailer is a line of text.** Anybody who can push to `signed` can
 // copy the trailers off a real commit — Source-Commit, Run, Signer, all four —
@@ -8,15 +10,18 @@
 // distinguishes that from a signer run. So the trailer is a POINTER and the
 // proof is what it points at:
 //
-//   1. the run is a run of `.github/workflows/sign.yml`, in this repository,
-//      from `main`, on an event that can legitimately start the signer;
+//   1. the run is a run of `.github/workflows/sign.yml`, or of
+//      `mirror-signed.yml`, in this repository, from `main`, on an event that
+//      can legitimately start that workflow;
 //   2. it carries the artifact `signed-commit-<this commit's sha>`, which only
 //      a run that had already made this commit could have uploaded (D2's
 //      receipt). This is the step a copied trailer cannot pass: the artifact
 //      names the commit, so a trailer copied from another commit's run points
 //      at a run holding somebody else's receipt;
 //   3. the Source-Commit it claims is one that run could have read — equal to
-//      or a descendant of the run's own `head_sha`;
+//      or a descendant of the run's own `head_sha`. Asked of the signer alone:
+//      the mirror names the newest commit its withdrawal list covers, which is
+//      an older one than its own checkout whenever a withdrawal is on its way;
 //   4. that Source-Commit is reachable from `main`, so the bytes were signed
 //      over a tree that exists in public history and not over a branch that
 //      was deleted afterwards;
@@ -66,6 +71,18 @@ export const PROVENANCE_WINDOW_DAYS = 7;
  * something else's API call.
  */
 export const SIGNER_EVENTS = ["push", "workflow_run", "schedule", "workflow_dispatch"];
+
+/** The workflow that mirrors a catalogue host's signed set into `signed` (contract ROLL-65). It holds no key. */
+export const MIRROR_WORKFLOW = ".github/workflows/mirror-signed.yml";
+
+/**
+ * Every workflow that may write `signed`, with the events that can start it.
+ * A closed list: a run of anything else is a finding, whatever it uploaded.
+ */
+export const SIGNED_WRITERS = Object.freeze({
+  [SIGNER_WORKFLOW]: SIGNER_EVENTS,
+  [MIRROR_WORKFLOW]: Object.freeze(["schedule", "workflow_dispatch"]),
+});
 
 /** `https://github.com/<owner>/<repo>/actions/runs/<id>`, with an optional job suffix. */
 const RUN_URL_RE =
@@ -203,10 +220,11 @@ export function provenance({
       continue;
     }
     const wrong = [];
-    if (run.path !== SIGNER_WORKFLOW) wrong.push(`it is a run of ${run.path}, not ${SIGNER_WORKFLOW}`);
+    const events = Object.hasOwn(SIGNED_WRITERS, run.path) ? SIGNED_WRITERS[run.path] : null;
+    if (!events) wrong.push(`it is a run of ${run.path}, not ${Object.keys(SIGNED_WRITERS).join(" or ")}`);
     if (run.head_branch !== "main") wrong.push(`its head_branch is ${JSON.stringify(run.head_branch)}, not "main"`);
-    if (!SIGNER_EVENTS.includes(run.event)) {
-      wrong.push(`its event is ${JSON.stringify(run.event)}, which is not one the signer runs on (${SIGNER_EVENTS.join(", ")})`);
+    if (!(events ?? SIGNER_EVENTS).includes(run.event)) {
+      wrong.push(`its event is ${JSON.stringify(run.event)}, which is not one that workflow runs on (${(events ?? SIGNER_EVENTS).join(", ")})`);
     }
     if (wrong.length) {
       findings.push(finding(
@@ -238,7 +256,7 @@ export function provenance({
       ));
       continue;
     }
-    if (!(source === run.head_sha || descendsFrom(run.head_sha, source))) {
+    if (run.path === SIGNER_WORKFLOW && !(source === run.head_sha || descendsFrom(run.head_sha, source))) {
       findings.push(finding(
         "SERVE_90_SOURCE_COMMIT_NOT_DESCENDANT",
         `\`signed\` commit ${short} claims Source-Commit ${source.slice(0, 12)}, which is neither run ` +

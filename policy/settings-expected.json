@@ -41,7 +41,7 @@
           "can_admins_bypass": true
         },
         "github-pages": {
-          "because": "Created by GitHub for Pages, not by the plan. sign.yml job `pages` deploys the site from main, and the environment has admitted only main since before R0 (ops runbooks/registry-r0-settings.md).",
+          "because": "Created by GitHub for Pages, not by the plan. sign.yml job `pages`, and since contract ROLL-65 mirror-signed.yml job `pages`, deploys the site from main, and the environment has admitted only main since before R0 (ops runbooks/registry-r0-settings.md).",
           "deployment_branch_policy": "custom",
           "branch_policies": [
             {
