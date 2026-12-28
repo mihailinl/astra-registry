@@ -49,7 +49,7 @@ import { RESERVED_KEYS, SUPPORTED_KEYS } from "../tools/lib/platform.mjs";
 import { TAG_PATTERN } from "../tools/lib/tags.mjs";
 import { ijsonProblems } from "../tools/lib/canonical.mjs";
 
-import { inspectBundle } from "./lib/bundle.mjs";
+import { inspectBundle, startFileFindings } from "./lib/bundle.mjs";
 import { CODES, LEVEL_GLYPH, codeDef } from "./lib/codes.mjs";
 import { deriveListing } from "./lib/derive.mjs";
 import * as gh from "./lib/github.mjs";
@@ -397,6 +397,9 @@ export async function ingest(opts, deps = {}) {
     });
     f.absorb(probed.findings, where);
     if (!probed.manifest || probed.findings.some((x) => x.level === "error")) continue;
+    const start = startFileFindings(probed.manifest, inspected.files);
+    f.absorb(start, where);
+    if (start.length) continue;
 
     const key = inspected.platformKey;
     if (!SUPPORTED_KEYS.includes(key)) {
@@ -1472,6 +1475,9 @@ export async function checkFacts(opts, deps = {}) {
     });
     f.absorb(probed.findings, name);
     if (!probed.manifest || probed.findings.some((x) => x.level === "error")) continue;
+    const start = startFileFindings(probed.manifest, inspected.files);
+    f.absorb(start, name);
+    if (start.length) continue;
     const key = inspected.platformKey;
     const expected = `${probed.manifest.id}-${probed.manifest.version}-${key}.astraplugin`;
     if (name !== expected) { f.error("E_ASSET_FILENAME", name, `the bundle declares ${expected}`); continue; }
