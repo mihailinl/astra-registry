@@ -7,6 +7,8 @@
 //                                               write the job's five outputs to --out
 //   node bot/moderation-run.mjs --job history   (in `list`) POST the results history
 //                                               decided; hand on what the service settled
+//   node bot/moderation-run.mjs --job availability  (in `list`) GET bot/availability; hand on
+//                                               where moderators say each listing is offered
 //   node bot/moderation-run.mjs --job commit    compile, walk the holds, write
 //   node bot/moderation-run.mjs --job report    POST the results
 //   node bot/moderation-run.mjs --job settled   every listed id got a result
@@ -240,6 +242,7 @@ import {
   parseObservations as parseAssetObservations,
   runProbe as runAssetProbe,
 } from "./lib/asset-gone.mjs";
+import { MAX_HANDED_BYTES, applyMarks, marksOf, parseMarks } from "./lib/availability.mjs";
 import { buildIndex } from "../tools/build-index.mjs";
 import { catalogueStringify, stableStringify } from "../tools/lib/canonical.mjs";
 import { validate } from "../tools/lib/jsonschema.mjs";
@@ -251,6 +254,9 @@ import {
   buildRevocations,
   resolveSerial as listSerialAtHead,
 } from "../tools/lib/revocations.mjs";
+
+/** Per attempt at `bot/availability`: a slow door may not hold the takedowns of the same run. */
+const AVAILABILITY_CALL_TIMEOUT_MS = 10_000;
 
 /** The registry's check of the service's answer, read by literal path. */
 export const SCHEMA_FILE = "schema/moderation-work-v1.json";
@@ -1034,7 +1040,7 @@ const UUID_IN_PATH = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4
  */
 export function composeCommit({
   compiled, held = [], submissions = [], documents = [], settled = [], acts = { paths: [], trailers: [] },
-  assets = { paths: [], withheld: [], lifted: [] }, run, subject = null,
+  assets = { paths: [], withheld: [], lifted: [] }, availability = { paths: [], set: [] }, run, subject = null,
 }) {
   const paths = new Set();
   const decisions = [];
@@ -1075,6 +1081,9 @@ export function composeCommit({
   // sighting, and the `withheld.json` records it withheld or lifted, each a
   // change of its own. No trailer: nobody decided it but this run's reads.
   for (const p of assets.paths ?? []) paths.add(p);
+  // Availability records (`bot/lib/availability.mjs`): each names its decision
+  // itself, and settles nothing, so it brings no trailer either.
+  for (const p of availability.paths ?? []) paths.add(p);
   if (paths.size) for (const d of documents) paths.add(d);
 
   const bad = [...paths].filter((p) => !allowedPath(p));
@@ -1097,6 +1106,7 @@ export function composeCommit({
     assets.withheld?.length ? `${assets.withheld.reduce((n, w) => n + w.versions.length, 0)} release(s) withheld as gone` : null,
     assets.lifted?.length ? `${assets.lifted.reduce((n, w) => n + w.versions.length, 0)} release(s) back` : null,
     (assets.paths ?? []).includes(ASSETS_STATE_FILE) ? "release sightings recorded" : null,
+    availability.set?.length ? `${availability.set.length} availability mark(s)` : null,
   ].filter(Boolean).join(", ");
 
   // The body lists the paths with every UUID in them — a hold entry's and its
@@ -2550,6 +2560,41 @@ export async function main(argv = [], {
     return 0;
   }
 
+  if (job === "availability") {
+    // Contract 7.10.0, BOT-115: where moderators say each listing is offered.
+    // In the `list` job, which holds the token; `commit` writes the records.
+    // Always `[]` and exit 0 unless the answer is a good one: a door that is
+    // not there, refuses or cannot be read leaves every record as it is, and
+    // must never cost this run its takedowns.
+    const out = arg(argv, "--out") ?? "moderation";
+    fs.mkdirSync(out, { recursive: true });
+    const file = path.join(out, "availability.json");
+    fs.writeFileSync(file, "[]\n");
+    const client = createClient({ workflow: "moderation", env, log, fetchImpl, callTimeoutMs: AVAILABILITY_CALL_TIMEOUT_MS });
+    let answer;
+    try {
+      answer = await client.call("availability");
+    } catch (e) {
+      log.error(`::warning::availability_unread: ${e.message}`);
+      return 0;
+    }
+    if (!answer.ok || client.withheld(answer)) {
+      log.error("::warning::availability_unread: no good answer, so every availability record stays as it is");
+      return 0;
+    }
+    const { marks, problems } = marksOf(answer.body, { now });
+    for (const p of problems) log.error(`::warning::availability_mark: ${p}`);
+    const text = JSON.stringify(marks);
+    const bytes = Buffer.byteLength(text);
+    if (bytes > MAX_HANDED_BYTES) {
+      log.error(`::error::availability_too_large: ${marks.length} marks are ${bytes} bytes and the hand-over takes ${MAX_HANDED_BYTES}; none is applied`);
+      return 0;
+    }
+    fs.writeFileSync(file, `${text}\n`);
+    log.log(`ok    ${marks.length} availability mark(s) read`);
+    return 0;
+  }
+
   if (job === "history") {
     // Ops entry 100, in the `list` job, after the list call and BEFORE
     // `commit`: post the results a commit already on `main` decided — a hold a
@@ -2871,6 +2916,13 @@ export async function main(argv = [], {
       log.log(`note  shadow: ${assetChecked.observations.length} release observation(s) are not applied (BOT-92)`);
     }
     written.push(...assets.paths);
+    // Where moderators say a listing is offered (`bot/lib/availability.mjs`),
+    // applied only live and never fatal, like the reads above.
+    const marksInput = parseMarks(env.ASTRA_AVAILABILITY);
+    const availability = live ? applyMarks({ root, marks: marksInput.list, now }) : { paths: [], set: [], problems: [] };
+    for (const p of [...marksInput.problems, ...availability.problems]) log.error(`::warning::availability_mark: ${p}`);
+    for (const s of availability.set) log.log(`mark  ${s.id} ${s.place} ${s.state}`);
+    written.push(...availability.paths);
     const composed = {
       compiled: [...(live ? compiledAll.compiled : []), ...releases.compiled, ...cancels.compiled, ...strays.compiled],
       held: holdsEntered.entered,
@@ -2878,6 +2930,7 @@ export async function main(argv = [], {
       settled: recorded,
       acts: actWrites,
       assets,
+      availability,
       run: env.GITHUB_RUN_ID ?? "0",
     };
     let commit = composeCommit(composed);

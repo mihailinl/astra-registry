@@ -547,6 +547,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test bot/tests/asset-gone.test.mjs
 
+      # Where moderators say a listing is offered (bot/lib/availability.mjs;
+      # contract 7.10.0): the service's marks laid over the records, the later
+      # decision winning, and a door that cannot be read changing nothing.
+      - name: Moderators' availability marks, read and written
+        if: ${{ !cancelled() }}
+        run: node --test bot/tests/availability.test.mjs
+
       # B-T3.11. BOT-90's conformance harness, against a stub service on
       # 127.0.0.1 that answers each way the real one could be wrong. It ran
       # only from service-conformance.yml's `suite` job until lane S3a found

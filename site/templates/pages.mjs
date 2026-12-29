@@ -388,9 +388,12 @@ never as issues &mdash; but a refusal is not a moderation action against a liste
 the two would make the count meaningless.</li>
 <li><strong>Reports we received and did not act on.</strong> Publishing those would publish an
 accusation the registry did not substantiate.</li>
-<li><strong>Anything about installed copies.</strong> This registry has no telemetry, receives no
-install pings, and cannot tell you how many people are running a withdrawn version. The download
-counts in the catalogue are <code>0</code> because nothing counts them.</li>
+<li><strong>Anything about installed copies.</strong> This registry receives nothing from them, and
+the download and star counts in the catalogue stay <code>0</code>. <em>Amended 2026-12-24:</em>
+since 24 October 2026, Minice&rsquo;s plugins service records the installs and updates that signed-in
+Astra owners make from the catalogue. It keeps them with the account and publishes only totals for
+each plugin (<a href="https://astra.minice.ai/privacy">privacy policy</a>, 11.7). None of it is in this
+log.</li>
 </ul>
 
 <h2>How to make something appear here</h2>

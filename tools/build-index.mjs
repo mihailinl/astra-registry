@@ -61,7 +61,9 @@ import { cleanEnv } from "./lib/git-env.mjs";
 
 import { catalogueStringify, ijsonProblems, stableStringify } from "./lib/canonical.mjs";
 import { compareSemver } from "./lib/semver.mjs";
-import { loadIdentities, loadPublishers, loadRecords, loadSources, REPO_ROOT } from "./lib/sources.mjs";
+import {
+  availabilityEntry, availabilityPath, loadIdentities, loadPublishers, loadRecords, loadSources, readAvailability, REPO_ROOT,
+} from "./lib/sources.mjs";
 import { baselineFor, isVoidingRecord } from "../bot/lib/identity.mjs";
 import { canonicalGithubId, firstPartyClaimProblems, isFirstPartyRecord, loadFirstParty } from "./lib/first-party.mjs";
 import { INDEX_SCHEMA } from "../bot/lib/sign.mjs";
@@ -600,6 +602,14 @@ export function buildCatalogue({ root = REPO_ROOT, serial, floorReadsReadmeFile 
       entryErrors.push({ file: withheldPath(plugin.dir), message: held.error });
       continue;
     }
+    // Where the listing is offered. A record that does not read stops the build
+    // too: skipped, it would open a plugin somebody closed.
+    const offered = readAvailability(root, plugin.dir);
+    if (offered.error) {
+      entryErrors.push({ file: availabilityPath(plugin.dir), message: offered.error });
+      continue;
+    }
+    const availability = availabilityEntry(offered.doc);
     const withheld = withheldVersions(held.doc);
     const releases = listedReleases(plugin, withheld);
     if (releases.length === 0) {
@@ -682,6 +692,7 @@ export function buildCatalogue({ root = REPO_ROOT, serial, floorReadsReadmeFile 
       stars: 0,
       updated_at: latest.published_at,
       added_at: p.added_at,
+      ...(availability ? { availability } : {}),
       ...(latest.staging === true ? { staging: true } : {}),
       download_url,
       platform_downloads,

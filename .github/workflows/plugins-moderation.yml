@@ -210,6 +210,9 @@ jobs:
       # `duplicate` in this run: ids, outcomes, commits, the answer word, when
       # and in which run — no token and no response body (ops entry 100).
       settled: ${{ steps.history.outputs.settled }}
+      # Where moderators say each listing is offered (contract 7.10.0,
+      # BOT-115); empty while ASTRA_AVAILABILITY_READ is not `true`.
+      availability: ${{ steps.availability.outputs.marks }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -278,6 +281,23 @@ jobs:
             exit 1
           fi
           echo "settled=$(cat moderation/settled.json)" >> "$GITHUB_OUTPUT"
+
+      # Contract 7.10.0, BOT-115: where moderators say each listing is offered.
+      # Last in this job and allowed to fail, so that nothing about it can cost
+      # the run its takedowns: `commit` reads an empty output as "change
+      # nothing". The repository variable is the switch: the step runs once the
+      # service answers this door.
+      - name: Read where moderators say each listing is offered
+        id: availability
+        if: ${{ vars.ASTRA_AVAILABILITY_READ == 'true' }}
+        continue-on-error: true
+        # `continue-on-error` does not cover the job's own ten minutes: a door
+        # that hangs through every attempt must not use them up.
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          node bot/moderation-run.mjs --job availability --out moderation
+          echo "marks=$(cat moderation/availability.json)" >> "$GITHUB_OUTPUT"
 
   # ── alert: MOD-8's alarms, before anything is pushed ───────────────────────
   #
@@ -467,6 +487,9 @@ jobs:
           # The `assets` job's reads (bot/lib/asset-gone.mjs), re-checked here
           # against this tree; empty when that job failed, which changes nothing.
           ASTRA_ASSET_OBSERVATIONS: ${{ needs.assets.outputs.observations }}
+          # The moderators' availability marks (bot/lib/availability.mjs),
+          # re-checked here; empty changes nothing.
+          ASTRA_AVAILABILITY: ${{ needs.list.outputs.availability }}
         run: node bot/moderation-run.mjs --job commit --out moderation
 
       # The gates, in the order the plan states, and every one of them is about
@@ -585,6 +608,9 @@ jobs:
           # The `assets` job's reads (bot/lib/asset-gone.mjs), re-checked here
           # against this tree; empty when that job failed, which changes nothing.
           ASTRA_ASSET_OBSERVATIONS: ${{ needs.assets.outputs.observations }}
+          # The moderators' availability marks (bot/lib/availability.mjs),
+          # re-checked here; empty changes nothing.
+          ASTRA_AVAILABILITY: ${{ needs.list.outputs.availability }}
         run: |
           set -euo pipefail
           # The handoff's one rule: a zero-byte paths.txt and no message is
