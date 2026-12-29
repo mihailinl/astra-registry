@@ -4,7 +4,7 @@
   "id": "dwertyfa-primeautoaccept",
   "version": "0.1.0",
   "published_at": "2026-10-25T12:09:03Z",
-  "review": "unreviewed",
+  "review": "reviewed",
   "release": {
     "kind": "github_release",
     "repo": "SpherePrime/PrimeAutoAccept",

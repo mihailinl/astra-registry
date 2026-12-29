@@ -3974,6 +3974,9 @@
 {
 "added_at":"2026-10-25",
 "author":"dwertyfa",
+"availability":{
+"steam":"closed"
+},
 "capabilities":[
 "tools",
 "triggers"
@@ -4035,7 +4038,7 @@
 "repo":"SpherePrime/PrimeAutoAccept",
 "tag":"v0.1.0"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.1.0"
 }
 ],
@@ -9199,6 +9202,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":242
+"serial":243
 }
 }

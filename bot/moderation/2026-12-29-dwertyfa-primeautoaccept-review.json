@@ -1,0 +1,12 @@
+{
+  "date": "2026-12-29",
+  "action": "review",
+  "plugin": "dwertyfa-primeautoaccept",
+  "versions": [
+    "0.1.0"
+  ],
+  "reason": "Version read, no issues found.",
+  "category": "review_passed",
+  "service_decision_id": "766ad70b-65fa-442e-9967-d6dd38cf057d",
+  "declared_interest": false
+}
