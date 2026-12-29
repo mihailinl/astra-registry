@@ -1,0 +1,11 @@
+{
+  "places": {
+    "steam": {
+      "at": "2026-12-29T18:26:42Z",
+      "decision": "16205a61-1e08-499f-8e10-53187afaf97d",
+      "state": "closed"
+    }
+  },
+  "plugin_id": "prime-vpn",
+  "schema": "astra.registry.availability/1"
+}

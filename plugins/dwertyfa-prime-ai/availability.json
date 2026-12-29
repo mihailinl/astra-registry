@@ -1,0 +1,11 @@
+{
+  "places": {
+    "steam": {
+      "at": "2026-12-29T18:26:47Z",
+      "decision": "5b3e5e42-1292-45ff-847b-0a9da9a507b5",
+      "state": "closed"
+    }
+  },
+  "plugin_id": "dwertyfa-prime-ai",
+  "schema": "astra.registry.availability/1"
+}
