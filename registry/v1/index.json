@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"/WPfT6nqZhj7Qg4dIiAbRTF1bz9vdmpy6Vnw+s1v6ZbNmy1+fOmxxyppWBsB4hka4yTAOtqUMyiom2SX+5C6Bg=="
+"sig":"AWq1b4hcniptHAFq8uks+vZXsWyScd0u1neF5w82wzyVzzcrNdHY0b031/CTsltR3oywFaEf0My/ePCik0/0BQ=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-28T08:20:25Z",
-"issued_at":"2026-12-29T08:20:25Z",
+"expires_at":"2027-01-28T18:22:00Z",
+"issued_at":"2026-12-29T18:22:00Z",
 "plugins":[
 {
 "added_at":"2026-12-26",
@@ -3981,6 +3981,9 @@
 {
 "added_at":"2026-10-25",
 "author":"dwertyfa",
+"availability":{
+"steam":"closed"
+},
 "capabilities":[
 "tools",
 "triggers"
@@ -4042,7 +4045,7 @@
 "repo":"SpherePrime/PrimeAutoAccept",
 "tag":"v0.1.0"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.1.0"
 }
 ],
@@ -9206,6 +9209,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":242
+"serial":243
 }
 }
