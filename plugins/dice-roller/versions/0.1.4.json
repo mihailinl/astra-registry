@@ -1,0 +1,46 @@
+{
+  "$comment": "Derived from mihailinl/astra-dice-roller@v0.1.4. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "dice-roller",
+  "version": "0.1.4",
+  "published_at": "2026-12-29T08:12:46Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "mihailinl/astra-dice-roller",
+    "tag": "v0.1.4",
+    "commit": "54fef3fa27056ae80079d690d10302263c138841"
+  },
+  "artifacts": {
+    "linux-x64": {
+      "url": "https://github.com/mihailinl/astra-dice-roller/releases/download/v0.1.4/dice-roller-0.1.4-linux-x64.astraplugin",
+      "filename": "dice-roller-0.1.4-linux-x64.astraplugin",
+      "sha256": "c7cd3bca7ec7fd678fc21204b5b6069de2e197d9bd1a7a8f31b6c15cfedcdccf",
+      "size": 2964779
+    },
+    "macos-arm64": {
+      "url": "https://github.com/mihailinl/astra-dice-roller/releases/download/v0.1.4/dice-roller-0.1.4-macos-arm64.astraplugin",
+      "filename": "dice-roller-0.1.4-macos-arm64.astraplugin",
+      "sha256": "548435ca03f557fe6b7176f8606fef520f907a7fdfcfcf7be8f006648d3c47a1",
+      "size": 2729440
+    },
+    "windows-x64": {
+      "url": "https://github.com/mihailinl/astra-dice-roller/releases/download/v0.1.4/dice-roller-0.1.4-windows-x64.astraplugin",
+      "filename": "dice-roller-0.1.4-windows-x64.astraplugin",
+      "sha256": "fe0d6c0a4d78f26576a3f2a0bebb68d5efd316767f1f937966ac7464167e08eb",
+      "size": 2569870
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "actions",
+    "tools",
+    "triggers"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "fire_trigger": {
+      "reason": "Fires the on_roll_value trigger so your commands can react to what you rolled"
+    }
+  }
+}

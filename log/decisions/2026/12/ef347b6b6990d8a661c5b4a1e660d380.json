@@ -1,0 +1,26 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:c7cd3bca7ec7fd678fc21204b5b6069de2e197d9bd1a7a8f31b6c15cfedcdccf",
+    "macos-arm64:548435ca03f557fe6b7176f8606fef520f907a7fdfcfcf7be8f006648d3c47a1",
+    "windows-x64:fe0d6c0a4d78f26576a3f2a0bebb68d5efd316767f1f937966ac7464167e08eb"
+  ],
+  "commit": "54fef3fa27056ae80079d690d10302263c138841",
+  "decided_at": "2026-12-29T08:17:56Z",
+  "decision_id": "ef347b6b6990d8a661c5b4a1e660d380",
+  "fingerprint": "c4c32b9654a1266e",
+  "plugin_id": "dice-roller",
+  "reasons": [
+    "P_PUBLISHED"
+  ],
+  "repo": "mihailinl/astra-dice-roller",
+  "repository_id": "1331417619",
+  "repository_owner_id": "193032699",
+  "run": "52479899720/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "1d07ea58-a4a8-40f1-a03c-e277aa36f118",
+  "tag": "v0.1.4",
+  "trigger": "poll",
+  "version": "0.1.4"
+}
