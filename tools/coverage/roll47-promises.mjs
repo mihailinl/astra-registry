@@ -232,6 +232,23 @@ export const PROMISES = [
     amended: "cutover",
     why: "MOD-45: from R6 no public-issue fallback for a vulnerability; the form route in docs/POLICY.md \u00a712 went with the forms",
   },
+  // Rows B1 and B3 (M-T4.3): the plugins service counts installs and updates, so no page here may say
+  // that nobody does. This repository still receives nothing from an installed copy. B2, the site's
+  // copy, comes with the change of site/templates/, which is in the acknowledged tree.
+  {
+    row: "B1",
+    task: "M-T4.3",
+    literal: "this registry counts nothing about anyone",
+    amended: "2026-12-24",
+    why: "README.md: since 2026-10-24 the plugins service records installs and updates of signed-in owners and publishes totals (ROLL-48); the catalogue's downloads and stars stay 0",
+  },
+  {
+    row: "B3",
+    task: "M-T4.3",
+    literal: "has no telemetry and cannot tell you how many",
+    amended: "2026-12-24",
+    why: "docs/POLICY.md's copy of the same promise",
+  },
 ];
 
 /**

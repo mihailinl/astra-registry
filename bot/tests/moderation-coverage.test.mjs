@@ -1564,7 +1564,9 @@ const RETIRED_TEXT = {
     "and the answer arrives within **7 days**. Open an issue titled\n`[appeal] <plugin-id>` and use this template:\n" +
     "**Yanking is the author's tool**, not a moderation action — it means \"do not use\n" +
     "before they were ever listed (those are public issues), reports received and not\n" +
-    "3. Until then, ask for the channel in public and put nothing in it. Blank issues\n",
+    "3. Until then, ask for the channel in public and put nothing in it. Blank issues\n\n" +
+    // Row B3, verbatim from the tree before it was amended; B1 stands under README.md.
+    "about installed copies — this registry has no telemetry and cannot tell you how\nmany people are running a withdrawn version.\n",
   "site/templates/pages.mjs":
     "released from. There are no registry accounts, no passwords and nothing to sign in to: the identity\n" +
     // Commit B's rows (M-T6.2, FLOW-64), verbatim from the pre-cutover tree.
@@ -1592,7 +1594,8 @@ const RETIRED_TEXT = {
     "A refusal is not in here. A submission that never got listed is a public issue\n",
   "README.md":
     "CI build and attest it, and the registry picks it up — by a `/release v0.2.0`\n" +
-    "comment on your listing issue within minutes, or by a daily backstop that polls\n",
+    "comment on your listing issue within minutes, or by a daily backstop that polls\n" +
+    "  because the daemon's current reader requires the fields. This registry counts\n  nothing about anyone; \"popular\" sorting\n",
 };
 
 /** A tree holding both named documents, amended, plus whatever `extra` says. */
@@ -1623,7 +1626,7 @@ test("M-T4.2: the pre-amend tree is red, once per sentence, naming the file", ()
   // Two A1 sentences, one A2, one sandbox, two E1, commit B's three and commit
   // C's ten: nineteen findings, and none merged into another.
   assert.deepEqual([...new Set(r.codes)], ["ROLL47_PROMISE_RESTATED"]);
-  assert.equal(r.detail.filter((d) => / says "/.test(d)).length, 19);
+  assert.equal(r.detail.filter((d) => / says "/.test(d)).length, 21);
   for (const p of ROLL47_PROMISES) assert.match(said, new RegExp(`row ${p.row}\\b`), `row ${p.row} did not fire`);
 });
 
