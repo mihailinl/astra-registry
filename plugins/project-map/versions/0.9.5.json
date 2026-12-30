@@ -1,0 +1,29 @@
+{
+  "$comment": "Derived from with-h/project-map@v0.9.5. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "project-map",
+  "version": "0.9.5",
+  "published_at": "2026-12-30T15:20:38Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "with-h/project-map",
+    "tag": "v0.9.5",
+    "commit": "804473030df3daba6ffaaa4f12d47576ce48d54b"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/with-h/project-map/releases/download/v0.9.5/project-map-0.9.5-noarch.astraplugin",
+      "filename": "project-map-0.9.5-noarch.astraplugin",
+      "sha256": "e35f4317226e57f3add73838ad75af83820a0aa1c701383c2a6db89cf506cc10",
+      "size": 2831625
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}
