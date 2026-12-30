@@ -4378,7 +4378,7 @@
 "triggers"
 ],
 "description":"Local Home Assistant events with structured details and native Astra voice or command triggers.",
-"download_url":"https://github.com/host0001430-ux/astra-ha-household-notifications/releases/download/v0.3.1/ha-household-notifications-0.3.1-noarch.astraplugin",
+"download_url":"",
 "downloads":0,
 "icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHJlY3QgeD0iMyIgeT0iMyIgd2lkdGg9IjU4IiBoZWlnaHQ9IjU4IiByeD0iMTIiIGZpbGw9IiMyNTVkODkiLz48cGF0aCBkPSJNMTMgMzEgMzIgMTYgNTEgMzFNMjAgMjl2MThoMjRWMjkiIGZpbGw9Im5vbmUiIHN0cm9rZT0id2hpdGUiIHN0cm9rZS13aWR0aD0iNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PHBhdGggZD0iTTI4IDM5aDhtLTQtNnYxMiIgc3Ryb2tlPSIjOWRlM2ZmIiBzdHJva2Utd2lkdGg9IjMiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjwvc3ZnPg==",
 "id":"ha-household-notifications",
@@ -4386,16 +4386,47 @@
 "name":"Home Assistant Household Notifications",
 "owner_id":273563902,
 "platform_downloads":{
-"linux-x64":"https://github.com/host0001430-ux/astra-ha-household-notifications/releases/download/v0.3.1/ha-household-notifications-0.3.1-noarch.astraplugin",
-"noarch":"https://github.com/host0001430-ux/astra-ha-household-notifications/releases/download/v0.3.1/ha-household-notifications-0.3.1-noarch.astraplugin",
-"windows-x64":"https://github.com/host0001430-ux/astra-ha-household-notifications/releases/download/v0.3.1/ha-household-notifications-0.3.1-noarch.astraplugin"
+"windows-x64":"https://github.com/host0001430-ux/astra-ha-household-notifications/releases/download/v0.3.2/ha-household-notifications-0.3.2-windows-x64.astraplugin"
 },
 "readme_file":{
-"path":"assets/49cd2c53a0ee4a02ec3eaf76c0422cfda725810ecf390624083e8378751d8839.md",
-"sha256":"49cd2c53a0ee4a02ec3eaf76c0422cfda725810ecf390624083e8378751d8839",
-"size":9169
+"path":"assets/d3e707de0df354b77d4e3beab7e06711c09aa45d6c392f5ccea5b14c3a221560.md",
+"sha256":"d3e707de0df354b77d4e3beab7e06711c09aa45d6c392f5ccea5b14c3a221560",
+"size":8444
 },
 "releases":[
+{
+"artifacts":{
+"windows-x64":{
+"filename":"ha-household-notifications-0.3.2-windows-x64.astraplugin",
+"sha256":"574122619cacaede841d72f6d27baecfba4add446005e61c945d4a574d9a9240",
+"size":22061,
+"url":"https://github.com/host0001430-ux/astra-ha-household-notifications/releases/download/v0.3.2/ha-household-notifications-0.3.2-windows-x64.astraplugin"
+}
+},
+"capabilities":[
+"triggers"
+],
+"low_tools":[],
+"min_astra_version":"0.2.8",
+"permissions":{
+"fire_trigger":{
+"reason":"Pass validated notification facts to a user-bound Astra command; downstream actions may use cloud providers."
+},
+"speak":{
+"reason":"Speak validated household notifications using the user-selected Astra TTS, which may be cloud-based."
+}
+},
+"protocol":1,
+"published_at":"2026-12-30T18:25:51Z",
+"release":{
+"commit":"43dff1b6eea8a361e9be15e59b27f170bd587894",
+"kind":"github_release",
+"repo":"host0001430-ux/astra-ha-household-notifications",
+"tag":"v0.3.2"
+},
+"review":"unreviewed",
+"version":"0.3.2"
+},
 {
 "artifacts":{
 "noarch":{
@@ -4469,8 +4500,8 @@
 "repo":"host0001430-ux/astra-ha-household-notifications"
 },
 "stars":0,
-"updated_at":"2026-12-28T06:01:50Z",
-"version":"0.3.1"
+"updated_at":"2026-12-30T18:25:51Z",
+"version":"0.3.2"
 },
 {
 "added_at":"2026-08-10",
@@ -9264,6 +9295,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":246
+"serial":247
 }
 }

@@ -1,40 +1,74 @@
 # Home Assistant Household Notifications for Astra
 
-**Candidate, not published or installed.** Windows x64, Astra >=0.2.8, Python 3.11–3.15, SDK 0.6.6, websockets 16.0. Source MIT. The Python SDK and dependencies retain their own licences. No bundled credentials, private Home Assistant configuration, or household IDs.
+Version 0.3.2. Windows x64; Astra >= 0.2.8; Python 3.11–3.15; pinned SDK 0.6.6 and websockets 16.0. MIT source. No personal Home Assistant configuration or credentials are included. The private producer is a separate, local installation task.
+
+This plugin runs a separate process, with normal user privileges (not sandboxed by Astra). Install the release from the official signed catalogue once its digest and provenance have been verified.
 
 ## What it does
-Receives structured events from exactly one user-configured dedicated Home Assistant template sensor over a local loopback WebSocket. The plugin reads no other entity and never calls HA services. It supports generic washer completion/fault, vacuum return and a synthetic test. Select either native Astra speech or a user-selected command trigger, not both. Only fixed phrases and bounded numeric facts are passed; no arbitrary text or actions from HA. The token is supplied locally by the owner to the plugin configuration UI, never put into source, README, Git, example, or logs. Use a normal HA user with read access to that sensor. Do not grant administrator access or expose ports beyond localhost.
+
+Receives validated facts from a single, user-configured template sensor over a loopback Home Assistant WebSocket. Normal household events are washer completion/fault and vacuum return. Version 0.3.2 also accepts six maintenance condition signals for brush, filter, drum cleaning, detergent and softener. The maintenance path checks a dedicated local activation helper immediately before sending; it does not read tasks, talk to Remindo, infer damage, reset consumables, change appliance settings, or call HA services.
+
+Select one output route: native Astra voice or a user-bound notification command, never both. The phrases are Russian, fixed by event type: only bounded numeric facts may augment ordinary appliance alerts. A maintenance signal means its sensor reading merits attention, not that an appliance is damaged or a reminder was created. Choose local TTS and local-only commands for privacy; Astra's selected providers may otherwise process the audio/text remotely, even though this plugin communicates only with loopback Home Assistant.
 
 ## Configuration
-- enabled: false by default. Enable manually after verifying the sensor and ordinary-account access.
-- port: 8123 by default, configurable local loopback port. Host is always 127.0.0.1, redirects/proxy disabled. Any remote-to-local transport must be configured securely outside this plugin; it never creates one.
-- entity_id: empty until configured; exactly one sensor. required when enabled.
-- token: supplied by owner locally, not an example value; password field.
-- allow_test: true by default, accepts only kind=test and empty details. False means production only, no synthetic tests.
-- route: command (default, must have active user-selected trigger) or voice. Only one route executes per event.
-Speech is Russian. The plugin itself connects only to loopback, but host.speak uses the selected Astra TTS provider, which can be cloud-based. A user-bound command may invoke AI/cloud too. For privacy, select a local TTS provider and bind the command only to a local notification or local speech; do not send event details to cloud AI. Quiet hours: host local 08:00–22:00 (determined solely by the receiver clock; tolerance never shifts quiet hours), including test. Configure OS timezone correctly; no DST assumptions from HA. The plugin never changes existing HA notification automations. Keep them as the primary fallback.
+
+- `enabled`: defaults to false. Enable manually after testing the producer and ordinary-account access.
+- `port`: defaults to 8123; only 127.0.0.1 is used. Configure any secure host-side loopback route separately. Never expose unauthenticated ports.
+- `entity_id`: one dedicated sensor entity ID, empty until configured.
+- `token`: owner-supplied HA access token via local password field. Ordinary HA account, not administrator. Do not copy it into configuration examples, logs, public issues, or source.
+- `allow_test`: true by default, test-only; false accepts production events only.
+- `route`: command (default; requires an active user trigger) or voice.
+
+All output observes host-local 08:00–22:00 quiet hours, including test events. Quiet events are not replayed. The existing HA native notifications remain authoritative fallback.
+
+### Generic maintenance gate (opt in)
+
+For maintenance only, the plugin reads one exact endpoint, `GET /api/states/input_boolean.astra_maintenance_voice_enabled`, from the same authorized local port, no redirects, proxy, extra credential, broad query, retries, or writes. A user-created generic HA helper with that entity ID should start OFF; explicitly enable only after checking the private producer and local route. The producer and helper should also gate publication. Existing appliance alerts do not consult this helper.
+
+The plugin accepts a correctly framed bounded HTTP 200 JSON response with this exact entity ID and state on or off. An invalid, missing, unreachable or off helper suppresses new or pending maintenance dispatch. The gate is not an atomic guarantee against a change immediately after its check, and cannot recall an already accepted speech or command. Gate/read availability, actual HA response framing and the authorized user's access must be verified before enabling maintenance on each installation.
 
 ## Sensor contract
-Use one trigger-based template sensor whose state is a new unique ASCII event ID, 16–80 chars, and whose entire attribute snapshot changes atomically in the same HA state write. Snapshot object:
-- kind: test, washer_finish, washer_fault, or vacuum_return.
-- event_id: exactly equals sensor state. Test IDs begin test-, production IDs must not.
-- occurred_at: timezone-aware ISO timestamp, not more than 90s old; at most 2s ahead of the receiver clock to tolerate bounded clock skew.
-- details: object. test/washer_finish require empty; washer_fault optionally progress_percent 0..100; vacuum_return optionally battery 0..100 and cleaning_time 0..10080 minutes. No names, notes, commands, tokens, arbitrary text or entity IDs.
-The generic test-only YAML example is safe to stage after independent review; it does not modify any existing HA automation. For production, create a private, user-reviewed producer that emits a unique snapshot for each verified appliance transition; keep HA native persistent/mobile notifications enabled independently. Do not put private producer config into this repository.
-HA subscribe_entities initial event a establishes baseline and never speaks. Only an atomic c diff with changed s and complete new a.snapshot can emit; removals/partial/malformed changes do not synthesize stale snapshots. After an invalidated baseline, the next valid atomic snapshot re-establishes state silently; only a following distinct valid event may emit. A disconnect may lose events; reconnect deliberately ignores restored latest state. This solution does not promise guaranteed delivery across disconnects, and never resurrects old events. HA native notification/history is the authoritative fallback. 
-Deduplication: local SQLite claims before any trigger or speech, stores SHA256 of event ID, event kind, receipt time and disposition (quiet_suppressed, no_active_trigger, rate_suppressed or attempt_reserved), bounded 4096 rows/24 hours. Quiet events received while connected are recorded as suppressed and never spoken later. At most one claimed dispatch per 15 seconds; extra events are marked rate_suppressed, never retried. No sensitive values or details stored in dedupe DB; HA history can preserve full user-authorised notification information. An attempt receipt is not proof sound played. If full or storage unavailable, fail closed; events missed while offline are not recoverable from this plugin. Never resend an uncertain attempt. Appdata directory is local; user may inspect the receipt database while plugin stopped, do not share it. Deleting the dedupe database removes dedup history, not a recommended retry mechanism. Already accepted speech or user trigger cannot be reliably recalled; disable stops future sends.
-The configured sensor is trusted as a producer; access to modify that entity is not controlled by this plugin. Route command can cause whatever user bound to the trigger, so bind only a notification/speech, never device operations. Plugin permissions speak + fire_trigger only, no generic daemon APIs, no device mutation, no direct cloud endpoint. Downstream Astra TTS/command providers are chosen by the user and may be cloud-based. Host process has normal user privileges per SDK; installation from trusted signed catalog is essential.
 
-## Применение
-Только после проверки и официальной публикации/подписи. Для приватности выбирайте локальный TTS и не передавайте данные уведомлений облачному ИИ: выбранный пользователем TTS или команда могут обращаться в облако. Создайте отдельный тестовый sensor и ручной тестовый скрипт из generic example. Не меняйте действующие HA уведомления. Убедитесь в точном entity_id и обычном доступе чтения, заполните локальный токен самостоятельно через настройки. Сначала allow_test=true, route=command с одной безопасной командой-уведомлением либо route=voice. Включите вручную днём, убедитесь что при подключении прежнее состояние не озвучено, запустите один тестовый скрипт, услышите один результат. Выключите. Производственный режим только после отдельной проверки приватного HA producer; allow_test=false. При обрыве связи резервные штатные HA уведомления продолжают работать. Ночью сохраняется локальная отметка о полученном событии без речи, утром оно не воспроизводится. Не удаляйте резервные уведомления.
-Установленный plugin с обычной учётной записью должен иметь только read-доступ к отдельному сенсору; нет необходимости разрешать подписку на произвольные HA events. Закрытый локальный маршрут обязателен, не открывать внешние порты.
+A trigger-based template sensor changes state (unique event ID) and its complete snapshot atomically. The snapshot is an object with `kind`, `event_id` exactly matching sensor state, `occurred_at` as a fresh timezone-aware ISO timestamp and `details`. Timestamp age is at most 90 seconds, with at most 2 seconds future tolerance.
 
-## Tests and limitations
-Run python -B tests/test_offline.py in isolated locked environment. Exact dependency wheels and require-hashes resolver dry-run verified for Windows x64 CPython 3.11, 3.12, 3.13, 3.14 and 3.15; actual runtime tests performed on 3.11.18. Fake WebSocket server on ephemeral localhost, tests use synthetic data and mocked SDK Host. CLI check --strict and local bundle validation do not prove actual Astra registration, actual HA template rendering, permission consent, TTS or real devices. No live installation or external publication has occurred. The HA 2026.12.3 protocol is documented in:
-https://raw.githubusercontent.com/home-assistant/core/2026.12.3/homeassistant/components/websocket_api/commands.py
-https://raw.githubusercontent.com/home-assistant/core/2026.12.3/homeassistant/components/websocket_api/messages.py
-https://www.home-assistant.io/integrations/template/
-SDK and official publication: https://github.com/mihailinl/AstraPlugins
+| Kind | Details |
+| --- | --- |
+| test | empty |
+| washer_finish | empty |
+| washer_fault | optional progress_percent (0–100) |
+| vacuum_return | optional battery (0–100), cleaning_time (0–10080 minutes) |
+| maintenance_side_brush | empty |
+| maintenance_rolling_brush | empty |
+| maintenance_filter | empty |
+| maintenance_drum | empty |
+| maintenance_detergent | empty |
+| maintenance_softener | empty |
 
-## v0.3.1
-Accept a maximum two-second future timestamp skew to tolerate independently synchronized HA/desktop clocks; the 90-second maximum event age, deduplication, and host-local quiet hours remain unchanged. Events more than two seconds ahead or more than 90 seconds old are rejected. No permission or route change.
+IDs are unique ASCII 16–80 characters using letters, digits, underscore and hyphen. Test IDs begin test-. Maintenance IDs are exactly alert-maint- followed by 64 lowercase hex characters; ordinary production IDs must not use either special namespace. No arbitrary text, personal names, household IDs, commands or credentials.
+
+The generic test-only YAML example does not modify existing notifications. Production requires a locally defined and independently checked producer with provenance checks, fresh corroborated sensor readings and stable threshold crossings; do not republish private configuration. The configured sensor is a trusted producer; restrict who may modify it. Initial/recovery state is baseline only. Only a changed state with a complete new snapshot can dispatch; after invalidation the first valid recovery is silent. Disconnections can lose events; no replay is attempted.
+
+## Delivery and rate controls
+
+Separate bounded pending queues keep real faults first, ordinary events next and maintenance last; work already accepted by the SDK is not preempted by a new event. A later/fresher pending same-kind maintenance condition replaces an older one. Both wall-clock freshness and monotonic expiry are checked. The local activation helper is rechecked before maintenance dispatch, and a newly queued appliance alert gets priority. The ordinary event rate budget stays at 15 seconds; maintenance has a separate 23-hour budget per kind, not a guaranteed repeat. Fresh sensor re-evaluation belongs to HA, not to a replay queue.
+
+The local SQLite journal commits a claim before dispatch; stores only event ID SHA256, receipt time, kind and disposition (including suppression/queued/attempt reservation); bounded 4096 rows/24 hours. It fails closed when durable storage is unavailable. Never retry an uncertain attempt, and do not delete the journal to force a resend. An attempted or accepted RPC is not proof of audibility or command execution. Pending work is discarded across disconnect/restart. Keep native HA notification/fallback rules independently enabled.
+
+## Test and installation scope
+
+The offline regression suite uses synthetic HA frames, local test listeners, temporary journals and a mocked SDK host. It must not be confused with actual Astra speech, permissions, real appliance state, or device action.
+
+Use a locked isolated Python environment:
+`python -B -m unittest discover -s tests -p "test_*.py"`.
+The official Astra CLI supports local strict checks, reproducible build and conformance against a mock daemon. Neither the offline bundle nor successful mock-host conformance is a signed registry release or proof of TTS output.
+
+For a real smoke test after official signed installation, use a separate generic test sensor with test-only mode and one authorized daytime voice event; do not replace or disrupt existing household notification rules. To verify maintenance, use safe synthetic-condition fixture isolated from genuine hardware, check actual ordinary-user helper framing first, gate OFF on initial installation and enable only with owner consent. Never emit private task titles, replay events or silently change consent, signature protections or production routes.
+
+## Источники и ограничения
+
+Производственный канал установки — официальный подписанный каталог Astra. Локальный пакет для проверки не равен подписанному релизу. Публикация через репозиторий с привязкой владельца, GitHub Actions с проверяемой аттестацией и официальный портал каталога; перед установкой проверяются точные хеши релиза и подписанный индекс. Не отключайте защиту ради теста. Исходники не содержат приватный producer.
+
+- https://github.com/mihailinl/AstraPlugins
+- https://github.com/mihailinl/astra-registry
+- https://www.home-assistant.io/integrations/template/
+- https://github.com/home-assistant/core/tree/2026.12.3/homeassistant/components/websocket_api
