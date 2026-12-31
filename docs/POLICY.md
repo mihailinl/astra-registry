@@ -933,6 +933,35 @@ strictly greater serial and may only *add* on an equal one, so a mistaken
 advisory is withdrawn by publishing a higher serial without it. That has to be
 possible, or the only way to correct a mistake would be to delete files and hope.
 
+### Not offered in one place
+
+A plugin can be fine in the Workshop and still not fit one place Astra is used
+from: a store with rules of its own, or one edition of Astra. For that a
+moderator closes the plugin **in that place** and nowhere else. It is not one of
+the four actions above: the listing stays, every version stays, and in the other
+places nothing changes.
+
+| | |
+|---|---|
+| **Written as** | `plugins/<id>/availability.json`, one entry per place: `open` or `closed`, and since when. Only the bot writes it. |
+| **Signed** | yes, as the catalogue entry's `availability`. It holds for every version. |
+| **In a closed place** | The Workshop does not offer the plugin. A person may still add it by hand, and it runs. |
+| **A copy already installed** | It keeps running, except in a store's own edition of Astra, which does not start a copy that came from the Workshop. Nothing is deleted, and it comes back by itself when the place opens again. |
+| **Reversible by** | a moderator opening the place |
+
+A place nobody decided on has no entry, and then Astra's own rule for that place
+holds.
+
+**If your plugin is closed somewhere,** a moderator tells you why. Fix what they
+name and publish an update as usual. A new version does not open the place by
+itself, because a version cannot say that the reason is gone: a moderator looks
+and opens it.
+
+A plugin can also adapt to the place instead of being closed there. Since Astra
+0.2.9 its process finds the place in two environment variables:
+`ASTRA_DISTRIBUTION` (`website` or `steam`) and `ASTRA_EDITION` (`intl` or
+`ru`). Where they are missing, it runs under an older Astra.
+
 ### Undoing one, and saying so
 
 Four more things go in the same public log, and they exist because a log that
