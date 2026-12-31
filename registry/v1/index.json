@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"UcfRGa0OKrI8q1mxUFoezQLVvO+fk6AiZPA73Q70ltXBy5KupGw54IUTReytT/qzEVzeVuBC0vXBi/xv5cz+Dg=="
+"sig":"bYw6IcmSgRncMJC/JbQLLuIm8iJYeYJM7AHrvWaQ4TKTlKf5nlRqIEtOju3KLc282RMjjyLIy9FDp3LaP11ECQ=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-30T16:40:46Z",
-"issued_at":"2026-12-31T16:40:46Z",
+"expires_at":"2027-01-30T16:43:18Z",
+"issued_at":"2026-12-31T16:43:18Z",
 "plugins":[
 {
 "added_at":"2026-12-26",
@@ -871,7 +871,7 @@
 "repo":"superdedkot/astrapixelart",
 "tag":"v0.3.3"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.3.3"
 }
 ],
@@ -6639,7 +6639,7 @@
 "repo":"dwertyfa288/PrimeBoostVPN",
 "tag":"v0.4.2"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.4.2"
 },
 {
@@ -6672,7 +6672,7 @@
 "repo":"dwertyfa288/PrimeBoostVPN",
 "tag":"v0.4.1"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.4.1"
 },
 {
@@ -6704,7 +6704,7 @@
 "repo":"dwertyfa288/PrimeBoostVPN",
 "tag":"v0.4.0"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.4.0"
 },
 {
@@ -6736,7 +6736,7 @@
 "repo":"dwertyfa288/PrimeBoostVPN",
 "tag":"v0.3.0"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.3.0"
 },
 {
@@ -6768,7 +6768,7 @@
 "repo":"dwertyfa288/PrimeBoostVPN",
 "tag":"v0.2.0"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.2.0"
 },
 {
@@ -6800,7 +6800,7 @@
 "repo":"dwertyfa288/PrimeBoostVPN",
 "tag":"v0.1.0"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.1.0"
 }
 ],
@@ -7902,7 +7902,7 @@
 "repo":"FluffyTaill/astra-stream-companion",
 "tag":"v0.1.5"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.1.5"
 },
 {
@@ -7936,7 +7936,7 @@
 "repo":"FluffyTaill/astra-stream-companion",
 "tag":"v0.1.4"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.1.4"
 }
 ],
@@ -9615,6 +9615,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":260
+"serial":261
 }
 }
