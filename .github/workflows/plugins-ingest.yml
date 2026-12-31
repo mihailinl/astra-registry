@@ -695,7 +695,13 @@ jobs:
   # that rule true is to keep those three in a job that holds no token.
   verify:
     needs: [roots, claim]
-    if: needs.claim.outputs.count != '0'
+    # `always()`, here and on `check`, `ask` and `report`: the default condition
+    # looks at every job above this one, not only at the two it names, so a
+    # `poll` that was not due skipped all four behind a `claim` that had run. The
+    # submission claimed there stayed leased for an hour with nobody working on it.
+    if: >-
+      always() && !cancelled() && needs.roots.result == 'success' &&
+      needs.claim.result == 'success' && needs.claim.outputs.count != '0'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -777,7 +783,9 @@ jobs:
   # and `main`.
   check:
     needs: [roots, claim, verify]
-    if: needs.claim.outputs.count != '0'
+    if: >-
+      always() && !cancelled() && needs.roots.result == 'success' &&
+      needs.claim.outputs.count != '0' && needs.verify.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -920,7 +928,9 @@ jobs:
   # script is not.
   ask:
     needs: [roots, claim, verify]
-    if: needs.claim.outputs.count != '0'
+    if: >-
+      always() && !cancelled() && needs.roots.result == 'success' &&
+      needs.claim.outputs.count != '0' && needs.verify.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: plugins-service
@@ -1272,10 +1282,10 @@ jobs:
   report:
     needs: [roots, claim, publish]
     # `needs: publish` alone is not "publish succeeded": under `always()` a job
-    # runs over a dependency that failed. There is no `always()` here, so the
-    # default success() condition is the gate, and the roots result is still
-    # asked for by name so that a reader does not have to derive it.
-    if: needs.roots.result == 'success' && needs.publish.result == 'success'
+    # runs over a dependency that failed, so both results are asked for by name.
+    if: >-
+      always() && !cancelled() && needs.roots.result == 'success' &&
+      needs.publish.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: plugins-service
