@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"Bsz1MF3tr9cjKWVAcCd6mjBJpuESEMmrvFQLY3FYYE7+Giot67JKqoffHbNuNBjCLHqY4cVnghGfuP01vY7rDQ=="
+"sig":"qFujsio8P+bW0b2B8GBWVV+oi/UEbztaq+iuLZEskLZtG2a5Rjqgn8FJBMTnzteORrXBFVfOl2M8FN3LT9cmBQ=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-30T13:32:42Z",
-"issued_at":"2026-12-31T13:32:42Z",
+"expires_at":"2027-01-30T13:36:52Z",
+"issued_at":"2026-12-31T13:36:52Z",
 "plugins":[
 {
 "added_at":"2026-12-26",
@@ -3076,7 +3076,7 @@
 "repo":"SpherePrime/PrimeAi",
 "tag":"v0.2.41"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.2.41"
 },
 {
@@ -9502,6 +9502,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":255
+"serial":256
 }
 }
