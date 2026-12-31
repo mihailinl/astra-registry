@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"B7pbJzrdWgvTvekO+bl6qUfoxMHpDlsXICBZqQ9q43oyrw+z/T8G6yDliv9mW0MJorcCzF7/CfbntsQ3zyhaAA=="
+"sig":"0pCuxED/r7wX/U8VqIz768LpmfNBAQHNeCvDnVro42C2eoTjp8E719EtseKFl+eBDa6OZFyZ0RtLQfPA9sFFCQ=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-30T17:16:04Z",
-"issued_at":"2026-12-31T17:16:04Z",
+"expires_at":"2027-01-30T17:22:54Z",
+"issued_at":"2026-12-31T17:22:54Z",
 "plugins":[
 {
 "added_at":"2026-12-26",
@@ -6473,7 +6473,7 @@
 "repo":"dwertyfa288/other-web-search",
 "tag":"v0.1.0"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.1.0"
 }
 ],
@@ -9770,6 +9770,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":264
+"serial":265
 }
 }
