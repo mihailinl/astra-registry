@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"bYw6IcmSgRncMJC/JbQLLuIm8iJYeYJM7AHrvWaQ4TKTlKf5nlRqIEtOju3KLc282RMjjyLIy9FDp3LaP11ECQ=="
+"sig":"I7sRZccm1ys1VFYl0A86MlGkIE/IuNf6WsYmdVXpLjiGTSYzsQn+XE6Ov40XlrrbBkDZoCAlDA9YKUgMO6X5BQ=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-30T16:43:18Z",
-"issued_at":"2026-12-31T16:43:18Z",
+"expires_at":"2027-01-30T16:44:48Z",
+"issued_at":"2026-12-31T16:44:48Z",
 "plugins":[
 {
 "added_at":"2026-12-26",
@@ -6318,7 +6318,7 @@
 "repo":"dwertyfa288/other-ai",
 "tag":"v0.1.0"
 },
-"review":"unreviewed",
+"review":"reviewed",
 "version":"0.1.0"
 }
 ],
@@ -9615,6 +9615,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":261
+"serial":262
 }
 }
