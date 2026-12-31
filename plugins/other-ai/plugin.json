@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from dwertyfa288/other-ai@v0.1.0 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "other-ai",
+  "name": "Other AI / Другие ИИ",
+  "summary": "Chat in Astra with ChatGPT, Claude, Gemini, DeepSeek, Grok, OpenRouter or your own AI server, using your own API key",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "dwertyfa288/other-ai"
+  },
+  "added_at": "2026-12-31",
+  "description": "Chat in Astra with ChatGPT, Claude, Gemini, DeepSeek, Grok, OpenRouter or your own AI server, using your own API key",
+  "author": {
+    "name": "dwertyfa"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ru": {
+      "name": "Другие ИИ",
+      "summary": "ChatGPT, Claude, Gemini, DeepSeek, Grok, OpenRouter или свой сервер ИИ в чате Astra, со своим API-ключом"
+    }
+  }
+}

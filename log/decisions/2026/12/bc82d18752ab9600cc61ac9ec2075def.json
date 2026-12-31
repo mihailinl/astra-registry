@@ -1,0 +1,27 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:58da64e598e96e26bde04cdf7cf3ae5549adab9f6644754a2fc8be1ff73bfa5c",
+    "macos-arm64:5e5cd5a560da6f691fc2986425e1c2b87d19c2f9db98b01b717251464102b188",
+    "windows-x64:779408cd3b993eb9027b3b21d4fe9921863b354de0f2ca6d4df67841dc9dc19c"
+  ],
+  "commit": "e74f7acb0b532bcdfcdb861547a0f93e92d337a5",
+  "decided_at": "2026-12-31T16:23:25Z",
+  "decision_id": "bc82d18752ab9600cc61ac9ec2075def",
+  "fingerprint": "d8a030493aa6f248",
+  "plugin_id": "other-ai",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "dwertyfa288/other-ai",
+  "repository_id": "1519674056",
+  "repository_owner_id": "296277844",
+  "run": "52998537576/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "575779da-7a24-4dc4-9ea5-34919a3b7503",
+  "tag": "v0.1.0",
+  "trigger": "panel",
+  "version": "0.1.0"
+}
