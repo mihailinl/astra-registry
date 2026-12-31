@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-31",
+  "action": "delist",
+  "plugin": "vrm-workshop",
+  "reason": "Delisted at its author's own request, made from the Astra plugins panel. Installed copies are not removed.",
+  "category": "author_request",
+  "service_decision_id": "cb8cd2c3-77dc-437c-9e40-6fa11d8b14ea"
+}
