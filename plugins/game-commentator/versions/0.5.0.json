@@ -1,0 +1,35 @@
+{
+  "$comment": "Derived from RTXOLD/Astra-Knice-Comment-plugin@v0.5.0. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "game-commentator",
+  "version": "0.5.0",
+  "published_at": "2026-12-31T16:47:13Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "RTXOLD/Astra-Knice-Comment-plugin",
+    "tag": "v0.5.0",
+    "commit": "e4bcd04138b00235f6992ec8ec81b6bdad526e54"
+  },
+  "artifacts": {
+    "windows-x64": {
+      "url": "https://github.com/RTXOLD/Astra-Knice-Comment-plugin/releases/download/v0.5.0/game-commentator-0.5.0-windows-x64.astraplugin",
+      "filename": "game-commentator-0.5.0-windows-x64.astraplugin",
+      "sha256": "02b7f888818ace2a1b68d6a770cc6cd7d2da40b1839f24bbf2640d8212269275",
+      "size": 19781
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "send_chat_message": {
+      "reason": "Ask Astra to comment on a screen capture. Your AI provider may see other windows. Requests can use credits."
+    },
+    "speak": {
+      "reason": "Read game reactions aloud in Astra’s voice and stop them when you leave the game."
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "windows-x64:02b7f888818ace2a1b68d6a770cc6cd7d2da40b1839f24bbf2640d8212269275"
+  ],
+  "commit": "e4bcd04138b00235f6992ec8ec81b6bdad526e54",
+  "decided_at": "2026-12-31T16:52:12Z",
+  "decision_id": "0557ad6904ea2b70cd8add67f2563a8c",
+  "fingerprint": "659e3dc7fe5882e8",
+  "plugin_id": "game-commentator",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "RTXOLD/Astra-Knice-Comment-plugin",
+  "repository_id": "1519607894",
+  "repository_owner_id": "375166452",
+  "run": "53002887718/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "71f5019b-1edf-451b-8376-4ab8565c445a",
+  "tag": "v0.5.0",
+  "trigger": "panel",
+  "version": "0.5.0"
+}
