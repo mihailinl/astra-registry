@@ -1,0 +1,33 @@
+{
+  "$comment": "Derived from with-h/project-map@v0.9.7. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "project-map",
+  "version": "0.9.7",
+  "published_at": "2026-12-31T11:55:56Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "with-h/project-map",
+    "tag": "v0.9.7",
+    "commit": "645544c5535fdc5a8c08c463afa5cf4f6f898b87"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/with-h/project-map/releases/download/v0.9.7/project-map-0.9.7-noarch.astraplugin",
+      "filename": "project-map-0.9.7-noarch.astraplugin",
+      "sha256": "4b07d63a4740ab3500742b6a6d02662303b0d2501637340b9314d58e9dbbc94b",
+      "size": 150980
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "send_chat_message": {
+      "reason": "Отправка задачи про блок из карточки и ИИ-панели Project Map в чат Астры по явному нажатию пользователя."
+    }
+  }
+}
