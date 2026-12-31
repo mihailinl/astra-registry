@@ -1,0 +1,58 @@
+{
+  "$comment": "Derived from Voltur792/astra-music@v3.0.1. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "music-controller",
+  "version": "3.0.1",
+  "published_at": "2026-12-31T11:06:52Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "Voltur792/astra-music",
+    "tag": "v3.0.1",
+    "commit": "cc84f181dab00fc8e30189cd826610144c0a8509"
+  },
+  "artifacts": {
+    "linux-x64": {
+      "url": "https://github.com/Voltur792/astra-music/releases/download/v3.0.1/music-controller-3.0.1-linux-x64.astraplugin",
+      "filename": "music-controller-3.0.1-linux-x64.astraplugin",
+      "sha256": "7827d3106f6aa0112abf8bdfeb9c9b4cd35ad5ce93797a348c7c6745e65f51cb",
+      "size": 7105970
+    },
+    "macos-arm64": {
+      "url": "https://github.com/Voltur792/astra-music/releases/download/v3.0.1/music-controller-3.0.1-macos-arm64.astraplugin",
+      "filename": "music-controller-3.0.1-macos-arm64.astraplugin",
+      "sha256": "4ad0983721639fdfabee2bdc2ebc9b2924712e566371cbd3944b280c90d3fdd8",
+      "size": 6448731
+    },
+    "windows-x64": {
+      "url": "https://github.com/Voltur792/astra-music/releases/download/v3.0.1/music-controller-3.0.1-windows-x64.astraplugin",
+      "filename": "music-controller-3.0.1-windows-x64.astraplugin",
+      "sha256": "136afdaff557982d2ebad72d53e6c8ea613f1bed5221f7e10f002c0b09dfca9a",
+      "size": 6286137
+    }
+  },
+  "protocol": 1,
+  "min_astra_version": "0.2.9",
+  "capabilities": [
+    "actions",
+    "event_handlers",
+    "music_provider",
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "send_chat_message": {
+      "reason": "Радиоведущая объявляет треки по желанию пользователя"
+    },
+    "subscribe_events": {
+      "reason": "Приглушение музыки во время речи Astra и восстановление громкости",
+      "types": [
+        "state_changed",
+        "tts_started",
+        "tts_completed",
+        "tts_interrupted"
+      ]
+    }
+  }
+}
