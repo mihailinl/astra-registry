@@ -3,12 +3,12 @@
 "signatures":[
 {
 "key_id":"astra-index-2026a",
-"sig":"jrEBjVK7tBXBmhWcvRH3dvaMQNpWcjB9qJhr9Mag/Fm28i0EOPtcBmBTRrgcMbZ6Q9DNBDgj8tAxIFhsUKBqBg=="
+"sig":"Bsz1MF3tr9cjKWVAcCd6mjBJpuESEMmrvFQLY3FYYE7+Giot67JKqoffHbNuNBjCLHqY4cVnghGfuP01vY7rDQ=="
 }
 ],
 "signed":{
-"expires_at":"2027-01-30T12:22:27Z",
-"issued_at":"2026-12-31T12:22:27Z",
+"expires_at":"2027-01-30T13:32:42Z",
+"issued_at":"2026-12-31T13:32:42Z",
 "plugins":[
 {
 "added_at":"2026-12-26",
@@ -3005,7 +3005,7 @@
 "added_at":"2026-10-24",
 "author":"dwertyfa x Lil KALINOV",
 "availability":{
-"steam":"closed"
+"steam":"open"
 },
 "capabilities":[
 "ai_provider",
@@ -9502,6 +9502,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":254
+"serial":255
 }
 }
