@@ -4,7 +4,7 @@
   "id": "stream-companion",
   "version": "0.1.4",
   "published_at": "2026-12-18T21:29:41Z",
-  "review": "unreviewed",
+  "review": "reviewed",
   "release": {
     "kind": "github_release",
     "repo": "FluffyTaill/astra-stream-companion",

@@ -1,0 +1,17 @@
+{
+  "date": "2026-12-31",
+  "action": "review",
+  "plugin": "prime-vpn",
+  "versions": [
+    "0.4.2",
+    "0.4.1",
+    "0.4.0",
+    "0.3.0",
+    "0.2.0",
+    "0.1.0"
+  ],
+  "reason": "Version read, no issues found.",
+  "category": "review_passed",
+  "service_decision_id": "0f44a52e-8899-4307-a55a-dfa7361dc078",
+  "declared_interest": false
+}

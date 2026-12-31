@@ -1,0 +1,13 @@
+{
+  "date": "2026-12-31",
+  "action": "review",
+  "plugin": "stream-companion",
+  "versions": [
+    "0.1.5",
+    "0.1.4"
+  ],
+  "reason": "Version read, no issues found.",
+  "category": "review_passed",
+  "service_decision_id": "4fbffde6-c4f3-40f9-930d-c56354e40649",
+  "declared_interest": false
+}

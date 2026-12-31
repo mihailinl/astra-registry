@@ -1,0 +1,12 @@
+{
+  "date": "2026-12-31",
+  "action": "review",
+  "plugin": "astrapixelart",
+  "versions": [
+    "0.3.3"
+  ],
+  "reason": "Version read, no issues found.",
+  "category": "review_passed",
+  "service_decision_id": "93ea51d3-90b8-493b-871f-a7b97af77bd4",
+  "declared_interest": false
+}
