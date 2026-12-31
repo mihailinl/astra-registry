@@ -127,9 +127,19 @@ test("the host behind the CDN is asked only about an archive the other host cann
   const held = network({ sizes: { [sha]: size } });
   assert.equal(await probeGone(doc, { fetchImpl: held.fetchImpl }), "present");
   assert.deepEqual(held.calls, [`HEAD ${direct}`], "one question is enough when the first host has it");
-  const down = network({ sizes: { [sha]: size }, status: { [direct]: null } });
-  assert.equal(await probeGone(doc, { fetchImpl: down.fetchImpl }), "present");
-  assert.deepEqual(down.calls, [`HEAD ${direct}`, `HEAD ${cdn}`], "no answer from the first host is no verdict");
+  // No answer from the first host: the second serves the same files, so GitHub is asked instead.
+  const github = doc.artifacts.noarch.url;
+  for (const answer of [null, 429, 502, 503]) {
+    const busy = network({ sizes: { [sha]: size }, status: { [direct]: answer }, bodies: { [github]: Buffer.from("the bytes that were listed") } });
+    assert.equal(await probeGone(doc, { fetchImpl: busy.fetchImpl }), "present", `${answer}`);
+    assert.ok(!busy.calls.some((c) => c.includes(cdn)), `${answer}: ${busy.calls}`);
+    const both = network({ status: { [direct]: answer, [github]: 404 } });
+    assert.equal(await probeGone(doc, { fetchImpl: both.fetchImpl }), "unknown", `${answer}: a silent mirror is never read as gone`);
+    assert.ok(!both.calls.some((c) => c.includes(cdn)), `${answer}: ${both.calls}`);
+  }
+  const absent = network({ sizes: { [sha]: size }, status: { [direct]: 404 } });
+  assert.equal(await probeGone(doc, { fetchImpl: absent.fetchImpl }), "present");
+  assert.deepEqual(absent.calls, [`HEAD ${direct}`, `HEAD ${cdn}`], "a first host that says it has none is asked after");
 });
 
 test("a run asks at most four questions at once", async () => {

@@ -97,8 +97,9 @@ export const READ_TIMEOUT_MS = 15_000;
  * The catalogue hosts whose mirror serves `registry/v1/archives/<sha256>`
  * (SERVE-118). The order is on purpose: the first passes the question on as it
  * is, with no cache in between, the second goes through a CDN, where the same
- * question costs more. The second is asked only about an archive the first does
- * not vouch for.
+ * question costs more. The second is asked only when the first ANSWERED that it
+ * has no such archive (or other bytes). Both hosts serve the same files, so a
+ * first host that gave no answer is `unknown`, and GitHub is asked instead.
  */
 export const MIRROR_BASES = Object.freeze([
   "https://registry.knice.tech/registry/v1/archives/",
@@ -241,7 +242,7 @@ export async function readArtifact(a, { fetchImpl = fetch, timeoutMs = READ_TIME
       if (body.status === null || readOf(body.status) === "unknown") mirror = "unknown";
       continue;
     }
-    if (readOf(h.status) !== "gone") mirror = "unknown";
+    if (readOf(h.status) !== "gone") { mirror = "unknown"; break; }
   }
   if (mirror === "present") return { mirror, github: null, sameBytes: true };
   const head = await headOf(fetchImpl, a.url, { timeoutMs });

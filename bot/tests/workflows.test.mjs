@@ -2959,6 +2959,40 @@ test("`report` cannot outrun the commit whose result it reports", () => {
   );
 });
 
+// A claimed submission is worked on, whatever ran before the claim.
+//
+// `poll` and `sweep` run only when they are due, and `claim` runs either way.
+// GitHub's default condition for a job looks at EVERY job above it, so one that
+// names only `claim` is still skipped by a `poll` two steps up. On 2026-12-31 a
+// scheduled run claimed a submission 90 s after a poll, skipped the rest and
+// ended green: the lease held the submission for an hour with nobody on it.
+test("no job behind `claim` is skipped because `poll` was not due", () => {
+  const jobs = new Map(allJobs().filter((j) => j.file === INGEST).map((j) => [j.job, j]));
+  const needsOf = (name) =>
+    (/^\s+needs:\s*(.+)$/m.exec(code(jobs.get(name)).join("\n"))?.[1] ?? "").match(/[a-z-]+/g) ?? [];
+  const above = (name, seen = new Set()) => {
+    for (const n of needsOf(name)) if (!seen.has(n)) { seen.add(n); above(n, seen); }
+    return seen;
+  };
+  const maybe = [...jobs.keys()].filter((n) => /_due\s*==\s*'true'/.test(condition(jobs.get(n))));
+  assert.deepEqual(maybe.sort(), ["poll", "sweep"], "the jobs that run only when they are due");
+
+  const problems = [];
+  let read = 0;
+  for (const [name, job] of jobs) {
+    if (!maybe.some((m) => above(name).has(m))) continue;
+    read += 1;
+    if (!/always\(\)/.test(condition(job))) problems.push(`${where(job)} is skipped whenever one of ${maybe.join(", ")} is`);
+  }
+  assert.ok(read >= 8, `only ${read} job(s) stand behind poll or sweep; this check would prove little`);
+  assert.equal(problems.join("\n"), "");
+
+  // Under `always()` a job also runs over a dependency that failed: each asks for the one it builds on.
+  for (const [name, on] of [["verify", "claim"], ["check", "verify"], ["ask", "verify"], ["report", "publish"]]) {
+    assert.match(condition(jobs.get(name)), new RegExp(`needs\\.${on}\\.result\\s*==\\s*'success'`), `${name} runs over a failed ${on}`);
+  }
+});
+
 // A placeholder that exits 0 is the failure this estate has paid for twice.
 //
 // `plugins-ingest.yml` lands before the scripts of most of its jobs exist, and
