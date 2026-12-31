@@ -1,16 +1,16 @@
 {
-  "$comment": "Derived from SpherePrime/PrimeAi@v0.2.35 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "$comment": "Derived from SpherePrime/PrimeAi@v0.2.41 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
   "schema": "astra.registry.plugin/1",
   "id": "dwertyfa-prime-ai",
   "name": "PrimeAI",
-  "summary": "Free AI for Astra and photo generation.",
+  "summary": "AI chat and image generation for Astra.",
   "license": "MIT",
   "source": {
     "kind": "github",
     "repo": "SpherePrime/PrimeAi"
   },
   "added_at": "2026-10-24",
-  "description": "Free AI for Astra and photo generation.",
+  "description": "AI chat and image generation for Astra.",
   "author": {
     "name": "dwertyfa x Lil KALINOV"
   },
@@ -19,7 +19,7 @@
   "i18n": {
     "ru": {
       "name": "PrimeAI",
-      "summary": "Бесплатный ИИ для Астры и генерация фото."
+      "summary": "Чат с ИИ и генерация изображений для Астры."
     }
   }
 }
