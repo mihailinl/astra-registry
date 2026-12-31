@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "windows-x64:4e77ba83e900136c36b32b2a38c665aeb7100c5396a0d4044d4a8a3b5edb1c88"
+  ],
+  "commit": "7fcfc8d4cda932d087662b721d4efb038af1d2d7",
+  "decided_at": "2026-12-31T15:54:59Z",
+  "decision_id": "ddf80134b1c864e1ea63d6b8c0a60202",
+  "fingerprint": "2d1a528a70f1b40a",
+  "plugin_id": "reborn-companion",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "kiborg29/reborn-companion",
+  "repository_id": "1519177334",
+  "repository_owner_id": "332453218",
+  "run": "52994324768/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "c7f4797f-5bb5-436f-b53a-89b2f3f92872",
+  "tag": "v0.4.2",
+  "trigger": "panel",
+  "version": "0.4.2"
+}
