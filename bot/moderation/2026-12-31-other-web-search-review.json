@@ -1,0 +1,12 @@
+{
+  "date": "2026-12-31",
+  "action": "review",
+  "plugin": "other-web-search",
+  "versions": [
+    "0.1.0"
+  ],
+  "reason": "Version read, no issues found.",
+  "category": "review_passed",
+  "service_decision_id": "edcb3990-b259-4dea-9d69-15213ee5ed8a",
+  "declared_interest": false
+}
