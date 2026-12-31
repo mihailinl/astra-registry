@@ -1,0 +1,27 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:6a9fce75f0fb223dc48c2d13c016a1ae8dc01aba20334c83b4c010b0e7b61b1d",
+    "macos-arm64:cfed2bbc9c6644eb357563a7fd567dd962e59a4b827d446d8b56278fef286c88",
+    "windows-x64:52bdcd338470a3c1e6dea86a233a5157a33d2928e7bff42ca8df58f49e14a727"
+  ],
+  "commit": "a0d7c790d1f07673e6e56232ffff64fba75ca7de",
+  "decided_at": "2026-12-31T17:14:30Z",
+  "decision_id": "19358a67b33e9e0fe61c65a3a0636fda",
+  "fingerprint": "b5255925116c72f8",
+  "plugin_id": "other-web-search",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "dwertyfa288/other-web-search",
+  "repository_id": "1519697681",
+  "repository_owner_id": "296277844",
+  "run": "53006129665/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "48e96a48-8db3-4d57-9376-f1546695cf49",
+  "tag": "v0.1.0",
+  "trigger": "ci",
+  "version": "0.1.0"
+}

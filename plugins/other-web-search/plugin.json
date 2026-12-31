@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from dwertyfa288/other-web-search@v0.1.0 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "other-web-search",
+  "name": "Other Web Search / Другой веб-поиск",
+  "summary": "Search the web in Astra with Brave Search, Tavily or Exa on your own API key, or with your own SearXNG",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "dwertyfa288/other-web-search"
+  },
+  "added_at": "2026-12-31",
+  "description": "Search the web in Astra with Brave Search, Tavily or Exa on your own API key, or with your own SearXNG",
+  "author": {
+    "name": "dwertyfa"
+  },
+  "icon": "icon.png",
+  "readme": "README.md",
+  "i18n": {
+    "ru": {
+      "name": "Другой веб-поиск",
+      "summary": "Поиск в интернете для Astra через Brave Search, Tavily или Exa со своим API-ключом либо через свой SearXNG"
+    }
+  }
+}

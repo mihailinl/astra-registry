@@ -1,0 +1,40 @@
+{
+  "$comment": "Derived from dwertyfa288/other-web-search@v0.1.0. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "other-web-search",
+  "version": "0.1.0",
+  "published_at": "2026-12-31T17:11:31Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "dwertyfa288/other-web-search",
+    "tag": "v0.1.0",
+    "commit": "a0d7c790d1f07673e6e56232ffff64fba75ca7de"
+  },
+  "artifacts": {
+    "linux-x64": {
+      "url": "https://github.com/dwertyfa288/other-web-search/releases/download/v0.1.0/other-web-search-0.1.0-linux-x64.astraplugin",
+      "filename": "other-web-search-0.1.0-linux-x64.astraplugin",
+      "sha256": "6a9fce75f0fb223dc48c2d13c016a1ae8dc01aba20334c83b4c010b0e7b61b1d",
+      "size": 4203519
+    },
+    "macos-arm64": {
+      "url": "https://github.com/dwertyfa288/other-web-search/releases/download/v0.1.0/other-web-search-0.1.0-macos-arm64.astraplugin",
+      "filename": "other-web-search-0.1.0-macos-arm64.astraplugin",
+      "sha256": "cfed2bbc9c6644eb357563a7fd567dd962e59a4b827d446d8b56278fef286c88",
+      "size": 3945070
+    },
+    "windows-x64": {
+      "url": "https://github.com/dwertyfa288/other-web-search/releases/download/v0.1.0/other-web-search-0.1.0-windows-x64.astraplugin",
+      "filename": "other-web-search-0.1.0-windows-x64.astraplugin",
+      "sha256": "52bdcd338470a3c1e6dea86a233a5157a33d2928e7bff42ca8df58f49e14a727",
+      "size": 4312000
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "web_search"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}
