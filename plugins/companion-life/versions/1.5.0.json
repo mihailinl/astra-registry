@@ -4,7 +4,7 @@
   "id": "companion-life",
   "version": "1.5.0",
   "published_at": "2026-11-01T13:38:45Z",
-  "review": "unreviewed",
+  "review": "reviewed",
   "release": {
     "kind": "github_release",
     "repo": "FluffyTaill/astra-companion-life",

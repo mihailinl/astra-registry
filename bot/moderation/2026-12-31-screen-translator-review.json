@@ -1,0 +1,19 @@
+{
+  "date": "2026-12-31",
+  "action": "review",
+  "plugin": "screen-translator",
+  "versions": [
+    "0.2.7",
+    "0.2.6",
+    "0.2.5",
+    "0.2.4",
+    "0.2.3",
+    "0.2.2",
+    "0.2.1",
+    "0.1.5"
+  ],
+  "reason": "Version read, no issues found.",
+  "category": "review_passed",
+  "service_decision_id": "9c970117-df1d-45ec-acc1-993add194ac9",
+  "declared_interest": false
+}
