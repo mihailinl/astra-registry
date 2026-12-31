@@ -4,7 +4,7 @@
   "id": "anim-studio",
   "version": "1.1.2",
   "published_at": "2026-10-26T14:04:30Z",
-  "review": "unreviewed",
+  "review": "reviewed",
   "release": {
     "kind": "github_release",
     "repo": "FluffyTaill/astra-anim-studio",

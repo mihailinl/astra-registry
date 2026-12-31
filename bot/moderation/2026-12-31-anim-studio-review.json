@@ -1,0 +1,24 @@
+{
+  "date": "2026-12-31",
+  "action": "review",
+  "plugin": "anim-studio",
+  "versions": [
+    "1.5.1",
+    "1.5.0",
+    "1.4.3",
+    "1.4.2",
+    "1.4.1",
+    "1.4.0",
+    "1.2.0",
+    "1.1.4",
+    "1.1.3",
+    "1.1.2",
+    "1.1.1",
+    "1.0.5",
+    "1.0.4"
+  ],
+  "reason": "Version read, no issues found.",
+  "category": "review_passed",
+  "service_decision_id": "2d1c5e1f-ca10-4bf9-acbb-55ed70890548",
+  "declared_interest": false
+}
