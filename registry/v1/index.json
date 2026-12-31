@@ -2998,7 +2998,7 @@
 "added_at":"2026-10-24",
 "author":"dwertyfa x Lil KALINOV",
 "availability":{
-"steam":"closed"
+"steam":"open"
 },
 "capabilities":[
 "ai_provider",
@@ -9495,6 +9495,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":254
+"serial":255
 }
 }
