@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from kiborg29/reborn-companion@v0.4.1 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "reborn-companion",
+  "name": "Reborn Companion for Valheim",
+  "summary": "Astra gathers supplies and fights alongside you in solo play. Requires a separate unofficial Windows mod. Astra may send game data and optional journal summaries to your AI provider.",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "kiborg29/reborn-companion"
+  },
+  "added_at": "2026-12-31",
+  "description": "Astra gathers supplies and fights alongside you in solo play. Requires a separate unofficial Windows mod. Astra may send game data and optional journal summaries to your AI provider.",
+  "author": {
+    "name": "Reborn Companion contributors"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ru": {
+      "name": "Спутница для Valheim Reborn",
+      "summary": "Астра помогает в бою и собирает ресурсы. Нужен отдельный мод для одиночной игры на Windows. Игровые данные и сводки дневника могут передаваться вашему ИИ-провайдеру."
+    }
+  }
+}

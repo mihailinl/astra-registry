@@ -6790,6 +6790,80 @@
 "version":"0.9.6"
 },
 {
+"added_at":"2026-12-31",
+"author":"Reborn Companion contributors",
+"capabilities":[
+"tools"
+],
+"description":"Astra gathers supplies and fights alongside you in solo play. Requires a separate unofficial Windows mod. Astra may send game data and optional journal summaries to your AI provider.",
+"download_url":"",
+"downloads":0,
+"i18n":{
+"ru":{
+"description":"Астра помогает в бою и собирает ресурсы. Нужен отдельный мод для одиночной игры на Windows. Игровые данные и сводки дневника могут передаваться вашему ИИ-провайдеру.",
+"name":"Спутница для Valheim Reborn"
+}
+},
+"icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTYiIGhlaWdodD0iMjU2IiB2aWV3Qm94PSIwIDAgMTI4IDEyOCI+CiAgPHRpdGxlPlJlYm9ybiBDb21wYW5pb248L3RpdGxlPgogIDxyZWN0IHdpZHRoPSIxMjgiIGhlaWdodD0iMTI4IiByeD0iMjYiIGZpbGw9IiMwYjIxMjkiLz4KICA8cGF0aCBmaWxsPSIjMTQzNjQxIiBkPSJNNjQgNiAxMTggMzd2NTNsLTU0IDMyLTU0LTMyVjM3WiIvPgogIDxwYXRoIGZpbGw9IiM4NWU4ZGEiIGQ9Im02NCAxMCA0LjUgMTQuNUw4MyAyOWwtMTQuNSA0LjVMNjQgNDhsLTQuNS0xNC41TDQ1IDI5bDE0LjUtNC41WiIvPgogIDxwYXRoIGZpbGw9IiNmZmYyYzgiIGQ9Im02NCAyMyA1IDYtNSA2LTUtNloiLz4KICA8cGF0aCBmaWxsPSIjNzhkY2NkIiBkPSJNNjMgNTNoM3YyNGgtM1oiLz4KICA8cGF0aCBmaWxsPSIjZmZlMGEyIiBkPSJNMzQgMzdxMTQgNSAyMiA1bDUgMTV2MTNxLTEyLTQtMzEgMSA5LTE4IDQtMzRaIi8+CiAgPHBhdGggZmlsbD0iI2VkYWY1NCIgZD0iTTk0IDM3cS0xNCA1LTIyIDVsLTUgMTV2MTNxMTItNCAzMSAxLTktMTgtNC0zNFoiLz4KICA8cGF0aCBmaWxsPSIjMTUzNTQyIiBkPSJtNDMgNDIgNSAxcTIgMTQtMyAyNmwtNiAxcTYtMTYgNC0yOFptNDIgMC01IDFxLTIgMTQgMyAyNmw2IDFxLTYtMTYtNC0yOFoiLz4KICA8cGF0aCBmaWxsPSIjZjViYzY2IiBkPSJNMTQgNTNxMTcgMCAxNCAxM2wtNi00cTMgMTggNDIgMTh0NDItMThsLTYgNHEtMy0xMyAxNC0xMy0yIDMxLTI3IDM5SDQxUTE2IDg0IDE0IDUzWiIvPgogIDxwYXRoIGZpbGw9IiM4NWU4ZGEiIGQ9Im0yNyA5NiAyMSAyIDE2LTIgMTYgMiAyMS0yLTE4IDgtMTktMi0xOSAyWiIvPgogIDxwYXRoIGZpbGw9IiM0YmFmYTkiIGQ9Im00OSAxMDggMTUtMiAxNSAyLTE1IDZaIi8+Cjwvc3ZnPgo=",
+"id":"reborn-companion",
+"license":"MIT",
+"name":"Reborn Companion for Valheim",
+"owner_id":332453218,
+"platform_downloads":{
+"windows-x64":"https://github.com/kiborg29/reborn-companion/releases/download/v0.4.1/reborn-companion-0.4.1-windows-x64.astraplugin"
+},
+"readme_file":{
+"path":"assets/70621b3ef18574da22f5da88899179fb167af5253a88eeab2be08ab609cc7f9c.md",
+"sha256":"70621b3ef18574da22f5da88899179fb167af5253a88eeab2be08ab609cc7f9c",
+"size":6066
+},
+"releases":[
+{
+"artifacts":{
+"windows-x64":{
+"filename":"reborn-companion-0.4.1-windows-x64.astraplugin",
+"sha256":"77fb885ce9db403214ef370f9af979582932d478751d9e5e53c97883ab01fc90",
+"size":321748,
+"url":"https://github.com/kiborg29/reborn-companion/releases/download/v0.4.1/reborn-companion-0.4.1-windows-x64.astraplugin"
+}
+},
+"capabilities":[
+"tools"
+],
+"low_tools":[],
+"permissions":{
+"send_chat_message":{
+"reason":"Start optional conversations at home or on a trip in the bound chat."
+},
+"subscribe_events":{
+"reason":"Wait until Astra is idle before speaking. Only activity state is requested.",
+"types":[
+"state_changed"
+]
+}
+},
+"protocol":1,
+"published_at":"2026-12-31T08:31:21Z",
+"release":{
+"commit":"b5509879eb32d5aaae7a3ea41e1f81f8787745a1",
+"kind":"github_release",
+"repo":"kiborg29/reborn-companion",
+"tag":"v0.4.1"
+},
+"review":"unreviewed",
+"version":"0.4.1"
+}
+],
+"repository_url":"https://github.com/kiborg29/reborn-companion",
+"source":{
+"kind":"github",
+"repo":"kiborg29/reborn-companion"
+},
+"stars":0,
+"updated_at":"2026-12-31T08:31:21Z",
+"version":"0.4.1"
+},
+{
 "added_at":"2026-10-27",
 "author":"Taill",
 "capabilities":[
@@ -9295,6 +9369,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":247
+"serial":248
 }
 }

@@ -1,0 +1,38 @@
+{
+  "$comment": "Derived from kiborg29/reborn-companion@v0.4.1. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "reborn-companion",
+  "version": "0.4.1",
+  "published_at": "2026-12-31T08:31:21Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "kiborg29/reborn-companion",
+    "tag": "v0.4.1",
+    "commit": "b5509879eb32d5aaae7a3ea41e1f81f8787745a1"
+  },
+  "artifacts": {
+    "windows-x64": {
+      "url": "https://github.com/kiborg29/reborn-companion/releases/download/v0.4.1/reborn-companion-0.4.1-windows-x64.astraplugin",
+      "filename": "reborn-companion-0.4.1-windows-x64.astraplugin",
+      "sha256": "77fb885ce9db403214ef370f9af979582932d478751d9e5e53c97883ab01fc90",
+      "size": 321748
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "send_chat_message": {
+      "reason": "Start optional conversations at home or on a trip in the bound chat."
+    },
+    "subscribe_events": {
+      "reason": "Wait until Astra is idle before speaking. Only activity state is requested.",
+      "types": [
+        "state_changed"
+      ]
+    }
+  }
+}

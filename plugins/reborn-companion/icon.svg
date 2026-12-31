@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 128 128">
+  <title>Reborn Companion</title>
+  <rect width="128" height="128" rx="26" fill="#0b2129"/>
+  <path fill="#143641" d="M64 6 118 37v53l-54 32-54-32V37Z"/>
+  <path fill="#85e8da" d="m64 10 4.5 14.5L83 29l-14.5 4.5L64 48l-4.5-14.5L45 29l14.5-4.5Z"/>
+  <path fill="#fff2c8" d="m64 23 5 6-5 6-5-6Z"/>
+  <path fill="#78dccd" d="M63 53h3v24h-3Z"/>
+  <path fill="#ffe0a2" d="M34 37q14 5 22 5l5 15v13q-12-4-31 1 9-18 4-34Z"/>
+  <path fill="#edaf54" d="M94 37q-14 5-22 5l-5 15v13q12-4 31 1-9-18-4-34Z"/>
+  <path fill="#153542" d="m43 42 5 1q2 14-3 26l-6 1q6-16 4-28Zm42 0-5 1q-2 14 3 26l6 1q-6-16-4-28Z"/>
+  <path fill="#f5bc66" d="M14 53q17 0 14 13l-6-4q3 18 42 18t42-18l-6 4q-3-13 14-13-2 31-27 39H41Q16 84 14 53Z"/>
+  <path fill="#85e8da" d="m27 96 21 2 16-2 16 2 21-2-18 8-19-2-19 2Z"/>
+  <path fill="#4bafa9" d="m49 108 15-2 15 2-15 6Z"/>
+</svg>
