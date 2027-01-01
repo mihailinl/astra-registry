@@ -6,6 +6,14 @@
 
 Плагин получает от Astra моно f32 16 кГц, распознаёт речь потоково в RAM, возвращает частичные и финальные транскрипции. Не записывает аудио, не обращается к микрофону напрямую, не запрашивает дополнительных разрешений и не обращается к сети. История чатов и определение конца речи управляются Astra. Одна реплика до 30 секунд; качество зависит от акустики.
 
+## 0.1.2 — Quiet speech recovery
+
+If the streaming recognizer returns an empty final transcript, short utterances (0.3–6 seconds) get one bounded full-context retry. The adapter estimates the active audio level, applies at most 10× gain and adds a small amount of silence around the utterance. Normal nonempty results are unchanged. Silence below the minimum level is never retried. The retry may add a small delay to otherwise missed speech; it cannot guarantee recovery of every utterance. Audio remains entirely in RAM, with no logging, storage, network requests or new dependencies.
+
+## Tests
+
+`cargo test --release --locked` covers the retry thresholds, buffer limit and padding. The optional ignored regression test accepts a local directory of 16 kHz mono little-endian f32 PCM samples via `TINYASR_TEST_PCM_DIR` (at least 24 `speech-*.pcm` and two `noise-*.pcm`). Run `cargo test --release --locked quiet_speech_regression -- --ignored --nocapture`. No personal recordings are included.
+
 ## Build
 Rust 2024, protoc, official Astra Plugin SDK. `cargo build --release --locked` and `astra-plugin build --target windows-x64 --reproducible`. The TinyASR source and model are included under Apache-2.0; Silero VAD under MIT. See NOTICE and licenses. Independent community project, not affiliated with Astra/Minice or Telegram.
 

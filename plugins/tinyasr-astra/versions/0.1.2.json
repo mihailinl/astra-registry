@@ -1,0 +1,28 @@
+{
+  "$comment": "Derived from misharike48-pixel/tinyasr-astra@v0.1.2. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "tinyasr-astra",
+  "version": "0.1.2",
+  "published_at": "2027-01-01T22:08:03Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "misharike48-pixel/tinyasr-astra",
+    "tag": "v0.1.2",
+    "commit": "8f01ec64447cf8262fb7d421da58bfc27ec31daa"
+  },
+  "artifacts": {
+    "windows-x64": {
+      "url": "https://github.com/misharike48-pixel/tinyasr-astra/releases/download/v0.1.2/tinyasr-astra-0.1.2-windows-x64.astraplugin",
+      "filename": "tinyasr-astra-0.1.2-windows-x64.astraplugin",
+      "sha256": "435547498bfa86cc40cbc3c9aaff0b2e60518a0fc853550285ceaa07b9ff1613",
+      "size": 38365571
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "stt"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}
