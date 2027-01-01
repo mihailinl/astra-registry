@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:1a070e7171114bc68b5c7287584c1055304cc76d894611e31d2a467bd5e7e47e"
+  ],
+  "commit": "53feec33f41e96616576450cfba4be426446a74f",
+  "decided_at": "2027-01-01T01:38:10Z",
+  "decision_id": "ebb10e71fb6105ccee24c63f6e1b6cc7",
+  "fingerprint": "ab699d9e71540ce2",
+  "plugin_id": "telegram-attachments",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "Artemiiiiyy/telegram-attachments",
+  "repository_id": "1520075256",
+  "repository_owner_id": "278193216",
+  "run": "53070098929/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "0069bc27-595b-4795-a864-9dba76f9360e",
+  "tag": "v0.2.1",
+  "trigger": "panel",
+  "version": "0.2.1"
+}

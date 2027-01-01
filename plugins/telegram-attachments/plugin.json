@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from Artemiiiiyy/telegram-attachments@v0.2.1 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "telegram-attachments",
+  "name": "Telegram Attachments",
+  "summary": "Telegram chat for Astra with incoming photos, documents and file delivery",
+  "license": "MPL-2.0",
+  "source": {
+    "kind": "github",
+    "repo": "Artemiiiiyy/telegram-attachments"
+  },
+  "added_at": "2027-01-01",
+  "description": "Telegram chat for Astra with incoming photos, documents and file delivery",
+  "author": {
+    "name": "Artemiiiiyy"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ru": {
+      "name": "Telegram Attachments",
+      "summary": "Чат с Астрой в Telegram. Принимает фото и документы с подписями и отправляет файлы в тот же личный чат."
+    }
+  }
+}
