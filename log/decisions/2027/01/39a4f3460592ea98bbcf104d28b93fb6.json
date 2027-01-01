@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "windows-x64:c383b9023898cf9425d97733dc9bb64d8c631dea23fcef3e2e96d6abed32d6c8"
+  ],
+  "commit": "02f025139d168763e3db8fec697568a236314ef3",
+  "decided_at": "2027-01-01T19:18:05Z",
+  "decision_id": "39a4f3460592ea98bbcf104d28b93fb6",
+  "fingerprint": "8d80fff76f561491",
+  "plugin_id": "tinyasr-astra",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "misharike48-pixel/tinyasr-astra",
+  "repository_id": "1520881444",
+  "repository_owner_id": "268368420",
+  "run": "53186448461/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "0a121a6d-7a92-4ab3-844f-212e806161f4",
+  "tag": "v0.1.1",
+  "trigger": "ci",
+  "version": "0.1.1"
+}

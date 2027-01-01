@@ -1,0 +1,19 @@
+{
+  "$comment": "Derived from misharike48-pixel/tinyasr-astra@v0.1.1 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "tinyasr-astra",
+  "name": "TinyASR for Astra",
+  "summary": "Offline streaming Russian speech recognition. Native Rust, CPU-only, no cloud or API key.",
+  "license": "Apache-2.0",
+  "source": {
+    "kind": "github",
+    "repo": "misharike48-pixel/tinyasr-astra"
+  },
+  "added_at": "2027-01-01",
+  "description": "Offline streaming Russian speech recognition. Native Rust, CPU-only, no cloud or API key.",
+  "author": {
+    "name": "misharike48-pixel"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md"
+}
