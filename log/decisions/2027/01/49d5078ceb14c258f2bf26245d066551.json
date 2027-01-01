@@ -1,0 +1,27 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:402640cab02636ea3ea30a7a5b45a14dea7886f53122507c2d7be94b49c0e7e3",
+    "macos-arm64:8cfb10e9763cc1f8907ab42c4d1439d53c496cda3b12edcd16c1baae22754d92",
+    "windows-x64:424d72d5f13ebfe8848d4cbe1ca4b69f561daf3aac01b416049238c6dc3b495f"
+  ],
+  "commit": "0b33b81cf9e1591311c945dca42f6024d203f9fd",
+  "decided_at": "2027-01-01T11:37:04Z",
+  "decision_id": "49d5078ceb14c258f2bf26245d066551",
+  "fingerprint": "d0c759f408d8e306",
+  "plugin_id": "music-controller",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "Voltur792/astra-music",
+  "repository_id": "1394395108",
+  "repository_owner_id": "232130437",
+  "run": "53132774307/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "47f34ae3-ebad-4661-8f8b-6d2313a307ec",
+  "tag": "v3.0.3",
+  "trigger": "ci",
+  "version": "3.0.3"
+}
