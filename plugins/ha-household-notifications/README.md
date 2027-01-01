@@ -1,6 +1,6 @@
 # Home Assistant Household Notifications for Astra
 
-Version 0.3.2. Windows x64; Astra >= 0.2.8; Python 3.11–3.15; pinned SDK 0.6.6 and websockets 16.0. MIT source. No personal Home Assistant configuration or credentials are included. The private producer is a separate, local installation task.
+Version 0.3.4. Windows x64; Astra >= 0.2.8; Python 3.11–3.15; pinned SDK 0.6.6 and websockets 16.0. MIT source. No personal Home Assistant configuration or credentials are included. The private producer is a separate, local installation task.
 
 This plugin runs a separate process, with normal user privileges (not sandboxed by Astra). Install the release from the official signed catalogue once its digest and provenance have been verified.
 
@@ -50,9 +50,9 @@ The generic test-only YAML example does not modify existing notifications. Produ
 
 ## Delivery and rate controls
 
-Separate bounded pending queues keep real faults first, ordinary events next and maintenance last; work already accepted by the SDK is not preempted by a new event. A later/fresher pending same-kind maintenance condition replaces an older one. Both wall-clock freshness and monotonic expiry are checked. The local activation helper is rechecked before maintenance dispatch, and a newly queued appliance alert gets priority. The ordinary event rate budget stays at 15 seconds; maintenance has a separate 23-hour budget per kind, not a guaranteed repeat. Fresh sensor re-evaluation belongs to HA, not to a replay queue.
+Separate bounded pending queues keep real faults first, ordinary events next and maintenance last; work already accepted by the SDK is not preempted by a new event. A later/fresher pending same-kind maintenance condition replaces an older one. Both wall-clock freshness and monotonic expiry are checked. The local activation helper is rechecked before maintenance dispatch, and a newly queued appliance alert gets priority. Ordinary events wait in the original bounded queue for the shared minimum 15-second interval (the durable whole-second clock adds a conservative margin); the worker rechecks freshness, quiet hours, connection and permissions. Maintenance retains its separate 23-hour budget per kind, not a guaranteed repeat. Fresh sensor re-evaluation belongs to HA, not to a replay queue.
 
-The local SQLite journal commits a claim before dispatch; stores only event ID SHA256, receipt time, kind and disposition (including suppression/queued/attempt reservation); bounded 4096 rows/24 hours. It fails closed when durable storage is unavailable. Never retry an uncertain attempt, and do not delete the journal to force a resend. An attempted or accepted RPC is not proof of audibility or command execution. Pending work is discarded across disconnect/restart. Keep native HA notification/fallback rules independently enabled.
+The local SQLite journal commits a claim before dispatch; stores only event ID SHA256, receipt time, kind and disposition (including suppression/queued/attempt reservation); bounded 4096 rows/24 hours. It fails closed when durable storage is unavailable. A nonblocking per-user OS lock prevents two updated instances from clearing each other's queue. Stop any previous version before updating. A backward clock jump or overload may expire pending events; inspect terminal statuses rather than replaying them. Never retry an uncertain attempt, and do not delete the journal to force a resend. An attempted or accepted RPC is not proof of audibility or command execution. Pending work is discarded across disconnect/restart. Keep native HA notification/fallback rules independently enabled.
 
 ## Test and installation scope
 

@@ -1,0 +1,32 @@
+{
+  "$comment": "Derived from GIGAStar2/Mita-AI-MC-Companion@v0.9.0. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "mita-forge-dialogue-relay",
+  "version": "0.9.0",
+  "published_at": "2027-01-01T22:18:25Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "GIGAStar2/Mita-AI-MC-Companion",
+    "tag": "v0.9.0",
+    "commit": "171c7c5ab7278f8aa978312e29e371eeabd446fc"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/GIGAStar2/Mita-AI-MC-Companion/releases/download/v0.9.0/mita-forge-dialogue-relay-0.9.0-noarch.astraplugin",
+      "filename": "mita-forge-dialogue-relay-0.9.0-noarch.astraplugin",
+      "sha256": "ac64c39837daa6fcf58a339437f1c7541710cd0437f1b20172bbe8ebcec2b7ab",
+      "size": 210759
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "send_chat_message": {
+      "reason": "Send Mita dialogue prompts from the local Forge bridge to the plugin Astra conversation and return text replies."
+    }
+  }
+}

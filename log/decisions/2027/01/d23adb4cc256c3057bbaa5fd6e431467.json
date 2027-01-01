@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:ac64c39837daa6fcf58a339437f1c7541710cd0437f1b20172bbe8ebcec2b7ab"
+  ],
+  "commit": "171c7c5ab7278f8aa978312e29e371eeabd446fc",
+  "decided_at": "2027-01-01T22:27:35Z",
+  "decision_id": "d23adb4cc256c3057bbaa5fd6e431467",
+  "fingerprint": "8b383c224dddff7c",
+  "plugin_id": "mita-forge-dialogue-relay",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "GIGAStar2/Mita-AI-MC-Companion",
+  "repository_id": "1521035541",
+  "repository_owner_id": "197989210",
+  "run": "53209051319/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "1928fd64-9a5c-4df3-8dde-e4a8ea4acae5",
+  "tag": "v0.9.0",
+  "trigger": "panel",
+  "version": "0.9.0"
+}
