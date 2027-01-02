@@ -1,0 +1,30 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@our-story-v1.0.0. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "our-story",
+  "version": "1.0.0",
+  "published_at": "2027-01-02T07:44:23Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "MadPenguinz/astra-plugins",
+    "tag": "our-story-v1.0.0",
+    "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd"
+  },
+  "artifacts": {
+    "windows-x64": {
+      "url": "https://github.com/MadPenguinz/astra-plugins/releases/download/our-story-v1.0.0/our-story-1.0.0-windows-x64.astraplugin",
+      "filename": "our-story-1.0.0-windows-x64.astraplugin",
+      "sha256": "7fc79db47e4379e609c88e79a4d4691f68da136d5b6d0f61d69d793113677cf2",
+      "size": 267428
+    }
+  },
+  "protocol": 1,
+  "min_astra_version": "0.2.7",
+  "capabilities": [
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}

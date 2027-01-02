@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "windows-x64:7fc79db47e4379e609c88e79a4d4691f68da136d5b6d0f61d69d793113677cf2"
+  ],
+  "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd",
+  "decided_at": "2027-01-02T07:55:39Z",
+  "decision_id": "a0c1e90d9abe12a58ad7b0f1330b5ee1",
+  "fingerprint": "47a0a836d7510e82",
+  "plugin_id": "our-story",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "MadPenguinz/astra-plugins",
+  "repository_id": "1521448281",
+  "repository_owner_id": "33156836",
+  "run": "53268776454/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "3418a703-fa1d-41f2-ae17-d70b79221f0e",
+  "tag": "our-story-v1.0.0",
+  "trigger": "panel",
+  "version": "1.0.0"
+}

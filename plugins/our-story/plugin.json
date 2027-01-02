@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@our-story-v1.0.0 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "our-story",
+  "name": "Our Story",
+  "summary": "A tender romance for your avatar: confess, count the days, anniversaries, imaginary dates, letters. You choose her name and what she calls you. Supports English and Korean.",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "MadPenguinz/astra-plugins"
+  },
+  "added_at": "2027-01-02",
+  "description": "A tender romance for your avatar: confess, count the days, anniversaries, imaginary dates, letters. You choose her name and what she calls you. Supports English and Korean.",
+  "author": {
+    "name": "MadPenguin"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ko": {
+      "name": "우리 사이",
+      "summary": "캐릭터와 연인이 되어 보세요. 고백하고, 날짜를 세고, 기념일을 챙기고, 상상 데이트를 하고, 편지를 받아요. 캐릭터 이름과 나를 부르는 말은 직접 정해요. 한국어와 영어를 지원해요. Supports English and Korean."
+    }
+  }
+}
