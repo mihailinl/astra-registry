@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@avatar-stay-put-v1.0.0 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "avatar-stay-put",
+  "name": "Avatar Stay Put",
+  "summary": "While a game or a video is on, your avatar stays where you last dragged her instead of wandering over the screen. Switch it on and off on its page or by asking. Supports English and Korean.",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "MadPenguinz/astra-plugins"
+  },
+  "added_at": "2027-01-02",
+  "description": "While a game or a video is on, your avatar stays where you last dragged her instead of wandering over the screen. Switch it on and off on its page or by asking. Supports English and Korean.",
+  "author": {
+    "name": "MadPenguin"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ko": {
+      "name": "자리 지키기",
+      "summary": "게임을 하거나 유튜브, 영화를 볼 때 캐릭터가 마지막으로 옮겨 둔 자리에서 움직이지 않아요. 화면을 가리지 않게 스위치나 말로 켜고 끌 수 있어요. 한국어와 영어를 지원해요. Supports English and Korean."
+    }
+  }
+}

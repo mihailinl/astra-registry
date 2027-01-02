@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "windows-x64:9c697e8c224c21078a10e931ae9284e862436984f523f1175cfb0cfa86a80a6f"
+  ],
+  "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd",
+  "decided_at": "2027-01-02T07:52:40Z",
+  "decision_id": "4f1937374bf33b75b7d70d73619abe91",
+  "fingerprint": "ee393bd728f9f78e",
+  "plugin_id": "avatar-stay-put",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "MadPenguinz/astra-plugins",
+  "repository_id": "1521448281",
+  "repository_owner_id": "33156836",
+  "run": "53268452552/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "ea89c190-a215-4381-9d87-cc8a1264e5b3",
+  "tag": "avatar-stay-put-v1.0.0",
+  "trigger": "panel",
+  "version": "1.0.0"
+}

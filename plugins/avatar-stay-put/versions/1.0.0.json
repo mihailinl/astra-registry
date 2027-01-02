@@ -1,0 +1,30 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@avatar-stay-put-v1.0.0. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "avatar-stay-put",
+  "version": "1.0.0",
+  "published_at": "2027-01-02T07:44:26Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "MadPenguinz/astra-plugins",
+    "tag": "avatar-stay-put-v1.0.0",
+    "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd"
+  },
+  "artifacts": {
+    "windows-x64": {
+      "url": "https://github.com/MadPenguinz/astra-plugins/releases/download/avatar-stay-put-v1.0.0/avatar-stay-put-1.0.0-windows-x64.astraplugin",
+      "filename": "avatar-stay-put-1.0.0-windows-x64.astraplugin",
+      "sha256": "9c697e8c224c21078a10e931ae9284e862436984f523f1175cfb0cfa86a80a6f",
+      "size": 242314
+    }
+  },
+  "protocol": 1,
+  "min_astra_version": "0.2.7",
+  "capabilities": [
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}
