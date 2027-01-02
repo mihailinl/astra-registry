@@ -1,0 +1,26 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@anim-studio-plus-ko-v1.7.9 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "anim-studio-plus-ko",
+  "name": "Anim Studio Plus (Korean edition)",
+  "summary": "Unofficial Korean edition of Anim Studio Plus. Original by Mio (MIT), licence notice from Anim Studio by Taill, translated by MadPenguin. Choose which animation your avatar plays when she is bored,…",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "MadPenguinz/astra-plugins"
+  },
+  "added_at": "2027-01-02",
+  "description": "Unofficial Korean edition of Anim Studio Plus. Original by Mio (MIT), licence notice from Anim Studio by Taill, translated by MadPenguin. Choose which animation your avatar plays when she is bored, to music, by the time of day and on mouse reactions. The interface is in Korean.",
+  "author": {
+    "name": "MadPenguin (Korean edition), original by Mio"
+  },
+  "homepage": "https://github.com/MioHoshiyama67/anim-studio-plus",
+  "icon": "icon.png",
+  "readme": "README.md",
+  "i18n": {
+    "ko": {
+      "name": "Anim Studio Plus 한국어판",
+      "summary": "아바타의 애니메이션과 행동을 내 마음대로 정해요. 심심할 때, 음악이 나올 때, 시간대, 마우스 반응마다 동작을 고를 수 있어요. 원작 Anim Studio Plus(제작 Mio, 라이선스 표기 Taill의 Anim Studio)의 비공식 한국어판이에요."
+    }
+  }
+}

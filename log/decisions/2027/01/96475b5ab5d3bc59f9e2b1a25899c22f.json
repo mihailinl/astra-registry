@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:df8371db78e144306180e52469a2ab387b68af0c7ef056ba2919ed936eab7cd0"
+  ],
+  "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd",
+  "decided_at": "2027-01-02T08:05:10Z",
+  "decision_id": "96475b5ab5d3bc59f9e2b1a25899c22f",
+  "fingerprint": "a0eeba81e4fed927",
+  "plugin_id": "anim-studio-plus-ko",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "MadPenguinz/astra-plugins",
+  "repository_id": "1521448281",
+  "repository_owner_id": "33156836",
+  "run": "53269678893/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "69432c00-878b-45f7-9a5c-b7c6924508eb",
+  "tag": "anim-studio-plus-ko-v1.7.9",
+  "trigger": "panel",
+  "version": "1.7.9"
+}
