@@ -1,0 +1,26 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "linux-x64:06c72b376e47a8cf5ebc80cc90fc74d8a0632b468e29b1d317c5a3dcf0c501cb",
+    "macos-arm64:c28fbb14ca5743e14db37155ef8b11923361a9b66192d4593f7b29f29dc7e7d8",
+    "windows-x64:2f75517ee8fb0653fed00d8be4f70ad65b60d17d2f25e163d05507299322322f"
+  ],
+  "commit": "a08a87a728fd7414a2c899fe1886214e6e40caaa",
+  "decided_at": "2027-01-02T01:24:17Z",
+  "decision_id": "7d64c348b7b501ab38c7ac9816eb1edc",
+  "fingerprint": "5472a9cf6fce8447",
+  "plugin_id": "weather-mood",
+  "reasons": [
+    "R_DOM_ACCESS_HOLD"
+  ],
+  "repo": "Voltur792/weather-mood",
+  "repository_id": "1520979137",
+  "repository_owner_id": "232130437",
+  "run": "53228912322/1",
+  "schema": "astra.registry.decision/1",
+  "state": "held",
+  "submission_id": "86c5ad86-0b3f-49f8-b962-7214b5f17b29",
+  "tag": "v0.1.1",
+  "trigger": "ci",
+  "version": "0.1.1"
+}
