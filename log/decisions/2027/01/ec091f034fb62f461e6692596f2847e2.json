@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:577c943f5b68bc9d87ad017a63d7bcddbc3f581ffcf9b0ea0e983ac6a62767e6"
+  ],
+  "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd",
+  "decided_at": "2027-01-02T07:59:52Z",
+  "decision_id": "ec091f034fb62f461e6692596f2847e2",
+  "fingerprint": "2c89d0a363dd67ea",
+  "plugin_id": "companion-life-ko",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "MadPenguinz/astra-plugins",
+  "repository_id": "1521448281",
+  "repository_owner_id": "33156836",
+  "run": "53269151486/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "7455e668-833a-4d57-8afd-d269308c0f30",
+  "tag": "companion-life-ko-v1.8.3",
+  "trigger": "panel",
+  "version": "1.8.3"
+}

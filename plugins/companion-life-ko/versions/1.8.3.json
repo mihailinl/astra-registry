@@ -1,0 +1,43 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@companion-life-ko-v1.8.3. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "companion-life-ko",
+  "version": "1.8.3",
+  "published_at": "2027-01-02T07:44:33Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "MadPenguinz/astra-plugins",
+    "tag": "companion-life-ko-v1.8.3",
+    "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/MadPenguinz/astra-plugins/releases/download/companion-life-ko-v1.8.3/companion-life-ko-1.8.3-noarch.astraplugin",
+      "filename": "companion-life-ko-1.8.3-noarch.astraplugin",
+      "sha256": "577c943f5b68bc9d87ad017a63d7bcddbc3f581ffcf9b0ea0e983ac6a62767e6",
+      "size": 585928
+    }
+  },
+  "protocol": 1,
+  "capabilities": [
+    "tools",
+    "triggers",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "fire_trigger": {
+      "reason": "Plays her pastimes and says her rare words through the Astra commands the plugin page creates."
+    },
+    "send_chat_message": {
+      "reason": "Optional: she starts a conversation with you herself now and then (off unless turned on)."
+    },
+    "set_variable": {
+      "reason": "Publishes her mood, hunger, health, friendship level and coins as Astra variables (companion_*) for your commands and other plugins.",
+      "scopes": [
+        "session"
+      ]
+    }
+  }
+}

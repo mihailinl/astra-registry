@@ -1,0 +1,26 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@companion-life-ko-v1.8.3 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "companion-life-ko",
+  "name": "Companion Life (Korean edition)",
+  "summary": "Unofficial Korean edition of Companion Life. Original by Taill (MIT), translated by MadPenguin. Your avatar lives a life of her own: needs and a mood that change through the day, pastimes she picks…",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "MadPenguinz/astra-plugins"
+  },
+  "added_at": "2027-01-02",
+  "description": "Unofficial Korean edition of Companion Life. Original by Taill (MIT), translated by MadPenguin. Your avatar lives a life of her own: needs and a mood that change through the day, pastimes she picks herself, rare words. If you turn on screen viewing, screenshots go to the AI service you choose. The interface is in Korean.",
+  "author": {
+    "name": "MadPenguin (Korean edition), original by Taill"
+  },
+  "homepage": "https://github.com/FluffyTaill/astra-companion-life",
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ko": {
+      "name": "Companion Life 한국어판",
+      "summary": "캐릭터만의 하루를 살아가요. 하루 동안 변하는 욕구와 기분, 스스로 고르는 행동, 가끔 건네는 말까지. 원작 Companion Life(제작 Taill)의 비공식 한국어판이에요."
+    }
+  }
+}

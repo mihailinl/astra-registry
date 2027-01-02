@@ -2239,6 +2239,90 @@
 "version":"1.8.6"
 },
 {
+"added_at":"2027-01-02",
+"author":"MadPenguin (Korean edition), original by Taill",
+"capabilities":[
+"tools",
+"triggers",
+"ui_contributions"
+],
+"description":"Unofficial Korean edition of Companion Life. Original by Taill (MIT), translated by MadPenguin. Your avatar lives a life of her own: needs and a mood that change through the day, pastimes she picks…",
+"download_url":"https://github.com/MadPenguinz/astra-plugins/releases/download/companion-life-ko-v1.8.3/companion-life-ko-1.8.3-noarch.astraplugin",
+"downloads":0,
+"homepage":"https://github.com/FluffyTaill/astra-companion-life",
+"i18n":{
+"ko":{
+"description":"캐릭터만의 하루를 살아가요. 하루 동안 변하는 욕구와 기분, 스스로 고르는 행동, 가끔 건네는 말까지. 원작 Companion Life(제작 Taill)의 비공식 한국어판이에요.",
+"name":"Companion Life 한국어판"
+}
+},
+"icon_url":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PHBhdGggZD0iTTcgMjQgTDExIDQgTDI2IDE0eiIgZmlsbD0iIzJiMjQ0MCIgc3Ryb2tlPSIjMmIyNDQwIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNNTcgMjQgTDUzIDQgTDM4IDE0eiIgZmlsbD0iIzJiMjQ0MCIgc3Ryb2tlPSIjMmIyNDQwIiBzdHJva2Utd2lkdGg9IjQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMTIgMTggTDEzLjUgOSBMMjAuNSAxNHoiIGZpbGw9IiNmZjllYzkiIHN0cm9rZT0iI2ZmOWVjOSIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNNTIgMTggTDUwLjUgOSBMNDMuNSAxNHoiIGZpbGw9IiNmZjllYzkiIHN0cm9rZT0iI2ZmOWVjOSIgc3Ryb2tlLXdpZHRoPSIxLjUiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cmVjdCB4PSIzIiB5PSIxMiIgd2lkdGg9IjU4IiBoZWlnaHQ9IjUwIiByeD0iMTYiIGZpbGw9IiMyYjI0NDAiLz48ZyBmaWxsPSIjZmZmM2E4Ij48Y2lyY2xlIGN4PSIxMSIgY3k9IjU0IiByPSIxLjEiLz48Y2lyY2xlIGN4PSI1NCIgY3k9IjIyIiByPSIxIi8+PGNpcmNsZSBjeD0iNTIiIGN5PSI1NSIgcj0iMC44Ii8+PC9nPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDMyIDM3LjUpIHNjYWxlKDAuNjQpIj48cGF0aCBkPSJNMCAyMiBDLTI2IDYgLTI2IC0xNCAtMTIgLTE4IEMtNiAtMjAgLTIgLTE2IDAgLTEyIEMyIC0xNiA2IC0yMCAxMiAtMTggQzI2IC0xNCAyNiA2IDAgMjJ6IiBmaWxsPSIjY2RiYmZmIi8+PGcgZmlsbD0iIzJiMjQ0MCI+PGNpcmNsZSBjeD0iLTciIGN5PSItMyIgcj0iMi42Ii8+PGNpcmNsZSBjeD0iNyIgY3k9Ii0zIiByPSIyLjYiLz48L2c+PHBhdGggZD0iTS01IDQgcTUgNSAxMCAwIiBmaWxsPSJub25lIiBzdHJva2U9IiMyYjI0NDAiIHN0cm9rZS13aWR0aD0iMi40IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48ZyBmaWxsPSIjZmY5ZWM5Ij48Y2lyY2xlIGN4PSItMTMiIGN5PSI0IiByPSIzIi8+PGNpcmNsZSBjeD0iMTMiIGN5PSI0IiByPSIzIi8+PC9nPjwvZz48L3N2Zz4K",
+"id":"companion-life-ko",
+"license":"MIT",
+"name":"Companion Life (Korean edition)",
+"owner_id":33156836,
+"platform_downloads":{
+"linux-x64":"https://github.com/MadPenguinz/astra-plugins/releases/download/companion-life-ko-v1.8.3/companion-life-ko-1.8.3-noarch.astraplugin",
+"noarch":"https://github.com/MadPenguinz/astra-plugins/releases/download/companion-life-ko-v1.8.3/companion-life-ko-1.8.3-noarch.astraplugin",
+"windows-x64":"https://github.com/MadPenguinz/astra-plugins/releases/download/companion-life-ko-v1.8.3/companion-life-ko-1.8.3-noarch.astraplugin"
+},
+"readme_file":{
+"path":"assets/8e268efd5b34da30326e0fd6452ee02cb5b2395c11b513dcd6a3d4224c6b9fae.md",
+"sha256":"8e268efd5b34da30326e0fd6452ee02cb5b2395c11b513dcd6a3d4224c6b9fae",
+"size":2097
+},
+"releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"companion-life-ko-1.8.3-noarch.astraplugin",
+"sha256":"577c943f5b68bc9d87ad017a63d7bcddbc3f581ffcf9b0ea0e983ac6a62767e6",
+"size":585928,
+"url":"https://github.com/MadPenguinz/astra-plugins/releases/download/companion-life-ko-v1.8.3/companion-life-ko-1.8.3-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"triggers",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"fire_trigger":{
+"reason":"Plays her pastimes and says her rare words through the Astra commands the plugin page creates."
+},
+"send_chat_message":{
+"reason":"Optional: she starts a conversation with you herself now and then (off unless turned on)."
+},
+"set_variable":{
+"reason":"Publishes her mood, hunger, health, friendship level and coins as Astra variables (companion_*) for your commands and other plugins.",
+"scopes":[
+"session"
+]
+}
+},
+"protocol":1,
+"published_at":"2027-01-02T07:44:33Z",
+"release":{
+"commit":"cad49b57f6d62b186b2f482e14126998f9a040bd",
+"kind":"github_release",
+"repo":"MadPenguinz/astra-plugins",
+"tag":"companion-life-ko-v1.8.3"
+},
+"review":"unreviewed",
+"version":"1.8.3"
+}
+],
+"repository_url":"https://github.com/MadPenguinz/astra-plugins",
+"source":{
+"kind":"github",
+"repo":"MadPenguinz/astra-plugins"
+},
+"stars":0,
+"updated_at":"2027-01-02T07:44:33Z",
+"version":"1.8.3"
+},
+{
 "added_at":"2026-09-07",
 "author":"denchik",
 "capabilities":[
@@ -10540,6 +10624,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":278
+"serial":279
 }
 }
