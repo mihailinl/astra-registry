@@ -1,0 +1,11 @@
+{
+  "approval_decided_at": "2027-01-02T04:02:03Z",
+  "delivered_at": "2027-01-02T04:06:21Z",
+  "digest": "7675be4f402fe27e632714b4fdfd50d978b5d294a986b339720ef042bb5fbf08",
+  "event": "approval",
+  "fingerprint": "7675be4f402fe27e",
+  "held_decision_id": "51f9402d0208c9c8865bc97ff35d601e",
+  "run": "53245689968/1",
+  "schema": "astra.registry.alert/1",
+  "token_hash": "5b79255edfe5ca88"
+}

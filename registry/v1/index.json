@@ -138,7 +138,7 @@
 "ui_contributions"
 ],
 "description":"Add your own avatar animations (VRMA, Mixamo FBX, GLB) and choose when she plays them: when bored, to music, by time of day, or on a trigger.",
-"download_url":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.6.4/anim-studio-1.6.4-noarch.astraplugin",
+"download_url":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.6.5/anim-studio-1.6.5-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -152,9 +152,9 @@
 "name":"Anim Studio",
 "owner_id":195410205,
 "platform_downloads":{
-"linux-x64":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.6.4/anim-studio-1.6.4-noarch.astraplugin",
-"noarch":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.6.4/anim-studio-1.6.4-noarch.astraplugin",
-"windows-x64":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.6.4/anim-studio-1.6.4-noarch.astraplugin"
+"linux-x64":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.6.5/anim-studio-1.6.5-noarch.astraplugin",
+"noarch":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.6.5/anim-studio-1.6.5-noarch.astraplugin",
+"windows-x64":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.6.5/anim-studio-1.6.5-noarch.astraplugin"
 },
 "readme_file":{
 "path":"assets/0009544465c3d98cd619494f42f076e4706b9f4d44d6559eccb68634bc6d3c55.md",
@@ -162,6 +162,37 @@
 "size":16310
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"anim-studio-1.6.5-noarch.astraplugin",
+"sha256":"e24d96843011e4eb48a41093848255b7bbbbbca4beacbae8e2b43547fc55be40",
+"size":2027180,
+"url":"https://github.com/FluffyTaill/astra-anim-studio/releases/download/v1.6.5/anim-studio-1.6.5-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"triggers",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"fire_trigger":{
+"reason":"Plays her morning stretch, wave, yawn, walks and peeks and says her phrases through the two Astra commands the plugin page creates."
+}
+},
+"protocol":1,
+"published_at":"2026-12-29T09:51:03Z",
+"release":{
+"commit":"e3dda73daff519f6f9376237b1355b01ce60f52e",
+"kind":"github_release",
+"repo":"FluffyTaill/astra-anim-studio",
+"tag":"v1.6.5"
+},
+"review":"unreviewed",
+"version":"1.6.5"
+},
 {
 "artifacts":{
 "noarch":{
@@ -584,8 +615,8 @@
 "repo":"FluffyTaill/astra-anim-studio"
 },
 "stars":0,
-"updated_at":"2026-12-28T20:18:26Z",
-"version":"1.6.4"
+"updated_at":"2026-12-29T09:51:03Z",
+"version":"1.6.5"
 },
 {
 "added_at":"2026-12-26",
@@ -1624,7 +1655,7 @@
 "ui_contributions"
 ],
 "description":"Your avatar lives a life of her own: needs and a mood that change through the day, pastimes she picks herself, rare words.",
-"download_url":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.3/companion-life-1.8.3-noarch.astraplugin",
+"download_url":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.6/companion-life-1.8.6-noarch.astraplugin",
 "downloads":0,
 "i18n":{
 "ru":{
@@ -1638,16 +1669,56 @@
 "name":"Companion Life",
 "owner_id":195410205,
 "platform_downloads":{
-"linux-x64":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.3/companion-life-1.8.3-noarch.astraplugin",
-"noarch":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.3/companion-life-1.8.3-noarch.astraplugin",
-"windows-x64":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.3/companion-life-1.8.3-noarch.astraplugin"
+"linux-x64":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.6/companion-life-1.8.6-noarch.astraplugin",
+"noarch":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.6/companion-life-1.8.6-noarch.astraplugin",
+"windows-x64":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.6/companion-life-1.8.6-noarch.astraplugin"
 },
 "readme_file":{
-"path":"assets/b0810499da38663d11a31eff021607b2dba183f59bf046c3b684b6e646c26ba6.md",
-"sha256":"b0810499da38663d11a31eff021607b2dba183f59bf046c3b684b6e646c26ba6",
-"size":16338
+"path":"assets/e93e9d598edbd61ad50b8e007e7bf34282c1f59a21b74742cb2ae99f698b19d2.md",
+"sha256":"e93e9d598edbd61ad50b8e007e7bf34282c1f59a21b74742cb2ae99f698b19d2",
+"size":15955
 },
 "releases":[
+{
+"artifacts":{
+"noarch":{
+"filename":"companion-life-1.8.6-noarch.astraplugin",
+"sha256":"200ba099c83f5a4bfa98c7054206500c613323714eecbcfacbf7c57d1cbdd3b1",
+"size":5228992,
+"url":"https://github.com/FluffyTaill/astra-companion-life/releases/download/v1.8.6/companion-life-1.8.6-noarch.astraplugin"
+}
+},
+"capabilities":[
+"tools",
+"triggers",
+"ui_contributions"
+],
+"low_tools":[],
+"permissions":{
+"fire_trigger":{
+"reason":"Plays her pastimes and says her rare words through the Astra commands the plugin page creates."
+},
+"send_chat_message":{
+"reason":"Optional: she starts a conversation with you herself now and then (off unless turned on)."
+},
+"set_variable":{
+"reason":"Publishes her mood, hunger, health, friendship level and coins as Astra variables (companion_*) for your commands and other plugins.",
+"scopes":[
+"session"
+]
+}
+},
+"protocol":1,
+"published_at":"2026-12-28T14:55:21Z",
+"release":{
+"commit":"ec94b3f02b670d3078f44188f9aa4b35679cc605",
+"kind":"github_release",
+"repo":"FluffyTaill/astra-companion-life",
+"tag":"v1.8.6"
+},
+"review":"unreviewed",
+"version":"1.8.6"
+},
 {
 "artifacts":{
 "noarch":{
@@ -2032,8 +2103,8 @@
 "repo":"FluffyTaill/astra-companion-life"
 },
 "stars":0,
-"updated_at":"2026-12-19T09:42:55Z",
-"version":"1.8.3"
+"updated_at":"2026-12-28T14:55:21Z",
+"version":"1.8.6"
 },
 {
 "added_at":"2026-09-07",
@@ -10203,6 +10274,6 @@
 }
 },
 "schema":"astra.registry.index/1",
-"serial":273
+"serial":274
 }
 }
