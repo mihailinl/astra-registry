@@ -1,0 +1,38 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@game-companion-ko-v0.1.1. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "game-companion-ko",
+  "version": "0.1.1",
+  "published_at": "2027-01-02T07:45:58Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "MadPenguinz/astra-plugins",
+    "tag": "game-companion-ko-v0.1.1",
+    "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd"
+  },
+  "artifacts": {
+    "noarch": {
+      "url": "https://github.com/MadPenguinz/astra-plugins/releases/download/game-companion-ko-v0.1.1/game-companion-ko-0.1.1-noarch.astraplugin",
+      "filename": "game-companion-ko-0.1.1-noarch.astraplugin",
+      "sha256": "6cf84f4129cc217a92323123d671fb8c6572facb23d5aa35bea74ed77a313d96",
+      "size": 250838
+    }
+  },
+  "protocol": 1,
+  "min_astra_version": "0.2.7",
+  "capabilities": [
+    "tools",
+    "triggers",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "fire_trigger": {
+      "reason": "Fires Game started, Game closed and Achievement unlocked so your own automations can react"
+    },
+    "send_chat_message": {
+      "reason": "Lets Astra comment on game start, breaks, bedtime, session end and achievements, and answer questions from the Games tab"
+    }
+  }
+}

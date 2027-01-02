@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "noarch:6cf84f4129cc217a92323123d671fb8c6572facb23d5aa35bea74ed77a313d96"
+  ],
+  "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd",
+  "decided_at": "2027-01-02T08:09:51Z",
+  "decision_id": "29efbd89d24b9e3b0d4f4174076ac0da",
+  "fingerprint": "0937c2b060b17845",
+  "plugin_id": "game-companion-ko",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "MadPenguinz/astra-plugins",
+  "repository_id": "1521448281",
+  "repository_owner_id": "33156836",
+  "run": "53270199195/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "974497c8-6ef6-4c30-a596-ad12f71bc906",
+  "tag": "game-companion-ko-v0.1.1",
+  "trigger": "panel",
+  "version": "0.1.1"
+}
