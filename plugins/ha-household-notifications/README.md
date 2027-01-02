@@ -1,6 +1,6 @@
 # Home Assistant Household Notifications for Astra
 
-Version 0.3.4. Windows x64; Astra >= 0.2.8; Python 3.11–3.15; pinned SDK 0.6.6 and websockets 16.0. MIT source. No personal Home Assistant configuration or credentials are included. The private producer is a separate, local installation task.
+Version 0.3.5. Windows x64; Astra >= 0.2.8; Python 3.11–3.15; pinned SDK 0.6.6 and websockets 16.0. MIT source. No personal Home Assistant configuration or credentials are included. The private producer is a separate, local installation task.
 
 This plugin runs a separate process, with normal user privileges (not sandboxed by Astra). Install the release from the official signed catalogue once its digest and provenance have been verified.
 
@@ -18,6 +18,7 @@ Select one output route: native Astra voice or a user-bound notification command
 - `token`: owner-supplied HA access token via local password field. Ordinary HA account, not administrator. Do not copy it into configuration examples, logs, public issues, or source.
 - `allow_test`: true by default, test-only; false accepts production events only.
 - `route`: command (default; requires an active user trigger) or voice.
+- `enable_dp28`: defaults to false (including upgrades from 0.3.4). The optional verified local robot fault channel is effective only when `enabled=true`, `allow_test=false`, and `route=voice`. Test-only, command and disabled modes do not subscribe to real robot incidents. Existing event settings and permissions are unchanged.
 
 All output observes host-local 08:00–22:00 quiet hours, including test events. Quiet events are not replayed. The existing HA native notifications remain authoritative fallback.
 
@@ -52,7 +53,7 @@ The generic test-only YAML example does not modify existing notifications. Produ
 
 Separate bounded pending queues keep real faults first, ordinary events next and maintenance last; work already accepted by the SDK is not preempted by a new event. A later/fresher pending same-kind maintenance condition replaces an older one. Both wall-clock freshness and monotonic expiry are checked. The local activation helper is rechecked before maintenance dispatch, and a newly queued appliance alert gets priority. Ordinary events wait in the original bounded queue for the shared minimum 15-second interval (the durable whole-second clock adds a conservative margin); the worker rechecks freshness, quiet hours, connection and permissions. Maintenance retains its separate 23-hour budget per kind, not a guaranteed repeat. Fresh sensor re-evaluation belongs to HA, not to a replay queue.
 
-The local SQLite journal commits a claim before dispatch; stores only event ID SHA256, receipt time, kind and disposition (including suppression/queued/attempt reservation); bounded 4096 rows/24 hours. It fails closed when durable storage is unavailable. A nonblocking per-user OS lock prevents two updated instances from clearing each other's queue. Stop any previous version before updating. A backward clock jump or overload may expire pending events; inspect terminal statuses rather than replaying them. Never retry an uncertain attempt, and do not delete the journal to force a resend. An attempted or accepted RPC is not proof of audibility or command execution. Pending work is discarded across disconnect/restart. Keep native HA notification/fallback rules independently enabled.
+The local SQLite journal commits a claim before dispatch; stores only event ID SHA256, receipt time, kind and disposition (including suppression/queued/attempt reservation); bounded 4096 legacy claims plus 256 separate-quota incident claims/24 hours. It fails closed when durable storage is unavailable. A nonblocking per-user OS lock prevents two updated instances from clearing each other's queue. Stop any previous version before updating. A backward clock jump or overload may expire pending events; inspect terminal statuses rather than replaying them. Never retry an uncertain attempt, and do not delete the journal to force a resend. An attempted or accepted RPC is not proof of audibility or command execution. Pending work is discarded across disconnect/restart. Keep native HA notification/fallback rules independently enabled.
 
 ## Test and installation scope
 
@@ -72,3 +73,15 @@ For a real smoke test after official signed installation, use a separate generic
 - https://github.com/mihailinl/astra-registry
 - https://www.home-assistant.io/integrations/template/
 - https://github.com/home-assistant/core/tree/2026.12.3/homeassistant/components/websocket_api
+
+## Optional robot incident voice (0.3.5, default OFF)
+
+The existing trusted v1 sensor remains the only source for washer completion/fault, vacuum return, and maintenance. One static DP28 bridge is supported for a separately installed and independently verified Home Assistant provider. No source-host, arbitrary action, free-text or dynamic factory configuration exists. The new route uses the existing authenticated loopback WebSocket and the existing ordinary non-admin account, not a second connection or additional grants. The provider must independently enforce identity/profile/source authority, complete fresh packet and durable journal evidence, and read permission for the relevant original entities and diagnostic state. If the provider is unavailable, denies access, or revokes permission, the optional channel stays silent; v1 continues. Do not change permission scope to make this work.
+
+Use a current, independently verified passive observer and its matching authenticated incident bridge; enable the new checkbox only after an authorized natural telemetry test confirms the passive source. Default off is mandatory at installation, update and test. In the verified production voice mode, one subscription to `household_incident_bridge/subscribe_v2` shares the current authenticated socket with the original sensor. A fresh complete snapshot baseline is silent, including reconnects. A stable, verified new episode needs a fresh correlated preflight on that same session immediately before reserving dispatch. Missing, stale, malformed, unknown-schema, too-many-active, revoked or ambiguous episodes never justify fault voice. Nothing retries uncertain delivery. Bits are reported bitmap positions only: the spoken mask is not a manufacturer fault number or a verified mechanical diagnosis. Do not deliberately create a hardware fault.
+
+All voices share the existing single owner, priority queue and 15-second minimum appliance interval. Quiet hours 22:00–08:00 remain unchanged and suppression is never replayed. Incident claims use a separate 256-row quota inside the same durable journal, not separate physical storage; v1 keeps its own 4096-row quota. An incident can be missed after disconnect, overload, expiry or restart. Already accepted RPCs cannot be recalled after a permission change. A positive preflight is not proof of actual robot behavior or audibility. Source history remains separate and bounded. No HA command or appliance action is added.
+
+Disabling the checkbox or switching to command/test/disabled mode stops and drains the connection-local incident lane before the next connection. An uncertain attempt remains reserved. Before downgrading to 0.3.4, disable incident admission, retain the dual-quota client with v1 until normal stable-clock 24h pruning leaves the old global-count reader safe headroom; quiesce writers and verify actual total <4096 with no queued attempts. Do not assume elapsed time alone deletes rows. If unsafe, hold downgrade; never delete journal/claims or edit timestamps to force rollback. Keep the separately verified previous signed package/config and preserve the private journal.
+
+Installation is only from the officially signed registry after review and exact bundle verification; never sideload this unsigned source candidate or disable signature protection. The public source contains no local HA binding, account/token, device identity, raw packet, journal or private test data. The separate HA bridge and passive observer are deliberately not packaged in this Astra client.

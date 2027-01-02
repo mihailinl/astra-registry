@@ -1,0 +1,36 @@
+{
+  "$comment": "Derived from host0001430-ux/astra-ha-household-notifications@v0.3.5. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "ha-household-notifications",
+  "version": "0.3.5",
+  "published_at": "2027-01-02T12:05:45Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "host0001430-ux/astra-ha-household-notifications",
+    "tag": "v0.3.5",
+    "commit": "074c53de89720246d67de7786fa589d3cd6667f7"
+  },
+  "artifacts": {
+    "windows-x64": {
+      "url": "https://github.com/host0001430-ux/astra-ha-household-notifications/releases/download/v0.3.5/ha-household-notifications-0.3.5-windows-x64.astraplugin",
+      "filename": "ha-household-notifications-0.3.5-windows-x64.astraplugin",
+      "sha256": "aff5f865b9e4200645e853369a5ecdb62c6a62a0693ccb29e92bdd150ddd8bbb",
+      "size": 29567
+    }
+  },
+  "protocol": 1,
+  "min_astra_version": "0.2.8",
+  "capabilities": [
+    "triggers"
+  ],
+  "low_tools": [],
+  "permissions": {
+    "fire_trigger": {
+      "reason": "Pass validated notification facts to a user-bound Astra command; downstream actions may use cloud providers."
+    },
+    "speak": {
+      "reason": "Speak validated household notifications using the user-selected Astra TTS, which may be cloud-based."
+    }
+  }
+}
