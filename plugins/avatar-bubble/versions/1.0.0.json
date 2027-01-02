@@ -1,0 +1,29 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@avatar-bubble-v1.0.0. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "avatar-bubble",
+  "version": "1.0.0",
+  "published_at": "2027-01-02T07:40:23Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "MadPenguinz/astra-plugins",
+    "tag": "avatar-bubble-v1.0.0",
+    "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd"
+  },
+  "artifacts": {
+    "windows-x64": {
+      "url": "https://github.com/MadPenguinz/astra-plugins/releases/download/avatar-bubble-v1.0.0/avatar-bubble-1.0.0-windows-x64.astraplugin",
+      "filename": "avatar-bubble-1.0.0-windows-x64.astraplugin",
+      "sha256": "75e21848cada5c58d190ae8c2d8c6c5a1b96cca69b031ee734ade11f39296fa0",
+      "size": 241071
+    }
+  },
+  "protocol": 1,
+  "min_astra_version": "0.2.7",
+  "capabilities": [
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}

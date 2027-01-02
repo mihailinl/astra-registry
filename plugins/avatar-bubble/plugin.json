@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@avatar-bubble-v1.0.0 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "avatar-bubble",
+  "name": "Avatar Speech Bubble",
+  "summary": "Shows what your avatar says in a speech bubble over her head, for chat and voice replies. Choose colours, text size, her name and what she calls you. Supports English and Korean.",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "MadPenguinz/astra-plugins"
+  },
+  "added_at": "2027-01-02",
+  "description": "Shows what your avatar says in a speech bubble over her head, for chat and voice replies. Choose colours, text size, her name and what she calls you. Supports English and Korean.",
+  "author": {
+    "name": "MadPenguin"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ko": {
+      "name": "아바타 말풍선",
+      "summary": "캐릭터가 하는 말을 머리 위 말풍선으로 보여 줘요. 채팅과 음성 대답, 혼자 하는 말까지 글자로 볼 수 있어요. 색과 글자 크기, 이름과 호칭을 정할 수 있어요. 한국어와 영어를 지원해요. Supports English and Korean."
+    }
+  }
+}

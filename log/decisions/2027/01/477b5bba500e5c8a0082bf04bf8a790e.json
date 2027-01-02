@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "windows-x64:75e21848cada5c58d190ae8c2d8c6c5a1b96cca69b031ee734ade11f39296fa0"
+  ],
+  "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd",
+  "decided_at": "2027-01-02T07:42:39Z",
+  "decision_id": "477b5bba500e5c8a0082bf04bf8a790e",
+  "fingerprint": "79b514c666c165cd",
+  "plugin_id": "avatar-bubble",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "MadPenguinz/astra-plugins",
+  "repository_id": "1521448281",
+  "repository_owner_id": "33156836",
+  "run": "53267463313/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "52d83bb9-23da-498f-ab4f-78585678f55f",
+  "tag": "avatar-bubble-v1.0.0",
+  "trigger": "panel",
+  "version": "1.0.0"
+}
