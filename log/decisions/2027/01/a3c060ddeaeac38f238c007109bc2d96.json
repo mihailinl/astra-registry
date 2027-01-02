@@ -1,0 +1,25 @@
+{
+  "actor": "bot",
+  "artifact_digests": [
+    "windows-x64:adee4ca699baff13ab0cc1d8f2a7be2480f9011c8e73ab7b986d6d1ccf75e9c5"
+  ],
+  "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd",
+  "decided_at": "2027-01-02T07:49:18Z",
+  "decision_id": "a3c060ddeaeac38f238c007109bc2d96",
+  "fingerprint": "11cb1ab5d3d47126",
+  "plugin_id": "pc-status-buddy",
+  "reasons": [
+    "P_PUBLISHED",
+    "P_REVIEW_PRIORITY"
+  ],
+  "repo": "MadPenguinz/astra-plugins",
+  "repository_id": "1521448281",
+  "repository_owner_id": "33156836",
+  "run": "53268137208/1",
+  "schema": "astra.registry.decision/1",
+  "state": "published",
+  "submission_id": "e8787610-1c88-4da1-93f9-62b965ca671e",
+  "tag": "pc-status-buddy-v1.0.0",
+  "trigger": "panel",
+  "version": "1.0.0"
+}

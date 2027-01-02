@@ -1,0 +1,30 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@pc-status-buddy-v1.0.0. Digests are of the bytes the bot downloaded and the attestation covers. Ownership proved by: unrecorded.",
+  "schema": "astra.registry.version/1",
+  "id": "pc-status-buddy",
+  "version": "1.0.0",
+  "published_at": "2027-01-02T07:44:20Z",
+  "review": "unreviewed",
+  "release": {
+    "kind": "github_release",
+    "repo": "MadPenguinz/astra-plugins",
+    "tag": "pc-status-buddy-v1.0.0",
+    "commit": "cad49b57f6d62b186b2f482e14126998f9a040bd"
+  },
+  "artifacts": {
+    "windows-x64": {
+      "url": "https://github.com/MadPenguinz/astra-plugins/releases/download/pc-status-buddy-v1.0.0/pc-status-buddy-1.0.0-windows-x64.astraplugin",
+      "filename": "pc-status-buddy-1.0.0-windows-x64.astraplugin",
+      "sha256": "adee4ca699baff13ab0cc1d8f2a7be2480f9011c8e73ab7b986d6d1ccf75e9c5",
+      "size": 256671
+    }
+  },
+  "protocol": 1,
+  "min_astra_version": "0.2.7",
+  "capabilities": [
+    "tools",
+    "ui_contributions"
+  ],
+  "low_tools": [],
+  "permissions": {}
+}

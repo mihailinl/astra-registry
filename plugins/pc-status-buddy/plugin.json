@@ -1,0 +1,25 @@
+{
+  "$comment": "Derived from MadPenguinz/astra-plugins@pc-status-buddy-v1.0.0 by bot/ingest.mjs. Every field below is read out of the attested bundle except source.repo, which is taken from the build certificate's .12 (BOT-21) and the ownership check proves the submitter controls.",
+  "schema": "astra.registry.plugin/1",
+  "id": "pc-status-buddy",
+  "name": "PC Status Buddy",
+  "summary": "Your avatar watches VRAM, GPU temperature, RAM and disk, answers questions about them and warns you in a bubble. With a focus timer and game records. Supports English and Korean.",
+  "license": "MIT",
+  "source": {
+    "kind": "github",
+    "repo": "MadPenguinz/astra-plugins"
+  },
+  "added_at": "2027-01-02",
+  "description": "Your avatar watches VRAM, GPU temperature, RAM and disk, answers questions about them and warns you in a bubble. With a focus timer and game records. Supports English and Korean.",
+  "author": {
+    "name": "MadPenguin"
+  },
+  "icon": "icon.svg",
+  "readme": "README.md",
+  "i18n": {
+    "ko": {
+      "name": "PC 상태 지킴이",
+      "summary": "V램, 온도, 메모리를 캐릭터가 지켜봐 줘요. \"V램 얼마나 써?\"라고 물으면 답하고, 위험하면 말풍선으로 알려 줘요. 게임할 때 PC 기록, 집중 타이머, 다운로드 완료와 인터넷 끊김 알림도 있어요. 한국어와 영어를 지원해요. Supports English and Korean."
+    }
+  }
+}
